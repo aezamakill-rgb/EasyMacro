@@ -5,7 +5,7 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
 
 ปุ่มลัด (ใช้ได้ทุกที่ แม้อยู่ในเกม) — ตั้งเองได้ที่แท็บ ⚙️ ปุ่มลัด:
   ค่าเริ่มต้น  F6 = ออโต้คลิก, F7 = กดปุ่มรัว, F8 = บันทึกมาโคร,
-              F9 = เล่นมาโคร, F10 = กดบัพ
+              F9 = เล่นมาโคร, F10 = กดบัพ, F11 = เดินออโต้ (WASD)
   รองรับปุ่มคีย์บอร์ดทุกปุ่ม (รวมปุ่มพิเศษ เช่น Numpad, ปุ่ม Media)
   และปุ่มเม้าส์ (ปุ่มกลาง / ปุ่มข้าง X1, X2)
 
@@ -42,7 +42,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
 UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
 
@@ -112,9 +112,23 @@ HOTKEY_ACTIONS = [
     ("record", "⏺ บันทึกมาโคร"),
     ("play", "▶ เล่นมาโคร"),
     ("buff", "⏰ กดบัพ"),
+    ("walk", "🚶 เดินออโต้"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
-                   "play": "key:f9", "buff": "key:f10"}
+                   "play": "key:f9", "buff": "key:f10", "walk": "key:f11"}
+
+# รูปแบบการเดินด้วย WASD — ทุกแบบออกแบบให้สมมาตร เดินครบรอบแล้วกลับมาจุดกึ่งกลางเสมอ
+# แต่ละช่วง = (ปุ่มที่กดค้างพร้อมกัน)  กดทีละช่วงนานเท่ากัน
+WALK_PATTERNS = {
+    # วงกลม: เดิน 8 ทิศรอบตัว (แปดเหลี่ยม) ทิศละเท่ากัน ผลรวมการเดิน = ศูนย์ กลับจุดเดิม
+    "⭕ วงกลม": [("w",), ("w", "d"), ("d",), ("s", "d"),
+                ("s",), ("s", "a"), ("a",), ("w", "a")],
+    # เส้นตรง: เดินขึ้น-กลับ แล้วเดินลง-กลับ ผ่านจุดกึ่งกลางทั้งสองฝั่ง
+    "➖ เส้นตรง": [("w",), ("s",), ("s",), ("w",)],
+    # บวก: เดินออกทีละแขน (บน ขวา ล่าง ซ้าย) แล้วเดินกลับจุดกึ่งกลางทุกแขน
+    "➕ บวก": [("w",), ("s",), ("d",), ("a",),
+              ("s",), ("w",), ("a",), ("d",)],
+}
 
 # ชื่อปุ่มพิเศษของคีย์บอร์ด -> ชื่อที่แสดงใน UI
 KEY_DISPLAY = {
@@ -192,8 +206,8 @@ class EasyMacroApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(f"EasyMacro v{APP_VERSION} — มาโครช่วยเล่นเกม")
-        self.geometry("620x640")
-        self.minsize(560, 600)
+        self.geometry("680x640")
+        self.minsize(620, 600)
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("green")
 
@@ -203,6 +217,7 @@ class EasyMacroApp(ctk.CTk):
         self.clicker_running = threading.Event()
         self.spammer_running = threading.Event()
         self.buff_running = threading.Event()
+        self.walk_running = threading.Event()
         self.macro_playing = threading.Event()
         self.recording = False
         self.macro_events = []          # [(เวลา(วิ), ชนิด, ข้อมูล...), ...]
@@ -244,11 +259,13 @@ class EasyMacroApp(ctk.CTk):
         tab_spam = self.tabs.add("⌨️ กดปุ่มรัว")
         tab_buff = self.tabs.add("⏰ กดบัพ")
         tab_macro = self.tabs.add("🎬 บันทึกมาโคร")
+        tab_walk = self.tabs.add("🚶 เดินออโต้")
         tab_hotkey = self.tabs.add("⚙️ ปุ่มลัด")
         self._build_clicker_tab(tab_click)
         self._build_spammer_tab(tab_spam)
         self._build_buff_tab(tab_buff)
         self._build_macro_tab(tab_macro)
+        self._build_walk_tab(tab_walk)
         self._build_hotkey_tab(tab_hotkey)
 
         # ===== แถบปุ่มลัดด้านล่าง =====
@@ -482,7 +499,100 @@ class EasyMacroApp(ctk.CTk):
             command=self.toggle_play)
         self.play_btn.pack(fill="x", pady=6)
 
-    # ---- แท็บ 5: ตั้งค่าปุ่มลัด ----
+    # ---- แท็บ 5: เดินออโต้ ----
+    def _build_walk_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="เดินอัตโนมัติด้วยปุ่ม W A S D ตามรูปแบบที่เลือก\n"
+                              "จุดที่ยืนตอนกดเริ่ม = จุดกึ่งกลางที่มาร์คไว้ เดินครบรอบจะกลับมาจุดเดิมเสมอ",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 10))
+
+        row1 = ctk.CTkFrame(box)
+        row1.pack(fill="x", pady=6)
+        ctk.CTkLabel(row1, text="🧭 รูปแบบเดิน", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 10), pady=10)
+        self.walk_pattern = ctk.CTkSegmentedButton(row1, values=list(WALK_PATTERNS))
+        self.walk_pattern.set("⭕ วงกลม")
+        self.walk_pattern.pack(side="left")
+
+        row2 = ctk.CTkFrame(box)
+        row2.pack(fill="x", pady=6)
+        ctk.CTkLabel(row2, text="⏱️ เดินช่วงละ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.walk_step = ctk.CTkEntry(row2, width=90, justify="center")
+        self.walk_step.insert(0, "1.0")
+        self.walk_step.pack(side="left")
+        ctk.CTkLabel(row2, text="วินาที  (ยิ่งมาก ยิ่งเดินไกลจากจุดกึ่งกลาง)").pack(side="left", padx=8)
+
+        row3 = ctk.CTkFrame(box)
+        row3.pack(fill="x", pady=6)
+        ctk.CTkLabel(row3, text="💤 พักครบรอบ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.walk_pause = ctk.CTkEntry(row3, width=90, justify="center")
+        self.walk_pause.insert(0, "0")
+        self.walk_pause.pack(side="left")
+        ctk.CTkLabel(row3, text="วินาที  (หยุดยืนที่จุดกึ่งกลางก่อนเริ่มรอบใหม่)").pack(side="left", padx=8)
+
+        ctk.CTkLabel(box, text="⭕ วงกลม = เดินวนรอบจุดที่ยืน 8 ทิศ   ➖ เส้นตรง = เดินขึ้น-ลงผ่านจุดที่ยืน\n"
+                              "➕ บวก = เดินออกทีละแขน บน/ขวา/ล่าง/ซ้าย แล้วกลับจุดกึ่งกลางทุกครั้ง",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(4, 0))
+
+        self.walk_btn = ctk.CTkButton(
+            box, text="▶  เริ่มเดินออโต้  (F11)", height=52,
+            font=ctk.CTkFont(size=17, weight="bold"),
+            fg_color=GREEN, hover_color="#268c60",
+            command=self.toggle_walk)
+        self.walk_btn.pack(fill="x", pady=(16, 6))
+
+    def toggle_walk(self):
+        if self.walk_running.is_set():
+            self.walk_running.clear()
+        else:
+            try:
+                step = max(0.1, float(self.walk_step.get()))
+            except ValueError:
+                step = 1.0
+            try:
+                pause = max(0.0, float(self.walk_pause.get()))
+            except ValueError:
+                pause = 0.0
+            seq = WALK_PATTERNS.get(self.walk_pattern.get(), WALK_PATTERNS["⭕ วงกลม"])
+            self.walk_running.set()
+            threading.Thread(target=self._walk_loop, args=(seq, step, pause), daemon=True).start()
+        self._update_walk_ui()
+
+    def _walk_loop(self, seq, step, pause):
+        held = []
+        try:
+            while self.walk_running.is_set():
+                for keys in seq:
+                    if not self.walk_running.is_set():
+                        break
+                    for k in keys:
+                        pydirectinput.keyDown(k)
+                        held.append(k)
+                    self._sleep_unless_stopped(self.walk_running, step)
+                    for k in keys:
+                        pydirectinput.keyUp(k)
+                    held.clear()
+                if pause > 0 and self.walk_running.is_set():
+                    self._sleep_unless_stopped(self.walk_running, pause)
+        finally:
+            # ถูกสั่งหยุดกลางทาง — ปล่อยปุ่มที่กดค้างให้หมด จะได้ไม่เดินต่อเองในเกม
+            for k in held:
+                try:
+                    pydirectinput.keyUp(k)
+                except Exception:
+                    pass
+        self.after(0, self._update_walk_ui)
+
+    def _update_walk_ui(self):
+        hk = self._hk("walk")
+        if self.walk_running.is_set():
+            self.walk_btn.configure(text=f"⏹  หยุดเดิน  ({hk})", fg_color=RED, hover_color="#c04545")
+        else:
+            self.walk_btn.configure(text=f"▶  เริ่มเดินออโต้  ({hk})", fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    # ---- แท็บ 6: ตั้งค่าปุ่มลัด ----
     def _build_hotkey_tab(self, tab):
         box = ctk.CTkFrame(tab, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=8, pady=4)
@@ -506,7 +616,7 @@ class EasyMacroApp(ctk.CTk):
         self.hotkey_hint = ctk.CTkLabel(box, text="", text_color="#888888", justify="left")
         self.hotkey_hint.pack(anchor="w", padx=4, pady=(8, 0))
 
-        ctk.CTkButton(box, text="↩️ คืนค่าเริ่มต้น (F6–F10)", height=36,
+        ctk.CTkButton(box, text="↩️ คืนค่าเริ่มต้น (F6–F11)", height=36,
                       fg_color="#444444", hover_color="#555555",
                       command=self._reset_hotkeys).pack(fill="x", pady=(14, 6))
 
@@ -606,10 +716,11 @@ class EasyMacroApp(ctk.CTk):
         self._update_clicker_ui()
         self._update_spammer_ui()
         self._update_buff_ui()
+        self._update_walk_ui()
         self._update_play_ui()
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
-                  "play": "เล่นมาโคร", "buff": "กดบัพ"}
+                  "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้"}
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
             f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS))
 
@@ -628,6 +739,8 @@ class EasyMacroApp(ctk.CTk):
             self._set_status("กดปุ่มรัวทำงานอยู่", GREEN)
         elif self.buff_running.is_set():
             self._set_status("กดบัพอัตโนมัติทำงานอยู่", GREEN)
+        elif self.walk_running.is_set():
+            self._set_status("เดินออโต้ทำงานอยู่", GREEN)
         else:
             self._set_status("พร้อมใช้งาน", GRAY)
 
@@ -799,12 +912,14 @@ class EasyMacroApp(ctk.CTk):
         self.clicker_running.clear()
         self.spammer_running.clear()
         self.buff_running.clear()
+        self.walk_running.clear()
         self.macro_playing.clear()
         if self.recording:
             self._stop_record()
         self._update_clicker_ui()
         self._update_spammer_ui()
         self._update_buff_ui()
+        self._update_walk_ui()
         self._update_play_ui()
 
     def toggle_play(self):
@@ -914,7 +1029,7 @@ class EasyMacroApp(ctk.CTk):
         """สั่งงานฟังก์ชันที่ผูกกับปุ่มลัดนี้ (ถ้ามี) — เรียกจากเธรดของ listener"""
         handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
                     "record": self.toggle_record, "play": self.toggle_play,
-                    "buff": self.toggle_buff}
+                    "buff": self.toggle_buff, "walk": self.toggle_walk}
         for action, bound in self.hotkeys.items():
             if bound == hid:
                 self.after(0, handlers[action])
@@ -1109,12 +1224,16 @@ start "" "{exe_name}"
             for entry, key in ((self.click_interval, "click_interval"),
                                (self.spam_keys, "spam_keys"),
                                (self.spam_interval, "spam_interval"),
-                               (self.macro_loops, "macro_loops")):
+                               (self.macro_loops, "macro_loops"),
+                               (self.walk_step, "walk_step"),
+                               (self.walk_pause, "walk_pause")):
                 if key in cfg:
                     entry.delete(0, tk.END)
                     entry.insert(0, str(cfg[key]))
             self.click_button.set(cfg.get("click_button", "ซ้าย"))
             self.click_mode.set(cfg.get("click_mode", "ตามเม้าส์"))
+            if cfg.get("walk_pattern") in WALK_PATTERNS:
+                self.walk_pattern.set(cfg["walk_pattern"])
             self._on_click_mode(self.click_mode.get())
             if cfg.get("click_pos"):
                 self.click_pos = tuple(cfg["click_pos"])
@@ -1147,6 +1266,9 @@ start "" "{exe_name}"
             "spam_interval": self.spam_interval.get(),
             "macro_loops": self.macro_loops.get(),
             "record_moves": bool(self.record_moves.get()),
+            "walk_pattern": self.walk_pattern.get(),
+            "walk_step": self.walk_step.get(),
+            "walk_pause": self.walk_pause.get(),
             "hotkeys": self.hotkeys,
             "buffs": [{"enabled": bool(r["enabled"].get()),
                        "key": r["key"].get(),

@@ -1,6 +1,6 @@
 {
-  "version": "1.1.0",
-  "notes": "เวอร์ชัน 1.1.0\n- เพิ่มระบบอัพเดทออนไลน์\n- กดหยุดเล่นมาโคร (F9) แล้วหยุดทุกการทำงานทันที (ปุ่มหยุดฉุกเฉิน)",
+  "version": "1.2.0",
+  "notes": "เวอร์ชัน 1.2.0\n- เพิ่มแท็บ 🚶 เดินออโต้ (F11): เดินด้วยปุ่ม WASD เป็นวงกลม / เส้นตรง / รูปบวก\n  มาร์คจุดที่ยืนเป็นจุดกึ่งกลาง เดินครบรอบกลับมาจุดเดิมเสมอ\n\nเวอร์ชัน 1.1.0\n- เพิ่มระบบอัพเดทออนไลน์\n- กดหยุดเล่นมาโคร (F9) แล้วหยุดทุกการทำงานทันที (ปุ่มหยุดฉุกเฉิน)",
   "source_base": "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main",
   "source_files": ["main.py"],
   "exe_url": "https://github.com/aezamakill-rgb/EasyMacro/releases/latest/download/EasyMacro.exe"
