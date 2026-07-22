@@ -1,0 +1,7 @@
+{
+  "version": "1.1.0",
+  "notes": "เวอร์ชัน 1.1.0\n- เพิ่มระบบอัพเดทออนไลน์\n- กดหยุดเล่นมาโคร (F9) แล้วหยุดทุกการทำงานทันที (ปุ่มหยุดฉุกเฉิน)",
+  "source_base": "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main",
+  "source_files": ["main.py"],
+  "exe_url": "https://github.com/aezamakill-rgb/EasyMacro/releases/latest/download/EasyMacro.exe"
+}

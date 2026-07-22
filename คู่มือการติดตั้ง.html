@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>คู่มือการติดตั้ง EasyMacro</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Segoe UI", "Leelawadee UI", Tahoma, sans-serif;
+    background: #1a1a2e; color: #e8e8e8;
+    line-height: 1.8; padding: 24px 16px;
+  }
+  .page { max-width: 760px; margin: 0 auto; }
+  h1 {
+    font-size: 1.9rem; margin-bottom: 4px;
+    background: linear-gradient(90deg, #2fa572, #6fd6a8);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .subtitle { color: #999; margin-bottom: 28px; }
+  h2 {
+    font-size: 1.3rem; color: #6fd6a8;
+    margin: 32px 0 12px; padding-bottom: 6px;
+    border-bottom: 2px solid #2fa57240;
+  }
+  .step {
+    display: flex; gap: 14px; align-items: flex-start;
+    background: #23233a; border-radius: 12px;
+    padding: 16px 18px; margin-bottom: 12px;
+  }
+  .step-num {
+    flex-shrink: 0; width: 36px; height: 36px;
+    background: #2fa572; color: #fff; font-weight: bold; font-size: 1.1rem;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  }
+  .step b { color: #fff; }
+  .file {
+    background: #111; color: #ffd479; padding: 2px 8px;
+    border-radius: 6px; font-family: Consolas, monospace; font-size: 0.95em;
+  }
+  .warn {
+    background: #3a2e1a; border-left: 4px solid #e8a33d;
+    border-radius: 8px; padding: 12px 16px; margin: 12px 0; color: #f0d9b0;
+  }
+  .ok {
+    background: #1a3a2a; border-left: 4px solid #2fa572;
+    border-radius: 8px; padding: 12px 16px; margin: 12px 0; color: #b8e6cd;
+  }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #333; }
+  th { background: #23233a; color: #6fd6a8; }
+  kbd {
+    background: #333; border: 1px solid #555; border-bottom-width: 3px;
+    border-radius: 6px; padding: 1px 8px; font-family: inherit; color: #fff;
+  }
+  details {
+    background: #23233a; border-radius: 10px;
+    padding: 12px 16px; margin-bottom: 10px;
+  }
+  summary { cursor: pointer; font-weight: bold; color: #fff; }
+  details p { margin-top: 8px; color: #ccc; }
+  a { color: #6fd6a8; }
+  .footer { margin-top: 36px; color: #777; font-size: 0.9rem; text-align: center; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <h1>🎮 EasyMacro</h1>
+  <p class="subtitle">คู่มือการติดตั้งและเริ่มใช้งาน — อ่านจบใน 3 นาที</p>
+
+  <h2>📦 ขั้นตอนการติดตั้ง (แค่ 2 ขั้น ไม่ต้องลงอะไรเพิ่ม)</h2>
+
+  <div class="step">
+    <div class="step-num">1</div>
+    <div>
+      <b>แตกไฟล์ zip</b><br>
+      คลิกขวาที่ไฟล์ <span class="file">EasyMacro.zip</span> → เลือก <b>Extract All...</b> (แตกไฟล์ทั้งหมด)
+      แล้ววางโฟลเดอร์ไว้ที่ไหนก็ได้ เช่น Desktop
+      <div class="warn">⚠️ ต้องแตก zip ก่อนเสมอ ห้ามเปิดไฟล์จากในหน้าต่าง zip โดยตรง
+      ไม่งั้นโปรแกรมจะจำค่าที่ตั้งไว้ไม่ได้</div>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-num">2</div>
+    <div>
+      <b>ดับเบิลคลิก <span class="file">EasyMacro.exe</span></b><br>
+      หน้าต่างโปรแกรมจะเด้งขึ้นมา พร้อมใช้งานทันที
+      (ครั้งแรกอาจรอ 5-10 วินาที)
+      <div class="ok">✅ ไม่ต้องติดตั้ง Python ไม่ต้องลงอะไรเพิ่มทั้งสิ้น ทุกอย่างรวมอยู่ในไฟล์เดียวแล้ว</div>
+    </div>
+  </div>
+
+  <h2>🕹️ ฟีเจอร์และปุ่มลัด</h2>
+  <p>ปุ่มลัดกดได้ตลอดแม้กำลังเล่นเกมอยู่ ไม่ต้องสลับหน้าต่างออกมา</p>
+  <table>
+    <tr><th>แท็บ</th><th>ใช้ทำอะไร</th><th>ปุ่มลัด</th></tr>
+    <tr><td>🖱️ ออโต้คลิก</td><td>คลิกเม้าส์ซ้ำๆ อัตโนมัติ ตั้งความเร็ว เลือกซ้าย/ขวา คลิกตามเม้าส์หรือล็อกจุด</td><td><kbd>F6</kbd></td></tr>
+    <tr><td>⌨️ กดปุ่มรัว</td><td>กดปุ่มคีย์บอร์ดวนซ้ำ เช่นสกิล 1,2,3 ตั้งจังหวะได้</td><td><kbd>F7</kbd></td></tr>
+    <tr><td>⏰ กดบัพ</td><td>กดปุ่มบัพตามเวลา ตั้งได้ 5 ปุ่ม แต่ละปุ่มตั้งวินาทีแยกกัน</td><td><kbd>F10</kbd></td></tr>
+    <tr><td>🎬 บันทึกมาโคร</td><td>อัดการกดปุ่ม+คลิกของเรา แล้วให้โปรแกรมเล่นซ้ำกี่รอบก็ได้</td><td><kbd>F8</kbd> อัด / <kbd>F9</kbd> เล่น</td></tr>
+  </table>
+  <div class="ok">💾 ค่าทุกอย่างที่ตั้งไว้จะถูกจำอัตโนมัติ ปิดเปิดโปรแกรมใหม่ก็ไม่ต้องตั้งใหม่</div>
+
+  <h2>🔧 แก้ปัญหาที่เจอบ่อย</h2>
+
+  <details>
+    <summary>Windows ขึ้นเตือน "Windows protected your PC" ตอนเปิดโปรแกรม</summary>
+    <p>เป็นการเตือนปกติของไฟล์ .exe ที่โหลดมาจากเน็ตและยังไม่มีลายเซ็นดิจิทัล
+    ให้กด <b>More info</b> → <b>Run anyway</b> ได้เลย</p>
+  </details>
+
+  <details>
+    <summary>โปรแกรมแอนตี้ไวรัสเตือน หรือลบไฟล์ EasyMacro.exe ทิ้ง</summary>
+    <p>โปรแกรมมาโครที่แพ็คด้วย Python มักโดนแอนตี้ไวรัสเข้าใจผิดได้ (false positive)
+    เพราะมันทำงานคล้ายกัน คือส่งปุ่มกด/คลิกอัตโนมัติ —
+    ให้เพิ่ม EasyMacro.exe ในรายการยกเว้น (Exclusions / Allow) ของแอนตี้ไวรัส
+    หรือกด Restore จาก Quarantine</p>
+  </details>
+
+  <details>
+    <summary>เปิดโปรแกรมได้ แต่กดปุ่มในเกมไม่เข้า / มาโครไม่ทำงานในเกม</summary>
+    <p>เกมบางตัวเปิดแบบสิทธิ์แอดมิน โปรแกรมเราเลยส่งปุ่มเข้าไม่ถึง —
+    ให้คลิกขวาที่ <span class="file">EasyMacro.exe</span> → <b>Run as administrator</b>
+    แล้วลองใหม่</p>
+  </details>
+
+  <details>
+    <summary>ดับเบิลคลิกแล้วรอนานมาก โปรแกรมไม่ขึ้นสักที</summary>
+    <p>ครั้งแรกที่เปิด โปรแกรมต้องแตกไฟล์ข้างในก่อน อาจใช้เวลา 5-10 วินาที
+    (เครื่องช้าอาจถึง 20 วินาที) รอสักหน่อยแล้วจะขึ้นเอง
+    อย่ากดดับเบิลคลิกรัวๆ เดี๋ยวเปิดมาหลายหน้าต่าง</p>
+  </details>
+
+  <details>
+    <summary>ปุ่มลัด F6-F10 กดแล้วไม่ทำงาน</summary>
+    <p>เช็คว่าโปรแกรม EasyMacro ยังเปิดอยู่ (ดูที่ taskbar)
+    และคีย์บอร์ดบางรุ่นต้องกดปุ่ม <kbd>Fn</kbd> ค้างไว้พร้อมกับ F6-F10
+    หรือสลับโหมด Fn Lock ก่อน</p>
+  </details>
+
+  <details>
+    <summary>อยากลบโปรแกรมออกจากเครื่อง</summary>
+    <p>ลบโฟลเดอร์ EasyMacro ทิ้งได้เลย จบ ไม่มีอะไรฝังในเครื่อง</p>
+  </details>
+
+  <h2>⚠️ ข้อควรระวัง</h2>
+  <div class="warn">
+    เกมออนไลน์บางเกมมีกฎ<b>ห้ามใช้โปรแกรมมาโคร</b> และอาจโดนแบนได้
+    โปรดเช็คกฎของเกมที่เล่นก่อน และใช้กับเกมที่อนุญาตเท่านั้น
+  </div>
+
+  <p class="footer">EasyMacro — โปรแกรมมาโครช่วยเล่นเกม UI ภาษาไทย</p>
+
+</div>
+</body>
+</html>

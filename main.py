@@ -1,0 +1,1181 @@
+# -*- coding: utf-8 -*-
+"""
+EasyMacro — โปรแกรมมาโครช่วยเล่นเกม
+ควบคุมคีย์บอร์ดและเม้าส์อัตโนมัติ UI ภาษาไทย ตั้งค่าง่าย
+
+ปุ่มลัด (ใช้ได้ทุกที่ แม้อยู่ในเกม) — ตั้งเองได้ที่แท็บ ⚙️ ปุ่มลัด:
+  ค่าเริ่มต้น  F6 = ออโต้คลิก, F7 = กดปุ่มรัว, F8 = บันทึกมาโคร,
+              F9 = เล่นมาโคร, F10 = กดบัพ
+  รองรับปุ่มคีย์บอร์ดทุกปุ่ม (รวมปุ่มพิเศษ เช่น Numpad, ปุ่ม Media)
+  และปุ่มเม้าส์ (ปุ่มกลาง / ปุ่มข้าง X1, X2)
+
+ปุ่มหยุดเล่นมาโคร (ค่าเริ่มต้น F9) เป็นปุ่มหยุดฉุกเฉิน — กดแล้วหยุดทุกการทำงานทันที
+
+ระบบอัพเดทออนไลน์: เช็คเวอร์ชันใหม่จากอินเทอร์เน็ตอัตโนมัติตอนเปิดโปรแกรม
+และกดตรวจสอบเองได้ที่แท็บ ⚙️ ปุ่มลัด (ดูวิธีปล่อยอัพเดทใน วิธีปล่อยอัพเดท.md)
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import urllib.request
+
+import customtkinter as ctk
+import pydirectinput
+from pynput import keyboard, mouse
+from pynput.keyboard import Key, KeyCode
+from pynput.mouse import Button, Controller as MouseController
+
+pydirectinput.PAUSE = 0
+pydirectinput.FAILSAFE = False
+
+# ตอนแพ็คเป็น .exe ให้เก็บไฟล์ config ไว้ข้างๆ ตัว .exe ไม่ใช่โฟลเดอร์ชั่วคราว
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(sys.executable)
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_FILE = os.path.join(APP_DIR, "config.json")
+MACRO_FILE = os.path.join(APP_DIR, "macro.json")
+
+# ================================ ระบบอัพเดทออนไลน์ ================================
+APP_VERSION = "1.1.0"
+# ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
+UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
+
+
+def _version_tuple(v):
+    """แปลงข้อความเวอร์ชัน เช่น "1.2.3" เป็น (1, 2, 3) ไว้เทียบว่าอันไหนใหม่กว่า"""
+    parts = []
+    for p in str(v).strip().lstrip("vV").split("."):
+        try:
+            parts.append(int(p))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts) if parts else (0,)
+
+
+def _http_get(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": "EasyMacro-Updater"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def fetch_update_info():
+    """อ่าน update.json จากเน็ต — ถ้ามีเวอร์ชันใหม่กว่าคืนข้อมูลมา ไม่มีคืน None"""
+    info = json.loads(_http_get(UPDATE_URL, timeout=15).decode("utf-8"))
+    if _version_tuple(info.get("version", "0")) > _version_tuple(APP_VERSION):
+        return info
+    return None
+
+# สีหลักของธีม
+GREEN = "#2fa572"
+RED = "#e05555"
+ORANGE = "#e8a33d"
+GRAY = "#8a8a8a"
+
+# แปลงปุ่มพิเศษของ pynput -> ชื่อปุ่มของ pydirectinput
+SPECIAL_KEYS = {
+    Key.space: "space", Key.enter: "enter", Key.tab: "tab", Key.esc: "esc",
+    Key.shift: "shift", Key.shift_r: "shiftright", Key.ctrl_l: "ctrl",
+    Key.ctrl_r: "ctrlright", Key.alt_l: "alt", Key.alt_r: "altright",
+    Key.backspace: "backspace", Key.delete: "delete", Key.insert: "insert",
+    Key.home: "home", Key.end: "end", Key.page_up: "pageup",
+    Key.page_down: "pagedown", Key.up: "up", Key.down: "down",
+    Key.left: "left", Key.right: "right", Key.caps_lock: "capslock",
+    **{getattr(Key, f"f{i}"): f"f{i}" for i in range(1, 13)},
+}
+
+
+def pynput_to_name(key):
+    """แปลง key ของ pynput เป็นชื่อปุ่มที่ pydirectinput เข้าใจ"""
+    if isinstance(key, KeyCode):
+        if key.char:
+            return key.char.lower()
+        # ปุ่มตัวเลข numpad หรือปุ่มที่อ่าน char ไม่ได้
+        if key.vk and 96 <= key.vk <= 105:
+            return f"num{key.vk - 96}"
+        return None
+    return SPECIAL_KEYS.get(key)
+
+
+# ================================ ระบบปุ่มลัดตั้งเองได้ ================================
+# รหัสปุ่มลัดเก็บเป็นข้อความ:  "key:<ชื่อปุ่มพิเศษ>"  /  "vk:<รหัสปุ่ม>"  /  "mouse:<ปุ่มเม้าส์>"
+# ปุ่มตัวอักษร/ตัวเลขเก็บเป็น vk (รหัสปุ่มจริงบนคีย์บอร์ด) จะได้ไม่เพี้ยนตอนสลับภาษาไทย/อังกฤษ
+
+HOTKEY_ACTIONS = [
+    ("clicker", "🖱️ ออโต้คลิก"),
+    ("spammer", "⌨️ กดปุ่มรัว"),
+    ("record", "⏺ บันทึกมาโคร"),
+    ("play", "▶ เล่นมาโคร"),
+    ("buff", "⏰ กดบัพ"),
+]
+DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
+                   "play": "key:f9", "buff": "key:f10"}
+
+# ชื่อปุ่มพิเศษของคีย์บอร์ด -> ชื่อที่แสดงใน UI
+KEY_DISPLAY = {
+    "space": "Space", "enter": "Enter", "tab": "Tab", "esc": "Esc",
+    "backspace": "Backspace", "insert": "Insert", "delete": "Delete",
+    "home": "Home", "end": "End", "page_up": "PageUp", "page_down": "PageDown",
+    "caps_lock": "CapsLock", "num_lock": "NumLock", "scroll_lock": "ScrollLock",
+    "print_screen": "PrintScreen", "pause": "Pause", "menu": "Menu",
+    "shift": "Shift ซ้าย", "shift_l": "Shift ซ้าย", "shift_r": "Shift ขวา",
+    "ctrl": "Ctrl ซ้าย", "ctrl_l": "Ctrl ซ้าย", "ctrl_r": "Ctrl ขวา",
+    "alt": "Alt ซ้าย", "alt_l": "Alt ซ้าย", "alt_r": "Alt ขวา", "alt_gr": "AltGr",
+    "cmd": "Win", "cmd_l": "Win", "cmd_r": "Win ขวา",
+    "up": "ลูกศร ↑", "down": "ลูกศร ↓", "left": "ลูกศร ←", "right": "ลูกศร →",
+    "media_play_pause": "Media เล่น/พัก", "media_next": "Media ถัดไป",
+    "media_previous": "Media ก่อนหน้า", "media_volume_up": "เสียง +",
+    "media_volume_down": "เสียง -", "media_volume_mute": "ปิดเสียง",
+}
+
+# รหัส vk ของปุ่มที่อ่านชื่อไม่ได้จาก char -> ชื่อที่แสดง
+VK_DISPLAY = {
+    **{96 + i: f"Num {i}" for i in range(10)},
+    106: "Num *", 107: "Num +", 109: "Num -", 110: "Num .", 111: "Num /",
+    186: ";", 187: "=", 188: ",", 189: "-", 190: ".", 191: "/",
+    192: "`", 219: "[", 220: "\\", 221: "]", 222: "'",
+}
+
+MOUSE_DISPLAY = {
+    "middle": "เม้าส์กลาง", "x1": "เม้าส์ข้าง X1", "x2": "เม้าส์ข้าง X2",
+    "left": "เม้าส์ซ้าย", "right": "เม้าส์ขวา",
+}
+
+
+def key_to_id(key):
+    """แปลงปุ่มคีย์บอร์ดจาก pynput เป็นรหัสปุ่มลัด (ข้อความ)"""
+    if isinstance(key, KeyCode):
+        if key.vk is not None:
+            return f"vk:{key.vk}"
+        if key.char:
+            return f"key:{key.char.lower()}"
+        return None
+    try:
+        return f"key:{key.name}"
+    except AttributeError:
+        return None
+
+
+def button_to_id(button):
+    """แปลงปุ่มเม้าส์จาก pynput เป็นรหัสปุ่มลัด (ข้อความ)"""
+    return f"mouse:{button.name}"
+
+
+def hotkey_display(hid):
+    """แปลงรหัสปุ่มลัดเป็นชื่อที่อ่านง่ายสำหรับแสดงใน UI"""
+    if not hid:
+        return "ยังไม่ตั้ง"
+    kind, _, val = hid.partition(":")
+    if kind == "mouse":
+        return MOUSE_DISPLAY.get(val, f"เม้าส์ {val.upper()}")
+    if kind == "vk":
+        try:
+            v = int(val)
+        except ValueError:
+            return hid
+        if 48 <= v <= 57 or 65 <= v <= 90:   # ตัวเลข 0-9 / ตัวอักษร A-Z
+            return chr(v)
+        return VK_DISPLAY.get(v, f"ปุ่มพิเศษ #{v}")
+    if len(val) == 1:
+        return val.upper()
+    if val.startswith("f") and val[1:].isdigit():
+        return val.upper()
+    return KEY_DISPLAY.get(val, val.replace("_", " ").title())
+
+
+class EasyMacroApp(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+        self.title(f"EasyMacro v{APP_VERSION} — มาโครช่วยเล่นเกม")
+        self.geometry("620x640")
+        self.minsize(560, 600)
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("green")
+
+        self.mouse_ctl = MouseController()
+
+        # สถานะการทำงาน
+        self.clicker_running = threading.Event()
+        self.spammer_running = threading.Event()
+        self.buff_running = threading.Event()
+        self.macro_playing = threading.Event()
+        self.recording = False
+        self.macro_events = []          # [(เวลา(วิ), ชนิด, ข้อมูล...), ...]
+        self._record_start = 0.0
+        self._rec_listeners = []
+
+        # ปุ่มลัดที่ตั้งไว้ (action -> รหัสปุ่ม) และสถานะโหมดจับปุ่มใหม่
+        self.hotkeys = dict(DEFAULT_HOTKEYS)
+        self._capturing = None          # action ที่กำลังรอจับปุ่มใหม่อยู่
+        self._capture_listeners = []
+        self._held_hotkeys = set()      # ปุ่มลัดที่กำลังถูกกดค้าง — กันสัญญาณกดซ้ำรัวของ Windows
+        self._play_gen = 0              # เลขรุ่นของการเล่นมาโคร กันเธรดเก่าเล่นซ้อน
+
+        self._build_ui()
+        self._load_config()
+        self._load_macro_file()
+        self._refresh_hotkey_ui()
+        self._start_hotkey_listener()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        # เช็คอัพเดทอัตโนมัติหลังเปิดโปรแกรม 3 วินาที (ทำเงียบๆ เบื้องหลัง)
+        self.after(3000, self._auto_check_update)
+
+    # ---------------------------------------------------------------- UI ----
+    def _build_ui(self):
+        # ===== แถบหัวโปรแกรม =====
+        header = ctk.CTkFrame(self, corner_radius=0, fg_color="#1a1a1a")
+        header.pack(fill="x")
+        ctk.CTkLabel(header, text="🎮 EasyMacro",
+                     font=ctk.CTkFont(size=24, weight="bold")).pack(side="left", padx=16, pady=10)
+        self.status_label = ctk.CTkLabel(header, text="●  พร้อมใช้งาน",
+                                         font=ctk.CTkFont(size=15, weight="bold"),
+                                         text_color=GRAY)
+        self.status_label.pack(side="right", padx=16)
+
+        # ===== แท็บหลัก =====
+        self.tabs = ctk.CTkTabview(self, corner_radius=10)
+        self.tabs.pack(fill="both", expand=True, padx=12, pady=(6, 0))
+        tab_click = self.tabs.add("🖱️ ออโต้คลิก")
+        tab_spam = self.tabs.add("⌨️ กดปุ่มรัว")
+        tab_buff = self.tabs.add("⏰ กดบัพ")
+        tab_macro = self.tabs.add("🎬 บันทึกมาโคร")
+        tab_hotkey = self.tabs.add("⚙️ ปุ่มลัด")
+        self._build_clicker_tab(tab_click)
+        self._build_spammer_tab(tab_spam)
+        self._build_buff_tab(tab_buff)
+        self._build_macro_tab(tab_macro)
+        self._build_hotkey_tab(tab_hotkey)
+
+        # ===== แถบปุ่มลัดด้านล่าง =====
+        footer = ctk.CTkFrame(self, corner_radius=0, fg_color="#1a1a1a")
+        footer.pack(fill="x", side="bottom")
+        self.footer_label = ctk.CTkLabel(
+            footer, text="", font=ctk.CTkFont(size=13), text_color="#bbbbbb")
+        self.footer_label.pack(pady=8)
+
+    # ---- แท็บ 1: ออโต้คลิก ----
+    def _build_clicker_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="คลิกเม้าส์ซ้ำๆ อัตโนมัติ เช่น ฟาร์มของ / โจมตีรัว",
+                     text_color="#aaaaaa").pack(anchor="w", pady=(4, 10))
+
+        # ความเร็วในการคลิก
+        row1 = ctk.CTkFrame(box)
+        row1.pack(fill="x", pady=6)
+        ctk.CTkLabel(row1, text="⏱️ คลิกทุกๆ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.click_interval = ctk.CTkEntry(row1, width=90, justify="center")
+        self.click_interval.insert(0, "100")
+        self.click_interval.pack(side="left")
+        ctk.CTkLabel(row1, text="มิลลิวินาที  (100 = คลิก 10 ครั้ง/วินาที)").pack(side="left", padx=8)
+
+        # ปุ่มเม้าส์ที่ใช้
+        row2 = ctk.CTkFrame(box)
+        row2.pack(fill="x", pady=6)
+        ctk.CTkLabel(row2, text="🖱️ ปุ่มที่คลิก", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 10), pady=10)
+        self.click_button = ctk.CTkSegmentedButton(row2, values=["ซ้าย", "ขวา"])
+        self.click_button.set("ซ้าย")
+        self.click_button.pack(side="left")
+
+        # ตำแหน่งที่คลิก
+        row3 = ctk.CTkFrame(box)
+        row3.pack(fill="x", pady=6)
+        ctk.CTkLabel(row3, text="📍 ตำแหน่ง", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 10), pady=10)
+        self.click_mode = ctk.CTkSegmentedButton(
+            row3, values=["ตามเม้าส์", "จุดที่กำหนด"], command=self._on_click_mode)
+        self.click_mode.set("ตามเม้าส์")
+        self.click_mode.pack(side="left")
+        self.pick_pos_btn = ctk.CTkButton(row3, text="เลือกจุด (นับถอยหลัง 3 วิ)",
+                                          width=170, command=self._pick_position, state="disabled")
+        self.pick_pos_btn.pack(side="left", padx=10)
+        self.click_pos = None
+        self.pos_label = ctk.CTkLabel(box, text="", text_color=ORANGE)
+        self.pos_label.pack(anchor="w", padx=12)
+
+        # ปุ่มเริ่ม/หยุด
+        self.clicker_btn = ctk.CTkButton(
+            box, text="▶  เริ่มออโต้คลิก  (F6)", height=52,
+            font=ctk.CTkFont(size=17, weight="bold"),
+            fg_color=GREEN, hover_color="#268c60",
+            command=self.toggle_clicker)
+        self.clicker_btn.pack(fill="x", pady=(18, 6))
+
+    # ---- แท็บ 2: กดปุ่มรัว ----
+    def _build_spammer_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="กดปุ่มคีย์บอร์ดซ้ำๆ เช่น กดสกิล 1,2,3 วนไปเรื่อยๆ",
+                     text_color="#aaaaaa").pack(anchor="w", pady=(4, 10))
+
+        row1 = ctk.CTkFrame(box)
+        row1.pack(fill="x", pady=6)
+        ctk.CTkLabel(row1, text="⌨️ ปุ่มที่จะกด", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.spam_keys = ctk.CTkEntry(row1, width=200, justify="center",
+                                      placeholder_text="เช่น 1,2,3 หรือ e")
+        self.spam_keys.insert(0, "1")
+        self.spam_keys.pack(side="left")
+        ctk.CTkLabel(box, text="ใส่หลายปุ่มคั่นด้วยลูกน้ำ ( , ) โปรแกรมจะกดวนตามลำดับ\n"
+                              "ปุ่มพิเศษพิมพ์ชื่อได้ เช่น space, enter, shift, f1",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 4))
+
+        row2 = ctk.CTkFrame(box)
+        row2.pack(fill="x", pady=6)
+        ctk.CTkLabel(row2, text="⏱️ กดทุกๆ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.spam_interval = ctk.CTkEntry(row2, width=90, justify="center")
+        self.spam_interval.insert(0, "500")
+        self.spam_interval.pack(side="left")
+        ctk.CTkLabel(row2, text="มิลลิวินาที  (500 = กด 2 ครั้ง/วินาที)").pack(side="left", padx=8)
+
+        self.spammer_btn = ctk.CTkButton(
+            box, text="▶  เริ่มกดปุ่มรัว  (F7)", height=52,
+            font=ctk.CTkFont(size=17, weight="bold"),
+            fg_color=GREEN, hover_color="#268c60",
+            command=self.toggle_spammer)
+        self.spammer_btn.pack(fill="x", pady=(18, 6))
+
+    # ---- แท็บ 3: กดบัพ ----
+    def _build_buff_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="กดปุ่มบัพให้อัตโนมัติตามเวลา แต่ละปุ่มตั้งวินาทีแยกกันได้\n"
+                              "เช่น บัพ F1 ทุก 60 วิ, ยาเพิ่มพลัง 2 ทุก 180 วิ",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 8))
+
+        # หัวตาราง
+        head = ctk.CTkFrame(box, fg_color="transparent")
+        head.pack(fill="x")
+        ctk.CTkLabel(head, text="ใช้", width=50).pack(side="left", padx=(10, 4))
+        ctk.CTkLabel(head, text="ปุ่มบัพ", width=90).pack(side="left", padx=4)
+        ctk.CTkLabel(head, text="กดทุกๆ (วินาที)", width=110).pack(side="left", padx=4)
+        ctk.CTkLabel(head, text="สถานะ").pack(side="left", padx=8)
+
+        # ช่องบัพ 5 ช่อง
+        self.buff_rows = []
+        for i in range(5):
+            row = ctk.CTkFrame(box)
+            row.pack(fill="x", pady=3)
+            enabled = ctk.CTkCheckBox(row, text="", width=50)
+            enabled.pack(side="left", padx=(14, 0), pady=7)
+            key = ctk.CTkEntry(row, width=90, justify="center",
+                               placeholder_text=f"เช่น f{i + 1}")
+            key.pack(side="left", padx=4)
+            secs = ctk.CTkEntry(row, width=110, justify="center",
+                                placeholder_text="เช่น 60")
+            secs.pack(side="left", padx=4)
+            status = ctk.CTkLabel(row, text="—", text_color="#888888", anchor="w")
+            status.pack(side="left", padx=8, fill="x", expand=True)
+            self.buff_rows.append({"enabled": enabled, "key": key,
+                                   "secs": secs, "status": status})
+
+        ctk.CTkLabel(box, text="ติ๊ก ✔ เฉพาะช่องที่จะใช้  เริ่มทำงานแล้วจะกดทันที 1 ครั้งก่อน แล้วนับเวลารอรอบถัดไป",
+                     text_color="#888888").pack(anchor="w", padx=4, pady=(6, 0))
+
+        self.buff_btn = ctk.CTkButton(
+            box, text="▶  เริ่มกดบัพ  (F10)", height=52,
+            font=ctk.CTkFont(size=17, weight="bold"),
+            fg_color=GREEN, hover_color="#268c60",
+            command=self.toggle_buff)
+        self.buff_btn.pack(fill="x", pady=(14, 6))
+
+    def toggle_buff(self):
+        if self.buff_running.is_set():
+            self.buff_running.clear()
+        else:
+            # รวมเฉพาะช่องที่ติ๊กใช้และกรอกครบ
+            buffs = []
+            for i, row in enumerate(self.buff_rows):
+                if not row["enabled"].get():
+                    row["status"].configure(text="—", text_color="#888888")
+                    continue
+                key = row["key"].get().strip().lower()
+                try:
+                    secs = float(row["secs"].get())
+                except ValueError:
+                    secs = 0
+                if not key or secs < 1:
+                    row["status"].configure(text="⚠️ กรอกปุ่มและวินาที (อย่างน้อย 1)",
+                                            text_color=ORANGE)
+                    return
+                buffs.append({"idx": i, "key": key, "secs": secs})
+            if not buffs:
+                self.buff_rows[0]["status"].configure(text="⚠️ ยังไม่ได้ติ๊กใช้ช่องไหนเลย",
+                                                      text_color=ORANGE)
+                return
+            self.buff_running.set()
+            threading.Thread(target=self._buff_loop, args=(buffs,), daemon=True).start()
+        self._update_buff_ui()
+
+    def _buff_loop(self, buffs):
+        # กดทุกบัพทันที 1 รอบแรก แล้วตั้งเวลารอบถัดไปของแต่ละปุ่ม
+        now = time.time()
+        for b in buffs:
+            b["next"] = now
+        while self.buff_running.is_set():
+            now = time.time()
+            for b in buffs:
+                if now >= b["next"]:
+                    try:
+                        pydirectinput.press(b["key"])
+                    except Exception:
+                        pass
+                    b["next"] = now + b["secs"]
+                remain = max(0, int(b["next"] - now))
+                self.after(0, self._set_buff_status, b["idx"],
+                           f"✅ อีก {remain} วิ กดอีกครั้ง", GREEN)
+            time.sleep(0.2)
+        for b in buffs:
+            self.after(0, self._set_buff_status, b["idx"], "หยุดแล้ว", "#888888")
+        self.after(0, self._update_buff_ui)
+
+    def _set_buff_status(self, idx, text, color):
+        self.buff_rows[idx]["status"].configure(text=text, text_color=color)
+
+    def _update_buff_ui(self):
+        hk = self._hk("buff")
+        if self.buff_running.is_set():
+            self.buff_btn.configure(text=f"⏹  หยุดกดบัพ  ({hk})", fg_color=RED, hover_color="#c04545")
+        else:
+            self.buff_btn.configure(text=f"▶  เริ่มกดบัพ  ({hk})", fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    # ---- แท็บ 4: บันทึกมาโคร ----
+    def _build_macro_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="อัดการกดปุ่ม+คลิกเม้าส์ของเรา แล้วให้โปรแกรมเล่นซ้ำให้",
+                     text_color="#aaaaaa").pack(anchor="w", pady=(4, 10))
+
+        row1 = ctk.CTkFrame(box)
+        row1.pack(fill="x", pady=6)
+        ctk.CTkLabel(row1, text="🔁 เล่นซ้ำ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.macro_loops = ctk.CTkEntry(row1, width=90, justify="center")
+        self.macro_loops.insert(0, "1")
+        self.macro_loops.pack(side="left")
+        ctk.CTkLabel(row1, text="รอบ  (ใส่ 0 = วนไม่หยุดจนกว่าจะกด F9)").pack(side="left", padx=8)
+
+        self.record_moves = ctk.CTkCheckBox(box, text="บันทึกการเลื่อนเม้าส์ด้วย (ไฟล์จะใหญ่ขึ้น)")
+        self.record_moves.pack(anchor="w", padx=12, pady=6)
+
+        self.macro_info = ctk.CTkLabel(box, text="ยังไม่มีมาโครที่บันทึกไว้", text_color=ORANGE)
+        self.macro_info.pack(anchor="w", padx=12, pady=(4, 8))
+
+        self.record_btn = ctk.CTkButton(
+            box, text="⏺  เริ่มบันทึก  (F8)", height=48,
+            font=ctk.CTkFont(size=16, weight="bold"),
+            fg_color=RED, hover_color="#c04545",
+            command=self.toggle_record)
+        self.record_btn.pack(fill="x", pady=6)
+
+        self.play_btn = ctk.CTkButton(
+            box, text="▶  เล่นมาโคร  (F9)", height=48,
+            font=ctk.CTkFont(size=16, weight="bold"),
+            fg_color=GREEN, hover_color="#268c60",
+            command=self.toggle_play)
+        self.play_btn.pack(fill="x", pady=6)
+
+    # ---- แท็บ 5: ตั้งค่าปุ่มลัด ----
+    def _build_hotkey_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="ตั้งปุ่มลัดเปิด/ปิดแต่ละฟังก์ชันเองได้ — กดปุ่มด้านขวาแล้วกดปุ่มที่ต้องการ\n"
+                              "ใช้ได้ทั้งปุ่มคีย์บอร์ด (รวม Numpad, ปุ่ม Media) และปุ่มเม้าส์ (กลาง / ข้าง X1, X2)",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 10))
+
+        self.hotkey_btns = {}
+        for action, label in HOTKEY_ACTIONS:
+            row = ctk.CTkFrame(box)
+            row.pack(fill="x", pady=4)
+            ctk.CTkLabel(row, text=label, font=ctk.CTkFont(size=14),
+                         width=150, anchor="w").pack(side="left", padx=(14, 8), pady=8)
+            btn = ctk.CTkButton(row, text="", width=190,
+                                fg_color="#444444", hover_color="#555555",
+                                command=lambda a=action: self._begin_capture(a))
+            btn.pack(side="left", padx=4)
+            self.hotkey_btns[action] = btn
+
+        self.hotkey_hint = ctk.CTkLabel(box, text="", text_color="#888888", justify="left")
+        self.hotkey_hint.pack(anchor="w", padx=4, pady=(8, 0))
+
+        ctk.CTkButton(box, text="↩️ คืนค่าเริ่มต้น (F6–F10)", height=36,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._reset_hotkeys).pack(fill="x", pady=(14, 6))
+
+        # ---- ส่วนอัพเดทออนไลน์ (ล่างสุดของแท็บ) ----
+        upd = ctk.CTkFrame(box)
+        upd.pack(side="bottom", fill="x", pady=(8, 2))
+        ctk.CTkLabel(upd, text=f"🔄 เวอร์ชัน v{APP_VERSION}",
+                     font=ctk.CTkFont(size=13)).pack(side="left", padx=(12, 8), pady=8)
+        self.update_status = ctk.CTkLabel(upd, text="", text_color="#888888")
+        self.update_status.pack(side="left", padx=4)
+        self.update_btn = ctk.CTkButton(upd, text="ตรวจสอบอัพเดท", width=130,
+                                        fg_color="#444444", hover_color="#555555",
+                                        command=self._check_update_clicked)
+        self.update_btn.pack(side="right", padx=10, pady=6)
+
+    def _hk(self, action):
+        """ชื่อปุ่มลัดของ action สำหรับแสดงใน UI"""
+        return hotkey_display(self.hotkeys.get(action))
+
+    def _hotkey_hint_default(self):
+        return ("คลิกปุ่มที่ต้องการเปลี่ยน แล้วกดปุ่มคีย์บอร์ดหรือคลิกปุ่มเม้าส์ที่จะใช้\n"
+                "Esc = ยกเลิกการตั้ง  |  ใช้คลิกซ้าย/ขวาเป็นปุ่มลัดไม่ได้ (จะชนกับการเล่นเกม)")
+
+    def _begin_capture(self, action):
+        if self._capturing:
+            return
+        self._capturing = action
+        self.hotkey_btns[action].configure(text="⌨️ กดปุ่มเลย...", fg_color=ORANGE,
+                                           hover_color="#c78a2e")
+        self.hotkey_hint.configure(
+            text="👉 กดปุ่มคีย์บอร์ด หรือคลิกปุ่มเม้าส์ (กลาง/X1/X2) ที่ต้องการ  |  Esc = ยกเลิก",
+            text_color=ORANGE)
+
+        def on_press(key, injected=False):
+            if injected:
+                return
+            if key == Key.esc:
+                self.after(0, self._finish_capture, None)
+                return False
+            hid = key_to_id(key)
+            if hid:
+                self.after(0, self._finish_capture, hid)
+                return False
+
+        def on_click(x, y, button, pressed, injected=False):
+            if injected or not pressed:
+                return
+            if button in (Button.left, Button.right):
+                self.after(0, lambda: self.hotkey_hint.configure(
+                    text="⚠️ ใช้คลิกซ้าย/ขวาไม่ได้ — ลองปุ่มกลาง ปุ่มข้าง X1/X2 หรือปุ่มคีย์บอร์ด",
+                    text_color=ORANGE))
+                return
+            self.after(0, self._finish_capture, button_to_id(button))
+            return False
+
+        kl = keyboard.Listener(on_press=on_press)
+        ml = mouse.Listener(on_click=on_click)
+        kl.start(); ml.start()
+        self._capture_listeners = [kl, ml]
+
+    def _finish_capture(self, hid):
+        for lis in self._capture_listeners:
+            lis.stop()
+        self._capture_listeners = []
+        action, self._capturing = self._capturing, None
+        if action is None:
+            return
+        swapped = None
+        if hid:
+            # ถ้าปุ่มนี้ถูกใช้กับฟังก์ชันอื่นอยู่ ให้สลับปุ่มกัน จะได้ไม่ซ้ำ
+            for other, oid in self.hotkeys.items():
+                if oid == hid and other != action:
+                    self.hotkeys[other] = self.hotkeys[action]
+                    swapped = other
+            self.hotkeys[action] = hid
+            self._save_config()
+        self._refresh_hotkey_ui()
+        if swapped:
+            labels = dict(HOTKEY_ACTIONS)
+            self.hotkey_hint.configure(
+                text=f"🔁 ปุ่มนี้เคยใช้กับ {labels[swapped]} อยู่ เลยสลับปุ่มให้ทั้งสองฟังก์ชัน",
+                text_color=ORANGE)
+
+    def _reset_hotkeys(self):
+        if self._capturing:
+            return
+        self.hotkeys = dict(DEFAULT_HOTKEYS)
+        self._save_config()
+        self._refresh_hotkey_ui()
+
+    def _refresh_hotkey_ui(self):
+        """อัปเดตข้อความปุ่ม/แถบล่างทุกจุดให้ตรงกับปุ่มลัดที่ตั้งไว้"""
+        for action, _ in HOTKEY_ACTIONS:
+            self.hotkey_btns[action].configure(text=self._hk(action),
+                                               fg_color="#444444", hover_color="#555555")
+        self.hotkey_hint.configure(text=self._hotkey_hint_default(), text_color="#888888")
+        self._update_clicker_ui()
+        self._update_spammer_ui()
+        self._update_buff_ui()
+        self._update_play_ui()
+        self._update_record_btn()
+        labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
+                  "play": "เล่นมาโคร", "buff": "กดบัพ"}
+        self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
+            f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS))
+
+    # ----------------------------------------------------------- สถานะ ----
+    def _set_status(self, text, color):
+        self.status_label.configure(text=f"●  {text}", text_color=color)
+
+    def _refresh_status(self):
+        if self.recording:
+            self._set_status(f"กำลังบันทึกมาโคร... (กด {self._hk('record')} เพื่อหยุด)", RED)
+        elif self.macro_playing.is_set():
+            self._set_status("กำลังเล่นมาโคร...", GREEN)
+        elif self.clicker_running.is_set():
+            self._set_status("ออโต้คลิกทำงานอยู่", GREEN)
+        elif self.spammer_running.is_set():
+            self._set_status("กดปุ่มรัวทำงานอยู่", GREEN)
+        elif self.buff_running.is_set():
+            self._set_status("กดบัพอัตโนมัติทำงานอยู่", GREEN)
+        else:
+            self._set_status("พร้อมใช้งาน", GRAY)
+
+    # ------------------------------------------------------ ออโต้คลิก ----
+    def _on_click_mode(self, value):
+        self.pick_pos_btn.configure(state="normal" if value == "จุดที่กำหนด" else "disabled")
+
+    def _pick_position(self):
+        def countdown(n):
+            if n > 0:
+                self.pos_label.configure(text=f"เอาเม้าส์ไปชี้จุดที่ต้องการ... {n}")
+                self.after(1000, countdown, n - 1)
+            else:
+                self.click_pos = tuple(self.mouse_ctl.position)
+                self.pos_label.configure(text=f"✅ เลือกจุดแล้ว: X={self.click_pos[0]}, Y={self.click_pos[1]}")
+        countdown(3)
+
+    def toggle_clicker(self):
+        if self.clicker_running.is_set():
+            self.clicker_running.clear()
+        else:
+            try:
+                interval = max(10, int(self.click_interval.get())) / 1000.0
+            except ValueError:
+                self.pos_label.configure(text="⚠️ กรุณาใส่ตัวเลขมิลลิวินาทีให้ถูกต้อง")
+                return
+            button = Button.left if self.click_button.get() == "ซ้าย" else Button.right
+            fixed = self.click_pos if self.click_mode.get() == "จุดที่กำหนด" else None
+            if self.click_mode.get() == "จุดที่กำหนด" and fixed is None:
+                self.pos_label.configure(text="⚠️ ยังไม่ได้เลือกจุด — กดปุ่ม 'เลือกจุด' ก่อน")
+                return
+            self.clicker_running.set()
+            threading.Thread(target=self._clicker_loop,
+                             args=(interval, button, fixed), daemon=True).start()
+        self._update_clicker_ui()
+
+    @staticmethod
+    def _sleep_unless_stopped(flag, seconds):
+        """หลับเป็นช่วงสั้นๆ — พอถูกสั่งหยุดจะตื่นทันที ไม่ต้องรอจนครบเวลา"""
+        deadline = time.time() + seconds
+        while flag.is_set():
+            remain = deadline - time.time()
+            if remain <= 0:
+                return
+            time.sleep(min(remain, 0.05))
+
+    def _clicker_loop(self, interval, button, fixed):
+        while self.clicker_running.is_set():
+            if fixed:
+                self.mouse_ctl.position = fixed
+            self.mouse_ctl.click(button)
+            self._sleep_unless_stopped(self.clicker_running, interval)
+        self.after(0, self._update_clicker_ui)
+
+    def _update_clicker_ui(self):
+        hk = self._hk("clicker")
+        if self.clicker_running.is_set():
+            self.clicker_btn.configure(text=f"⏹  หยุดออโต้คลิก  ({hk})", fg_color=RED, hover_color="#c04545")
+        else:
+            self.clicker_btn.configure(text=f"▶  เริ่มออโต้คลิก  ({hk})", fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    # ------------------------------------------------------ กดปุ่มรัว ----
+    def toggle_spammer(self):
+        if self.spammer_running.is_set():
+            self.spammer_running.clear()
+        else:
+            keys = [k.strip().lower() for k in self.spam_keys.get().split(",") if k.strip()]
+            if not keys:
+                return
+            try:
+                interval = max(20, int(self.spam_interval.get())) / 1000.0
+            except ValueError:
+                return
+            self.spammer_running.set()
+            threading.Thread(target=self._spammer_loop,
+                             args=(keys, interval), daemon=True).start()
+        self._update_spammer_ui()
+
+    def _spammer_loop(self, keys, interval):
+        i = 0
+        while self.spammer_running.is_set():
+            try:
+                pydirectinput.press(keys[i % len(keys)])
+            except Exception:
+                pass  # ปุ่มที่พิมพ์มาไม่รู้จัก — ข้ามไป
+            i += 1
+            self._sleep_unless_stopped(self.spammer_running, interval)
+        self.after(0, self._update_spammer_ui)
+
+    def _update_spammer_ui(self):
+        hk = self._hk("spammer")
+        if self.spammer_running.is_set():
+            self.spammer_btn.configure(text=f"⏹  หยุดกดปุ่มรัว  ({hk})", fg_color=RED, hover_color="#c04545")
+        else:
+            self.spammer_btn.configure(text=f"▶  เริ่มกดปุ่มรัว  ({hk})", fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    # -------------------------------------------------- บันทึกมาโคร ----
+    def toggle_record(self):
+        if self.recording:
+            self._stop_record()
+        else:
+            self._start_record()
+
+    def _start_record(self):
+        if self.macro_playing.is_set():
+            return
+        self.recording = True
+        self.macro_events = []
+        self._record_start = time.time()
+        rec_moves = bool(self.record_moves.get())
+
+        def t():
+            return round(time.time() - self._record_start, 4)
+
+        bound = set(self.hotkeys.values())   # ปุ่มลัดที่ตั้งไว้ — ไม่อัดลงมาโคร
+
+        def on_press(key):
+            if key_to_id(key) in bound:
+                return
+            name = pynput_to_name(key)
+            if name:
+                self.macro_events.append([t(), "kd", name])
+
+        def on_release(key):
+            if key_to_id(key) in bound:
+                return
+            name = pynput_to_name(key)
+            if name:
+                self.macro_events.append([t(), "ku", name])
+
+        def on_click(x, y, button, pressed):
+            if button_to_id(button) in bound:
+                return
+            self.macro_events.append([t(), "mc", x, y, button.name, pressed])
+
+        def on_scroll(x, y, dx, dy):
+            self.macro_events.append([t(), "ms", x, y, dx, dy])
+
+        def on_move(x, y):
+            if rec_moves:
+                self.macro_events.append([t(), "mm", x, y])
+
+        kl = keyboard.Listener(on_press=on_press, on_release=on_release)
+        ml = mouse.Listener(on_click=on_click, on_scroll=on_scroll, on_move=on_move)
+        kl.start(); ml.start()
+        self._rec_listeners = [kl, ml]
+
+        self._update_record_btn()
+        self.macro_info.configure(text="🔴 กำลังบันทึก... ไปกดปุ่ม/คลิกในเกมได้เลย")
+        self._refresh_status()
+
+    def _stop_record(self):
+        self.recording = False
+        for lis in self._rec_listeners:
+            lis.stop()
+        self._rec_listeners = []
+        self._save_macro_file()
+        self._update_record_btn()
+        dur = self.macro_events[-1][0] if self.macro_events else 0
+        self.macro_info.configure(
+            text=f"✅ บันทึกแล้ว {len(self.macro_events)} เหตุการณ์  ยาว {dur:.1f} วินาที")
+        self._refresh_status()
+
+    # ---------------------------------------------------- เล่นมาโคร ----
+    def _stop_all_actions(self):
+        """หยุดทุกการทำงานพร้อมกันทันที: ออโต้คลิก กดปุ่มรัว กดบัพ เล่นมาโคร และการอัด"""
+        self.clicker_running.clear()
+        self.spammer_running.clear()
+        self.buff_running.clear()
+        self.macro_playing.clear()
+        if self.recording:
+            self._stop_record()
+        self._update_clicker_ui()
+        self._update_spammer_ui()
+        self._update_buff_ui()
+        self._update_play_ui()
+
+    def toggle_play(self):
+        if self.macro_playing.is_set():
+            # กดหยุดเล่นมาโคร = ปุ่มหยุดฉุกเฉิน หยุดทุกอย่างที่กำลังทำงานทันที
+            self._stop_all_actions()
+        else:
+            if self.recording or not self.macro_events:
+                self.macro_info.configure(
+                    text=f"⚠️ ยังไม่มีมาโคร — กด {self._hk('record')} เพื่อบันทึกก่อน")
+                return
+            try:
+                loops = max(0, int(self.macro_loops.get()))
+            except ValueError:
+                loops = 1
+            # เพิ่มเลขรุ่นทุกครั้งที่เริ่มเล่น — เธรดเก่าที่ยังค้างอยู่จะเห็นเลขไม่ตรงแล้วจบตัวเองทันที
+            self._play_gen += 1
+            self.macro_playing.set()
+            threading.Thread(target=self._play_loop,
+                             args=(loops, self._play_gen), daemon=True).start()
+        self._update_play_ui()
+
+    def _play_loop(self, loops, gen):
+        rounds = 0
+        btn_map = {"left": Button.left, "right": Button.right, "middle": Button.middle}
+        keys_down = set()    # ปุ่มที่กดค้างอยู่ — ต้องปล่อยให้หมดตอนหยุด จะได้ไม่ค้างในเกม
+        btns_down = set()
+
+        def active():
+            return self.macro_playing.is_set() and gen == self._play_gen
+
+        while active() and (loops == 0 or rounds < loops):
+            last_t = 0.0
+            for ev in self.macro_events:
+                # รอแบบแบ่งช่วงสั้นๆ กดหยุดเมื่อไหร่ก็หยุดได้ทันที ไม่ต้องรอจนครบเวลา
+                deadline = time.time() + (ev[0] - last_t)
+                while active():
+                    remain = deadline - time.time()
+                    if remain <= 0:
+                        break
+                    time.sleep(min(remain, 0.05))
+                if not active():
+                    break
+                last_t = ev[0]
+                kind = ev[1]
+                try:
+                    if kind == "kd":
+                        pydirectinput.keyDown(ev[2])
+                        keys_down.add(ev[2])
+                    elif kind == "ku":
+                        pydirectinput.keyUp(ev[2])
+                        keys_down.discard(ev[2])
+                    elif kind == "mc":
+                        _, _, x, y, bname, pressed = ev
+                        self.mouse_ctl.position = (x, y)
+                        b = btn_map.get(bname, Button.left)
+                        if pressed:
+                            self.mouse_ctl.press(b)
+                            btns_down.add(b)
+                        else:
+                            self.mouse_ctl.release(b)
+                            btns_down.discard(b)
+                    elif kind == "ms":
+                        self.mouse_ctl.position = (ev[2], ev[3])
+                        self.mouse_ctl.scroll(ev[4], ev[5])
+                    elif kind == "mm":
+                        self.mouse_ctl.position = (ev[2], ev[3])
+                except Exception:
+                    pass
+            else:
+                rounds += 1
+                continue
+            break   # ออกจาก for ด้วย break = ถูกสั่งหยุด
+
+        # ปล่อยปุ่ม/เม้าส์ที่ยังกดค้างอยู่ทั้งหมดก่อนจบ
+        for k in keys_down:
+            try:
+                pydirectinput.keyUp(k)
+            except Exception:
+                pass
+        for b in btns_down:
+            try:
+                self.mouse_ctl.release(b)
+            except Exception:
+                pass
+        if gen == self._play_gen:
+            self.macro_playing.clear()
+        self.after(0, self._update_play_ui)
+
+    def _update_play_ui(self):
+        hk = self._hk("play")
+        if self.macro_playing.is_set():
+            self.play_btn.configure(text=f"⏹  หยุดเล่น  ({hk})", fg_color=RED, hover_color="#c04545")
+        else:
+            self.play_btn.configure(text=f"▶  เล่นมาโคร  ({hk})", fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    def _update_record_btn(self):
+        hk = self._hk("record")
+        if self.recording:
+            self.record_btn.configure(text=f"⏹  หยุดบันทึก  ({hk})", fg_color=ORANGE, hover_color="#c78a2e")
+        else:
+            self.record_btn.configure(text=f"⏺  เริ่มบันทึก  ({hk})", fg_color=RED, hover_color="#c04545")
+
+    # ------------------------------------------------------ ปุ่มลัด ----
+    def _dispatch_hotkey(self, hid):
+        """สั่งงานฟังก์ชันที่ผูกกับปุ่มลัดนี้ (ถ้ามี) — เรียกจากเธรดของ listener"""
+        handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
+                    "record": self.toggle_record, "play": self.toggle_play,
+                    "buff": self.toggle_buff}
+        for action, bound in self.hotkeys.items():
+            if bound == hid:
+                self.after(0, handlers[action])
+                return
+
+    # injected=True คือ event ที่โปรแกรม (เรา/มาโคร) ยิงเอง — ไม่นับเป็นการกดปุ่มลัด
+    def _on_hotkey_press(self, key, injected=False):
+        if injected or self._capturing:
+            return
+        hid = key_to_id(key)
+        # กดค้าง = Windows ยิงสัญญาณกดซ้ำรัวๆ — นับเฉพาะครั้งแรก ต้องปล่อยก่อนถึงกดใหม่ได้
+        if not hid or hid in self._held_hotkeys:
+            return
+        if hid in self.hotkeys.values():
+            self._held_hotkeys.add(hid)
+            self._dispatch_hotkey(hid)
+
+    def _on_hotkey_release(self, key, injected=False):
+        if injected:
+            return
+        self._held_hotkeys.discard(key_to_id(key))
+
+    def _on_hotkey_click(self, x, y, button, pressed, injected=False):
+        if injected or self._capturing:
+            return
+        hid = button_to_id(button)
+        if pressed:
+            if hid in self._held_hotkeys:
+                return
+            if hid in self.hotkeys.values():
+                self._held_hotkeys.add(hid)
+                self._dispatch_hotkey(hid)
+        else:
+            self._held_hotkeys.discard(hid)
+
+    def _start_hotkey_listener(self):
+        self._hotkeys_kb = keyboard.Listener(on_press=self._on_hotkey_press,
+                                             on_release=self._on_hotkey_release)
+        self._hotkeys_ms = mouse.Listener(on_click=self._on_hotkey_click)
+        self._hotkeys_kb.start()
+        self._hotkeys_ms.start()
+
+    # ---------------------------------------------- อัพเดทออนไลน์ ----
+    def _check_update_clicked(self):
+        self.update_btn.configure(state="disabled")
+        self.update_status.configure(text="กำลังตรวจสอบ...", text_color=GRAY)
+        threading.Thread(target=self._check_update_worker, args=(True,), daemon=True).start()
+
+    def _auto_check_update(self):
+        threading.Thread(target=self._check_update_worker, args=(False,), daemon=True).start()
+
+    def _check_update_worker(self, manual):
+        try:
+            info = fetch_update_info()
+        except Exception:
+            info = "error"
+        self.after(0, self._check_update_done, info, manual)
+
+    def _check_update_done(self, info, manual):
+        self.update_btn.configure(state="normal")
+        if info == "error":
+            # เช็คอัตโนมัติแล้วเน็ตมีปัญหา — เงียบไว้ ไม่ต้องกวนผู้ใช้
+            if manual:
+                self.update_status.configure(text="⚠️ เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง",
+                                             text_color=ORANGE)
+            return
+        if info is None:
+            if manual:
+                self.update_status.configure(text="✅ เป็นเวอร์ชันล่าสุดแล้ว", text_color=GREEN)
+            return
+        self.update_status.configure(text=f"🆕 มีเวอร์ชันใหม่ v{info['version']}",
+                                     text_color=ORANGE)
+        self._show_update_dialog(info)
+
+    def _show_update_dialog(self, info):
+        if getattr(self, "_update_win", None) and self._update_win.winfo_exists():
+            return
+        win = ctk.CTkToplevel(self)
+        self._update_win = win
+        win.title("มีอัพเดทใหม่")
+        win.geometry("440x330")
+        win.attributes("-topmost", True)
+        win.lift()
+        ctk.CTkLabel(win, text=f"🆕 EasyMacro v{info['version']} มาแล้ว!",
+                     font=ctk.CTkFont(size=18, weight="bold")).pack(pady=(18, 2))
+        ctk.CTkLabel(win, text=f"เวอร์ชันที่ใช้อยู่ v{APP_VERSION}",
+                     text_color=GRAY).pack()
+        notes = info.get("notes", "")
+        if notes:
+            nb = ctk.CTkTextbox(win, height=110)
+            nb.pack(fill="both", expand=True, padx=16, pady=10)
+            nb.insert("1.0", notes)
+            nb.configure(state="disabled")
+        self._upd_progress = ctk.CTkLabel(win, text="")
+        self._upd_progress.pack(pady=2)
+        rowb = ctk.CTkFrame(win, fg_color="transparent")
+        rowb.pack(fill="x", padx=16, pady=(4, 14))
+        self._upd_go_btn = ctk.CTkButton(
+            rowb, text="⬇️ อัพเดทเลย", height=40, fg_color=GREEN, hover_color="#268c60",
+            font=ctk.CTkFont(size=15, weight="bold"),
+            command=lambda: self._start_update(info))
+        self._upd_go_btn.pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ctk.CTkButton(rowb, text="ไว้ทีหลัง", height=40,
+                      fg_color="#444444", hover_color="#555555",
+                      command=win.destroy).pack(side="left", expand=True, fill="x", padx=(6, 0))
+
+    def _start_update(self, info):
+        self._stop_all_actions()   # หยุดทุกฟังก์ชันก่อนอัพเดท
+        self._upd_go_btn.configure(state="disabled")
+        self._upd_progress.configure(text="⬇️ กำลังดาวน์โหลด... อย่าเพิ่งปิดโปรแกรม",
+                                     text_color=ORANGE)
+        threading.Thread(target=self._update_worker, args=(info,), daemon=True).start()
+
+    def _update_worker(self, info):
+        try:
+            if getattr(sys, "frozen", False):
+                self._update_exe(info)
+            else:
+                self._update_source(info)
+        except Exception as e:
+            msg = str(e) or type(e).__name__
+            self.after(0, lambda: self._upd_progress.configure(
+                text=f"⚠️ อัพเดทไม่สำเร็จ: {msg}", text_color=RED))
+            self.after(0, lambda: self._upd_go_btn.configure(state="normal"))
+
+    def _update_source(self, info):
+        """โหมดรันจากซอร์ส: ดาวน์โหลดไฟล์ .py ใหม่มาทับ แล้วเปิดโปรแกรมใหม่"""
+        base = info.get("source_base", "").rstrip("/") + "/"
+        files = info.get("source_files", ["main.py"])
+        downloaded = []
+        for name in files:
+            data = _http_get(base + name, timeout=120)
+            if name.endswith(".py"):
+                # เช็คว่าโค้ดที่โหลดมาไม่พัง ก่อนเอาไปทับของเดิม
+                compile(data.decode("utf-8"), name, "exec")
+            tmp = os.path.join(APP_DIR, name + ".new")
+            with open(tmp, "wb") as f:
+                f.write(data)
+            downloaded.append((tmp, os.path.join(APP_DIR, name)))
+        # โหลดครบทุกไฟล์แล้วค่อยทับ — ถ้าพังกลางทางไฟล์เดิมยังอยู่ครบ
+        for tmp, dst in downloaded:
+            os.replace(tmp, dst)
+        # ถ้าเวอร์ชันใหม่ต้องใช้ไลบรารีเพิ่ม ให้ลงจาก requirements.txt ให้ด้วย
+        if "requirements.txt" in files:
+            try:
+                subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "-q", "-r",
+                     os.path.join(APP_DIR, "requirements.txt")],
+                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=600)
+            except Exception:
+                pass
+        self.after(0, self._restart_after_update)
+
+    def _restart_after_update(self):
+        self._save_config()
+        subprocess.Popen([sys.executable, os.path.join(APP_DIR, "main.py")], cwd=APP_DIR)
+        self.destroy()
+
+    def _update_exe(self, info):
+        """โหมด .exe: ดาวน์โหลด exe ใหม่ แล้วให้สคริปต์สลับไฟล์หลังโปรแกรมปิด"""
+        url = info.get("exe_url")
+        if not url:
+            raise RuntimeError("ไม่พบลิงก์ไฟล์โปรแกรมใน update.json")
+        data = _http_get(url, timeout=600)
+        exe_name = os.path.basename(sys.executable)
+        new_name = exe_name + ".new"
+        with open(os.path.join(APP_DIR, new_name), "wb") as f:
+            f.write(data)
+        # สคริปต์รอโปรแกรมปิดก่อน แล้วค่อยเอาไฟล์ใหม่ทับ เสร็จแล้วเปิดโปรแกรมขึ้นมาใหม่
+        bat = os.path.join(APP_DIR, "_easymacro_update.bat")
+        pid = os.getpid()
+        with open(bat, "w", encoding="utf-8") as f:
+            f.write(f"""@echo off
+cd /d "%~dp0"
+:wait
+timeout /t 1 /nobreak >nul
+tasklist /fi "PID eq {pid}" 2>nul | find "{pid}" >nul
+if not errorlevel 1 goto wait
+move /y "{new_name}" "{exe_name}" >nul
+start "" "{exe_name}"
+(goto) 2>nul & del "%~f0"
+""")
+        subprocess.Popen(["cmd", "/c", bat], cwd=APP_DIR,
+                         creationflags=subprocess.CREATE_NO_WINDOW)
+        self.after(0, self._on_close)
+
+    # ---------------------------------------------- บันทึก/โหลดค่า ----
+    def _load_config(self):
+        try:
+            with open(CONFIG_FILE, encoding="utf-8") as f:
+                cfg = json.load(f)
+            for entry, key in ((self.click_interval, "click_interval"),
+                               (self.spam_keys, "spam_keys"),
+                               (self.spam_interval, "spam_interval"),
+                               (self.macro_loops, "macro_loops")):
+                if key in cfg:
+                    entry.delete(0, tk.END)
+                    entry.insert(0, str(cfg[key]))
+            self.click_button.set(cfg.get("click_button", "ซ้าย"))
+            self.click_mode.set(cfg.get("click_mode", "ตามเม้าส์"))
+            self._on_click_mode(self.click_mode.get())
+            if cfg.get("click_pos"):
+                self.click_pos = tuple(cfg["click_pos"])
+                self.pos_label.configure(
+                    text=f"✅ จุดที่บันทึกไว้: X={self.click_pos[0]}, Y={self.click_pos[1]}")
+            if cfg.get("record_moves"):
+                self.record_moves.select()
+            saved_hk = cfg.get("hotkeys", {})
+            for action in self.hotkeys:
+                hid = saved_hk.get(action)
+                if isinstance(hid, str) and hid.partition(":")[0] in ("key", "vk", "mouse"):
+                    self.hotkeys[action] = hid
+            for row, saved in zip(self.buff_rows, cfg.get("buffs", [])):
+                row["key"].delete(0, tk.END)
+                row["key"].insert(0, saved.get("key", ""))
+                row["secs"].delete(0, tk.END)
+                row["secs"].insert(0, saved.get("secs", ""))
+                if saved.get("enabled"):
+                    row["enabled"].select()
+        except (FileNotFoundError, json.JSONDecodeError):
+            pass
+
+    def _save_config(self):
+        cfg = {
+            "click_interval": self.click_interval.get(),
+            "click_button": self.click_button.get(),
+            "click_mode": self.click_mode.get(),
+            "click_pos": self.click_pos,
+            "spam_keys": self.spam_keys.get(),
+            "spam_interval": self.spam_interval.get(),
+            "macro_loops": self.macro_loops.get(),
+            "record_moves": bool(self.record_moves.get()),
+            "hotkeys": self.hotkeys,
+            "buffs": [{"enabled": bool(r["enabled"].get()),
+                       "key": r["key"].get(),
+                       "secs": r["secs"].get()} for r in self.buff_rows],
+        }
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+    def _load_macro_file(self):
+        try:
+            with open(MACRO_FILE, encoding="utf-8") as f:
+                self.macro_events = json.load(f)
+            if self.macro_events:
+                dur = self.macro_events[-1][0]
+                self.macro_info.configure(
+                    text=f"📂 โหลดมาโครเดิม: {len(self.macro_events)} เหตุการณ์  ยาว {dur:.1f} วินาที")
+        except (FileNotFoundError, json.JSONDecodeError):
+            pass
+
+    def _save_macro_file(self):
+        with open(MACRO_FILE, "w", encoding="utf-8") as f:
+            json.dump(self.macro_events, f)
+
+    def _on_close(self):
+        self._stop_all_actions()
+        self._save_config()
+        self.destroy()
+
+
+if __name__ == "__main__":
+    app = EasyMacroApp()
+    app.mainloop()
