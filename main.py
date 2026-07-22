@@ -7,6 +7,7 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
   ค่าเริ่มต้น  F6 = ออโต้คลิก, F7 = กดปุ่มรัว, F8 = บันทึกมาโคร,
               F9 = เล่นมาโคร, F10 = กดบัพ, F11 = เดินออโต้ (WASD),
               F12 = เฝ้าจุดยืน (มาร์คจุดจากแผนที่ในเกม เดินกลับจุดเดิมอัตโนมัติ)
+  🎛 ปุ่มรวม = ตั้งปุ่มเองได้ 1 ปุ่ม เริ่ม/หยุดหลายฟังก์ชันที่เลือกไว้พร้อมกัน
   รองรับปุ่มคีย์บอร์ดทุกปุ่ม (รวมปุ่มพิเศษ เช่น Numpad, ปุ่ม Media)
   และปุ่มเม้าส์ (ปุ่มกลาง / ปุ่มข้าง X1, X2)
 
@@ -43,7 +44,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
 UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
 
@@ -115,10 +116,15 @@ HOTKEY_ACTIONS = [
     ("buff", "⏰ กดบัพ"),
     ("walk", "🚶 เดินออโต้"),
     ("anchor", "📍 เฝ้าจุดยืน"),
+    ("combo", "🎛 ปุ่มรวม"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
                    "play": "key:f9", "buff": "key:f10", "walk": "key:f11",
-                   "anchor": "key:f12"}
+                   "anchor": "key:f12", "combo": None}
+
+# ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
+COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
+                 ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน")]
 
 # รูปแบบการเดินด้วย WASD — ทุกแบบออกแบบให้สมมาตร เดินครบรอบแล้วกลับมาจุดกึ่งกลางเสมอ
 # แต่ละช่วง = (ปุ่มที่กดค้างพร้อมกัน)  กดทีละช่วงนานเท่ากัน
@@ -875,6 +881,22 @@ class EasyMacroApp(ctk.CTk):
             btn.pack(side="left", padx=4)
             self.hotkey_btns[action] = btn
 
+        # ---- ปุ่มรวม: เลือกฟังก์ชันที่จะเริ่ม/หยุดพร้อมกันด้วยปุ่มเดียว ----
+        combo_row = ctk.CTkFrame(box)
+        combo_row.pack(fill="x", pady=(6, 2))
+        ctk.CTkLabel(combo_row, text="🎛 ปุ่มรวมสั่งงาน:", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(14, 8), pady=6)
+        self.combo_checks = {}
+        for action, label in COMBO_CHOICES:
+            cb = ctk.CTkCheckBox(combo_row, text=label, width=20,
+                                 checkbox_width=18, checkbox_height=18,
+                                 font=ctk.CTkFont(size=12),
+                                 command=self._save_config)
+            cb.pack(side="left", padx=3)
+            self.combo_checks[action] = cb
+        ctk.CTkLabel(box, text="ติ๊กเลือกแล้วตั้งปุ่มที่แถว 🎛 ปุ่มรวม — กดครั้งแรกเริ่มทุกฟังก์ชันที่เลือกพร้อมกัน กดซ้ำหยุดทั้งชุด",
+                     text_color="#888888").pack(anchor="w", padx=14)
+
         self.hotkey_hint = ctk.CTkLabel(box, text="", text_color="#888888", justify="left")
         self.hotkey_hint.pack(anchor="w", padx=4, pady=(8, 0))
 
@@ -984,9 +1006,10 @@ class EasyMacroApp(ctk.CTk):
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
-                  "anchor": "จุดยืน"}
+                  "anchor": "จุดยืน", "combo": "ปุ่มรวม"}
+        # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
-            f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS))
+            f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS if self.hotkeys.get(a)))
 
     # ----------------------------------------------------------- สถานะ ----
     def _set_status(self, text, color):
@@ -1296,13 +1319,38 @@ class EasyMacroApp(ctk.CTk):
         else:
             self.record_btn.configure(text=f"⏺  เริ่มบันทึก  ({hk})", fg_color=RED, hover_color="#c04545")
 
+    # ------------------------------------------------------ ปุ่มรวม ----
+    def toggle_combo(self):
+        """เริ่ม/หยุดทุกฟังก์ชันที่ติ๊กเลือกไว้พร้อมกันด้วยปุ่มเดียว"""
+        selected = [a for a, cb in self.combo_checks.items() if cb.get()]
+        if not selected:
+            self.hotkey_hint.configure(
+                text="⚠️ ปุ่มรวมยังไม่ได้เลือกฟังก์ชัน — ติ๊กเลือกที่แถว 🎛 ปุ่มรวมสั่งงาน ก่อน",
+                text_color=ORANGE)
+            return
+        running = {"clicker": self.clicker_running, "spammer": self.spammer_running,
+                   "buff": self.buff_running, "play": self.macro_playing,
+                   "walk": self.walk_running, "anchor": self.anchor_running}
+        handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
+                    "buff": self.toggle_buff, "play": self.toggle_play,
+                    "walk": self.toggle_walk, "anchor": self.toggle_anchor}
+        if any(running[a].is_set() for a in selected):
+            # มีตัวไหนในชุดทำงานอยู่ = กดเพื่อหยุด — หยุดเฉพาะตัวที่กำลังทำงาน
+            for a in selected:
+                if running[a].is_set():
+                    handlers[a]()
+        else:
+            # ยังไม่มีตัวไหนทำงาน = กดเพื่อเริ่มทั้งชุด
+            for a in selected:
+                handlers[a]()
+
     # ------------------------------------------------------ ปุ่มลัด ----
     def _dispatch_hotkey(self, hid):
         """สั่งงานฟังก์ชันที่ผูกกับปุ่มลัดนี้ (ถ้ามี) — เรียกจากเธรดของ listener"""
         handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
                     "record": self.toggle_record, "play": self.toggle_play,
                     "buff": self.toggle_buff, "walk": self.toggle_walk,
-                    "anchor": self.toggle_anchor}
+                    "anchor": self.toggle_anchor, "combo": self.toggle_combo}
         for action, bound in self.hotkeys.items():
             if bound == hid:
                 self.after(0, handlers[action])
@@ -1668,6 +1716,9 @@ start "" "{exe_name}"
             mp = cfg.get("mini_pos")
             if isinstance(mp, list) and len(mp) == 2 and all(isinstance(v, int) for v in mp):
                 self._mini_pos = mp
+            for a in cfg.get("combo_funcs", []):
+                if a in self.combo_checks:
+                    self.combo_checks[a].select()
             self._on_click_mode(self.click_mode.get())
             if cfg.get("click_pos"):
                 self.click_pos = tuple(cfg["click_pos"])
@@ -1708,6 +1759,7 @@ start "" "{exe_name}"
             "anchor_tol": self.anchor_tol.get(),
             "topmost": self.topmost_on,
             "mini_pos": self._mini_pos,
+            "combo_funcs": [a for a, cb in self.combo_checks.items() if cb.get()],
             "hotkeys": self.hotkeys,
             "buffs": [{"enabled": bool(r["enabled"].get()),
                        "key": r["key"].get(),
