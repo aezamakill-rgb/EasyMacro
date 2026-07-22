@@ -7,7 +7,7 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
   ค่าเริ่มต้น  F6 = ออโต้คลิก, F7 = กดปุ่มรัว, F8 = บันทึกมาโคร,
               F9 = เล่นมาโคร, F10 = กดบัพ, F11 = เดินออโต้ (WASD),
               F12 = เฝ้าจุดยืน (มาร์คจุดจากแผนที่ในเกม เดินกลับจุดเดิมอัตโนมัติ)
-  🎯 เล็งมอน = เม้าส์จำลองไปชี้มอนอัตโนมัติ (จากจุดแดงบนแผนที่ หรือจับภาพมอน)
+  🌾 ฟาร์มมอน = อ่านจุดแดงบนแผนที่ เดินเข้าหามอน + ตีอัตโนมัติ
   🎛 ปุ่มรวม = ตั้งปุ่มเองได้ 1 ปุ่ม เริ่ม/หยุดหลายฟังก์ชันที่เลือกไว้พร้อมกัน
   รองรับปุ่มคีย์บอร์ดทุกปุ่ม (รวมปุ่มพิเศษ เช่น Numpad, ปุ่ม Media)
   และปุ่มเม้าส์ (ปุ่มกลาง / ปุ่มข้าง X1, X2)
@@ -47,7 +47,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.9.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
 UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
 
@@ -119,7 +119,7 @@ HOTKEY_ACTIONS = [
     ("buff", "⏰ กดบัพ"),
     ("walk", "🚶 เดินออโต้"),
     ("anchor", "📍 เฝ้าจุดยืน"),
-    ("aim", "🎯 เล็งมอน"),
+    ("aim", "🌾 ฟาร์มมอน"),
     ("combo", "🎛 ปุ่มรวม"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
@@ -129,7 +129,7 @@ DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
                  ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน"),
-                 ("aim", "เล็งมอน")]
+                 ("aim", "ฟาร์ม")]
 
 MONSTER_FILE_PREFIX = "monster_"   # ชื่อไฟล์ภาพมอนที่บันทึกไว้ข้างๆ โปรแกรม
 
@@ -314,17 +314,18 @@ def find_monsters(frame_bgr, templates, threshold):
     return hits
 
 
-def find_red_dots(minimap_bgr, min_area=2, center_ignore=8):
-    """หาจุดสีแดง (มอน) บนภาพแผนที่ย่อ -> [(x, y, area), ...] (พิกัดในภาพแผนที่)
+def find_red_dots(minimap_bgr, min_area=2, center_ignore=10):
+    """หาจุดสีแดง-ส้ม (มอน) บนภาพแผนที่ย่อ -> [(x, y, area), ...] (พิกัดในภาพแผนที่)
 
-    จุดแดงบน minimap = มอนรอบตัว, กลางแผนที่ = ตัวเรา (เว้นวงกลางไว้กันจับไอคอนตัวเอง)
+    จุดมอนบน minimap เป็นแดง-ส้ม (R เด่นกว่า G,B ชัด) — วัดจากเกมจริง แยกด้วย RGB
+    แม่นกว่า HSV เพราะสีแดง-ส้มคร่อมช่วง Hue. กลางแผนที่ = ตัวเรา (เว้นวงกลางกันจับไอคอนเอง)
     """
     import cv2
     import numpy as np
-    hsv = cv2.cvtColor(minimap_bgr, cv2.COLOR_BGR2HSV)
-    # สีแดงคร่อมปลายวง Hue สองช่วง (0-10 และ 170-180)
-    mask = cv2.inRange(hsv, (0, 110, 110), (10, 255, 255)) | \
-        cv2.inRange(hsv, (170, 110, 110), (180, 255, 255))
+    b = minimap_bgr[:, :, 0].astype(int)
+    g = minimap_bgr[:, :, 1].astype(int)
+    r = minimap_bgr[:, :, 2].astype(int)
+    mask = ((r > 120) & (r - g > 55) & (r - b > 75)).astype(np.uint8) * 255
     h, w = mask.shape
     cy, cx = h // 2, w // 2
     if center_ignore > 0:
@@ -429,11 +430,8 @@ class EasyMacroApp(ctk.CTk):
         self.anchor_running = threading.Event()
         self.aim_running = threading.Event()
         self.macro_playing = threading.Event()
-        self.monster_templates = []               # รูปมอนต้นแบบ (BGR numpy) ไว้เทียบหา
         sw0 = self.winfo_screenwidth()
-        sh0 = self.winfo_screenheight()
-        self.aim_region = [sw0 - 270, 20, sw0 - 20, 270]   # กรอบแผนที่/ค้นหา (เริ่มต้น: มุมขวาบน)
-        self.char_point = [sw0 // 2, sh0 // 2]    # จุดตัวละครบนจอ (เริ่มต้น: กลางจอ)
+        self.aim_region = [sw0 - 270, 60, sw0 - 20, 320]   # กรอบแผนที่ย่อ (เริ่มต้น: มุมขวาบน)
         # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
         self._walk_at_rest = threading.Event()    # ตั้ง = เดินออโต้ไม่ได้กดปุ่มค้างอยู่
@@ -501,7 +499,7 @@ class EasyMacroApp(ctk.CTk):
         tab_macro = self.tabs.add("🎬 บันทึกมาโคร")
         tab_walk = self.tabs.add("🚶 เดินออโต้")
         tab_anchor = self.tabs.add("📍 จุดยืน")
-        tab_aim = self.tabs.add("🎯 เล็งมอน")
+        tab_aim = self.tabs.add("🌾 ฟาร์มมอน")
         tab_hotkey = self.tabs.add("⚙️ ปุ่มลัด")
         self._build_clicker_tab(tab_click)
         self._build_spammer_tab(tab_spam)
@@ -1049,194 +1047,79 @@ class EasyMacroApp(ctk.CTk):
             self.anchor_btn.configure(text=f"▶  เริ่มเฝ้าจุดยืน  ({hk})", fg_color=GREEN, hover_color="#268c60")
         self._refresh_status()
 
-    # ---- แท็บ 7: เล็งมอน (เม้าส์จำลองไปชี้มอนอัตโนมัติ) ----
+    # ---- แท็บ 7: ฟาร์มมอน (อ่าน minimap เดินเข้าหามอน + ตีอัตโนมัติ) ----
     def _build_aim_tab(self, tab):
         box = ctk.CTkFrame(tab, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=8, pady=4)
 
-        ctk.CTkLabel(box, text="เม้าส์จำลองไปชี้มอนที่ใกล้ตัวสุดให้อัตโนมัติ (ชี้เฉยๆ ไม่คลิก)\n"
-                              "เปิดสวิตช์ 🎯 ส่งปุ่มเข้าเกมโดยตรง (แท็บ ⚙️) ด้วย เม้าส์จริงจะไม่ขยับเลย",
-                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 6))
+        ctk.CTkLabel(box, text="อ่านจุดแดง(มอน)บนแผนที่มุมขวาบน แล้วเดิน WASD เข้าหามอนใกล้สุด พอถึงก็ตีให้อัตโนมัติ\n"
+                              "ใช้กับเกมที่ไม่พับหน้าต่าง — เกมต้องเป็นหน้าต่างที่โฟกัสอยู่ (บอทกดคีย์เข้าเกมโดยตรง)",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 8))
 
-        mode_row = ctk.CTkFrame(box)
-        mode_row.pack(fill="x", pady=4)
-        ctk.CTkLabel(mode_row, text="วิธีหามอน", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 10), pady=8)
-        self.aim_mode = ctk.CTkSegmentedButton(
-            mode_row, values=["🔴 จุดแดงบนแผนที่", "📸 จับภาพมอน"],
-            command=lambda _=None: self._on_aim_mode())
-        self.aim_mode.set("🔴 จุดแดงบนแผนที่")
-        self.aim_mode.pack(side="left")
-
-        # ===== โหมด 🔴 จุดแดงบนแผนที่ =====
-        self.aim_red_frame = ctk.CTkFrame(box, fg_color="transparent")
-        rr1 = ctk.CTkFrame(self.aim_red_frame)
-        rr1.pack(fill="x", pady=4)
-        ctk.CTkButton(rr1, text="🗺️ ตั้งกรอบแผนที่ (2 มุม)", width=180,
+        r1 = ctk.CTkFrame(box)
+        r1.pack(fill="x", pady=4)
+        ctk.CTkButton(r1, text="🗺️ ตั้งกรอบแผนที่ (ชี้ 2 มุม)", width=210,
                       fg_color="#444444", hover_color="#555555",
                       command=self._pick_aim_region).pack(side="left", padx=(12, 8), pady=8)
-        ctk.CTkButton(rr1, text="🧍 ตั้งจุดตัวละครบนจอ", width=170,
-                      fg_color="#444444", hover_color="#555555",
-                      command=self._pick_char_point).pack(side="left", padx=4)
-        rr2 = ctk.CTkFrame(self.aim_red_frame)
-        rr2.pack(fill="x", pady=4)
-        ctk.CTkLabel(rr2, text="🔭 ระยะซูม", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
-        self.aim_scale = ctk.CTkEntry(rr2, width=70, justify="center")
-        self.aim_scale.insert(0, "6.0")
-        self.aim_scale.pack(side="left")
-        ctk.CTkLabel(rr2, text="แผนที่ 1px = ในเกมกี่ px  (ปรับให้เม้าส์ชี้ตรงมอน)").pack(side="left", padx=8)
-        ctk.CTkLabel(self.aim_red_frame,
-                     text="ตั้งกรอบให้ครอบเฉพาะแผนที่ย่อมุมขวาบน — จุดสีแดง = มอน, กลางแผนที่ = ตัวเรา\n"
-                          "ถ้าเม้าส์ชี้เลยหรือไม่ถึงมอน ปรับ 'ระยะซูม' ขึ้น/ลงให้พอดี",
-                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(2, 0))
+        self.aim_region_label = ctk.CTkLabel(r1, text="", text_color="#888888")
+        self.aim_region_label.pack(side="left", padx=6)
 
-        # ===== โหมด 📸 จับภาพมอน =====
-        self.aim_tpl_frame = ctk.CTkFrame(box, fg_color="transparent")
-        tr1 = ctk.CTkFrame(self.aim_tpl_frame)
-        tr1.pack(fill="x", pady=4)
-        ctk.CTkButton(tr1, text="📸 จับภาพมอน (ชี้กลางตัวมอน 3 วิ)", width=250,
-                      fg_color="#444444", hover_color="#555555",
-                      command=self._capture_monster).pack(side="left", padx=(12, 8), pady=8)
-        ctk.CTkButton(tr1, text="🗑 ล้าง", width=64,
-                      fg_color="#444444", hover_color="#555555",
-                      command=self._clear_monsters).pack(side="left", padx=4)
-        self.aim_count_label = ctk.CTkLabel(tr1, text="", text_color="#888888")
-        self.aim_count_label.pack(side="left", padx=8)
-        tr2 = ctk.CTkFrame(self.aim_tpl_frame)
-        tr2.pack(fill="x", pady=4)
-        ctk.CTkLabel(tr2, text="📐 ขนาดภาพ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
-        self.aim_cropsize = ctk.CTkEntry(tr2, width=60, justify="center")
-        self.aim_cropsize.insert(0, "70")
-        self.aim_cropsize.pack(side="left")
-        ctk.CTkLabel(tr2, text="px").pack(side="left", padx=(4, 14))
-        ctk.CTkLabel(tr2, text="🎯 ความแม่น", font=ctk.CTkFont(size=14)).pack(side="left", padx=(0, 6))
-        self.aim_thresh = ctk.CTkEntry(tr2, width=56, justify="center")
-        self.aim_thresh.insert(0, "75")
-        self.aim_thresh.pack(side="left")
-        ctk.CTkLabel(tr2, text="%").pack(side="left", padx=(4, 14))
-        ctk.CTkButton(tr2, text="🗺️ กรอบค้นหา", width=120,
-                      fg_color="#444444", hover_color="#555555",
-                      command=self._pick_aim_region).pack(side="left", padx=4)
+        r2 = ctk.CTkFrame(box)
+        r2.pack(fill="x", pady=4)
+        ctk.CTkLabel(r2, text="⚔️ ปุ่มโจมตี", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.attack_keys = ctk.CTkEntry(r2, width=150, justify="center",
+                                        placeholder_text="เช่น 1,2,3 หรือ leftclick")
+        self.attack_keys.insert(0, "1")
+        self.attack_keys.pack(side="left")
+        ctk.CTkLabel(r2, text="พิมพ์ leftclick = คลิกซ้าย  |  ใส่หลายปุ่มคั่น , จะกดวน").pack(side="left", padx=8)
 
-        # ===== ร่วมกันทั้งสองโหมด =====
-        row_iv = ctk.CTkFrame(box)
-        row_iv.pack(fill="x", pady=(6, 4))
-        ctk.CTkLabel(row_iv, text="⏱️ เล็งใหม่ทุกๆ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
-        self.aim_interval = ctk.CTkEntry(row_iv, width=80, justify="center")
-        self.aim_interval.insert(0, "400")
-        self.aim_interval.pack(side="left")
-        ctk.CTkLabel(row_iv, text="มิลลิวินาที").pack(side="left", padx=8)
+        r3 = ctk.CTkFrame(box)
+        r3.pack(fill="x", pady=4)
+        ctk.CTkLabel(r3, text="⏱️ ตีตัวละ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.attack_secs = ctk.CTkEntry(r3, width=60, justify="center")
+        self.attack_secs.insert(0, "3")
+        self.attack_secs.pack(side="left")
+        ctk.CTkLabel(r3, text="วิ").pack(side="left", padx=(4, 14))
+        ctk.CTkLabel(r3, text="🚶 เดินก้าวละ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(0, 6))
+        self.walk_step_secs = ctk.CTkEntry(r3, width=60, justify="center")
+        self.walk_step_secs.insert(0, "0.4")
+        self.walk_step_secs.pack(side="left")
+        ctk.CTkLabel(r3, text="วิ").pack(side="left", padx=(4, 14))
+        ctk.CTkLabel(r3, text="🎯 ระยะถึงตัว", font=ctk.CTkFont(size=14)).pack(side="left", padx=(0, 6))
+        self.reach_px = ctk.CTkEntry(r3, width=56, justify="center")
+        self.reach_px.insert(0, "22")
+        self.reach_px.pack(side="left")
+        ctk.CTkLabel(r3, text="px").pack(side="left", padx=4)
 
-        self.aim_status = ctk.CTkLabel(box, text="เลือกวิธีหามอนแล้วกดเริ่ม", text_color=ORANGE, anchor="w")
-        self.aim_status.pack(anchor="w", padx=12, pady=(4, 0))
+        r4 = ctk.CTkFrame(box)
+        r4.pack(fill="x", pady=4)
+        ctk.CTkLabel(r4, text="ถ้าเดินผิดทาง สลับแกน:", font=ctk.CTkFont(size=13)).pack(side="left", padx=(12, 8), pady=6)
+        self.walk_swap_lr = ctk.CTkSwitch(r4, text="สลับซ้าย-ขวา", command=self._save_config)
+        self.walk_swap_lr.pack(side="left", padx=6)
+        self.walk_swap_ud = ctk.CTkSwitch(r4, text="สลับบน-ล่าง", command=self._save_config)
+        self.walk_swap_ud.pack(side="left", padx=6)
+
+        ctk.CTkLabel(box, text="ตั้งกรอบให้ครอบเฉพาะพื้นที่แผนที่ย่อ (ไม่รวมแถบชื่อ Channel ด้านบน)\n"
+                              "จุดสีแดง = มอน, กลางแผนที่ = ตัวเรา — เริ่มแล้วบอทจะวนหา/เดิน/ตีมอนไปเรื่อยๆ",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(4, 0))
+
+        self.aim_status = ctk.CTkLabel(box, text="ตั้งกรอบแผนที่ + ปุ่มโจมตี แล้วกดเริ่ม", text_color=ORANGE, anchor="w")
+        self.aim_status.pack(anchor="w", padx=12, pady=(6, 0))
 
         self.aim_btn = ctk.CTkButton(
-            box, text="▶  เริ่มเล็งมอน", height=52,
+            box, text="▶  เริ่มฟาร์มมอน", height=52,
             font=ctk.CTkFont(size=17, weight="bold"),
             fg_color=GREEN, hover_color="#268c60",
             command=self.toggle_aim)
         self.aim_btn.pack(fill="x", pady=(12, 6))
-        self._show_aim_mode_frame()
+        self._refresh_aim_region_label()
 
-    def _show_aim_mode_frame(self):
-        red = self.aim_mode.get().startswith("🔴")
-        self.aim_tpl_frame.pack_forget()
-        self.aim_red_frame.pack_forget()
-        (self.aim_red_frame if red else self.aim_tpl_frame).pack(
-            fill="x", after=self.aim_mode.master, pady=(2, 2))
-
-    def _on_aim_mode(self):
-        self._show_aim_mode_frame()
-        self._save_config()
-
-    def _pick_char_point(self):
-        """ตั้งจุดที่ตัวละครยืนบนจอเกม (ใช้เป็นจุดอ้างอิงยิงเม้าส์ไปหามอน)"""
-        if self.aim_running.is_set():
-            return
-
-        def countdown(n):
-            if n > 0:
-                self.aim_status.configure(text=f"👉 เอาเม้าส์ไปชี้ที่ตัวละครของคุณบนจอ... {n}",
-                                          text_color=ORANGE)
-                self.after(1000, countdown, n - 1)
-                return
-            self.char_point = list(self.mouse_ctl.position)
-            self._save_config()
-            self.aim_status.configure(
-                text=f"✅ ตั้งจุดตัวละครแล้ว: ({self.char_point[0]},{self.char_point[1]})",
-                text_color=GREEN)
-
-        countdown(3)
-
-    def _refresh_monster_count(self):
-        n = len(self.monster_templates)
-        self.aim_count_label.configure(
-            text=f"มีภาพมอน {n} แบบ" if n else "ยังไม่มีภาพมอน",
-            text_color=GREEN if n else "#888888")
-
-    def _capture_monster(self):
-        if self.aim_running.is_set():
-            return
-        try:
-            size = max(20, min(200, int(self.aim_cropsize.get())))
-        except ValueError:
-            size = 70
-
-        def countdown(n):
-            if n > 0:
-                self.aim_status.configure(text=f"👉 เอาเม้าส์ไปชี้กลางตัวมอนในเกม... {n}",
-                                          text_color=ORANGE)
-                self.after(1000, countdown, n - 1)
-                return
-            x, y = self.mouse_ctl.position
-            h = size // 2
-            bbox = (x - h, y - h, x + h, y + h)
-            try:
-                tpl = grab_bgr(bbox)
-            except Exception as e:
-                self.aim_status.configure(text=f"⚠️ แคปภาพไม่ได้: {e}", text_color=RED)
-                return
-            self.monster_templates.append(tpl)
-            idx = len(self.monster_templates)
-            try:
-                import cv2
-                cv2.imwrite(os.path.join(APP_DIR, f"{MONSTER_FILE_PREFIX}{idx}.png"), tpl)
-            except Exception:
-                pass
-            self._refresh_monster_count()
-            self.aim_status.configure(
-                text=f"📸 เก็บภาพมอนแบบที่ {idx} แล้ว — จับเพิ่มได้ หรือกดเริ่มเล็งมอนเลย",
-                text_color=GREEN)
-
-        countdown(3)
-
-    def _clear_monsters(self):
-        if self.aim_running.is_set():
-            return
-        self.monster_templates = []
-        import glob
-        for f in glob.glob(os.path.join(APP_DIR, f"{MONSTER_FILE_PREFIX}*.png")):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
-        self._refresh_monster_count()
-        self.aim_status.configure(text="🗑 ล้างภาพมอนทั้งหมดแล้ว", text_color="#888888")
+    def _refresh_aim_region_label(self):
+        x1, y1, x2, y2 = self.aim_region
+        self.aim_region_label.configure(text=f"{x2 - x1}×{y2 - y1} px", text_color="#888888")
 
     def _load_monsters(self):
-        import glob
-        try:
-            import cv2
-        except ImportError:
-            return
-        files = sorted(glob.glob(os.path.join(APP_DIR, f"{MONSTER_FILE_PREFIX}*.png")))
-        for f in files:
-            img = cv2.imread(f, cv2.IMREAD_COLOR)
-            if img is not None:
-                self.monster_templates.append(img)
-        self._refresh_monster_count()
-        if self.monster_templates:
-            self.aim_status.configure(
-                text=f"📂 โหลดภาพมอนเดิม {len(self.monster_templates)} แบบ", text_color="#888888")
+        pass   # โหมดฟาร์มใช้จุดแดงบนแผนที่ ไม่ต้องโหลดภาพมอนแล้ว
 
     def _pick_aim_region(self):
         if self.aim_running.is_set():
@@ -1245,7 +1128,7 @@ class EasyMacroApp(ctk.CTk):
         def countdown(n, step, p1=None):
             which = "ซ้ายบน" if step == 1 else "ขวาล่าง"
             if n > 0:
-                self.aim_status.configure(text=f"👉 เอาเม้าส์ชี้มุม{which}ของกรอบค้นหา... {n}",
+                self.aim_status.configure(text=f"👉 เอาเม้าส์ชี้มุม{which}ของแผนที่ย่อ... {n}",
                                           text_color=ORANGE)
                 self.after(1000, countdown, n - 1, step, p1)
                 return
@@ -1260,8 +1143,9 @@ class EasyMacroApp(ctk.CTk):
                 return
             self.aim_region = [x1, y1, x2, y2]
             self._save_config()
+            self._refresh_aim_region_label()
             self.aim_status.configure(
-                text=f"✅ ตั้งกรอบค้นหาแล้ว {x2 - x1}×{y2 - y1} px", text_color=GREEN)
+                text=f"✅ ตั้งกรอบแผนที่แล้ว {x2 - x1}×{y2 - y1} px", text_color=GREEN)
 
         countdown(3, 1)
 
@@ -1276,93 +1160,124 @@ class EasyMacroApp(ctk.CTk):
                     text="⚠️ ขาดไลบรารี OpenCV — เปิดไฟล์ ติดตั้งครั้งแรก.bat อีกรอบ",
                     text_color=RED)
                 return
+            keys = [k.strip().lower() for k in self.attack_keys.get().split(",") if k.strip()]
+            if not keys:
+                self.aim_status.configure(text="⚠️ ยังไม่ได้ตั้งปุ่มโจมตี", text_color=ORANGE)
+                return
             try:
-                interval = max(100, int(self.aim_interval.get())) / 1000.0
+                atk_secs = max(0.3, float(self.attack_secs.get()))
             except ValueError:
-                interval = 0.4
-            red_mode = self.aim_mode.get().startswith("🔴")
-            if red_mode:
-                try:
-                    scale = max(0.5, float(self.aim_scale.get()))
-                except ValueError:
-                    scale = 6.0
-                params = ("red", scale)
-            else:
-                if not self.monster_templates:
-                    self.aim_status.configure(text="⚠️ ยังไม่มีภาพมอน — กด 📸 จับภาพมอน ก่อน",
-                                              text_color=ORANGE)
-                    return
-                try:
-                    thr = max(30, min(99, int(self.aim_thresh.get()))) / 100.0
-                except ValueError:
-                    thr = 0.75
-                params = ("tpl", thr)
-            bg_hwnd = self._bg_target() if self.bg_switch.get() else None
+                atk_secs = 3.0
+            try:
+                step_secs = max(0.1, float(self.walk_step_secs.get()))
+            except ValueError:
+                step_secs = 0.4
+            try:
+                reach = max(4, int(self.reach_px.get()))
+            except ValueError:
+                reach = 22
+            cfg = {"keys": keys, "atk_secs": atk_secs, "step_secs": step_secs,
+                   "reach": reach, "region": list(self.aim_region),
+                   "swap_lr": bool(self.walk_swap_lr.get()),
+                   "swap_ud": bool(self.walk_swap_ud.get())}
             self.aim_running.set()
-            threading.Thread(target=self._aim_loop,
-                             args=(interval, params, list(self.aim_region),
-                                   list(self.char_point), bg_hwnd),
-                             daemon=True).start()
+            threading.Thread(target=self._farm_loop, args=(cfg,), daemon=True).start()
         self._update_aim_ui()
 
     def _set_aim_status(self, text, color):
         self.after(0, lambda: self.aim_status.configure(text=text, text_color=color))
 
-    def _aim_loop(self, interval, params, region, char_point, bg_hwnd):
-        kind = params[0]
-        rw = region[2] - region[0]
-        rh = region[3] - region[1]
-        rcx, rcy = region[0] + rw / 2, region[1] + rh / 2   # กลางกรอบ (พิกัดจอ)
-        while self.aim_running.is_set():
+    def _farm_attack(self, keys, secs):
+        """โจมตีมอนที่อยู่ตรงหน้า: กดปุ่ม/คลิกที่ตั้งไว้วนๆ ตามเวลาที่กำหนด"""
+        deadline = time.time() + secs
+        i = 0
+        while self.aim_running.is_set() and time.time() < deadline:
+            k = keys[i % len(keys)]
             try:
-                frame = grab_bgr(region)
-                if kind == "red":
-                    scale = params[1]
-                    dots = find_red_dots(frame)
-                    if dots:
-                        # จุดแดงใกล้กลางแผนที่(ตัวเรา)สุด = มอนใกล้สุด
-                        best = min(dots, key=lambda d: (d[0] - rw / 2) ** 2 + (d[1] - rh / 2) ** 2)
-                        # แปลงระยะบนแผนที่ย่อ -> ระยะจริงบนจอ แล้วยิงจากจุดตัวละคร
-                        tx = int(char_point[0] + (best[0] - rw / 2) * scale)
-                        ty = int(char_point[1] + (best[1] - rh / 2) * scale)
-                        self._aim_point(tx, ty, bg_hwnd, f"🎯 เล็งมอน (จุดแดง) ที่ ({tx},{ty})")
-                    else:
-                        self._set_aim_status("👀 ไม่เจอจุดแดง(มอน)บนแผนที่...", ORANGE)
+                if k in ("leftclick", "left", "click"):
+                    self.mouse_ctl.click(Button.left)
+                elif k in ("rightclick", "right"):
+                    self.mouse_ctl.click(Button.right)
                 else:
-                    hits = find_monsters(frame, self.monster_templates, params[1])
-                    if hits:
-                        best = min(hits, key=lambda h: (h[0] + region[0] - rcx) ** 2
-                                   + (h[1] + region[1] - rcy) ** 2)
-                        tx, ty = int(best[0] + region[0]), int(best[1] + region[1])
-                        self._aim_point(tx, ty, bg_hwnd,
-                                        f"🎯 เล็งมอนที่ ({tx},{ty})  แม่น {best[2] * 100:.0f}%")
-                    else:
-                        self._set_aim_status("👀 ไม่เจอมอนในกรอบ...", ORANGE)
-            except _AimStop:
-                break
-            except Exception as e:
-                self._set_aim_status(f"⚠️ {str(e) or type(e).__name__}", RED)
-            self._sleep_unless_stopped(self.aim_running, interval)
+                    pydirectinput.press(k)
+            except Exception:
+                pass
+            i += 1
+            self._sleep_unless_stopped(self.aim_running, 0.35)
+
+    def _farm_loop(self, cfg):
+        region = cfg["region"]
+        rw, rh = region[2] - region[0], region[3] - region[1]
+        held = []
+
+        def release():
+            for k in held:
+                try:
+                    pydirectinput.keyUp(k)
+                except Exception:
+                    pass
+            held.clear()
+
+        try:
+            while self.aim_running.is_set():
+                dots = find_red_dots(grab_bgr(region))
+                if not dots:
+                    release()
+                    self._set_aim_status("👀 ไม่เจอมอนบนแผนที่ — รอมอนเกิด/ลองเดินหา...", ORANGE)
+                    self._sleep_unless_stopped(self.aim_running, 0.6)
+                    continue
+                # จุดแดงใกล้กลางแผนที่(ตัวเรา)สุด = มอนใกล้สุด
+                dx = min(dots, key=lambda d: (d[0] - rw / 2) ** 2 + (d[1] - rh / 2) ** 2)
+                ox, oy = dx[0] - rw / 2, dx[1] - rh / 2
+                dist = (ox ** 2 + oy ** 2) ** 0.5
+                if dist <= cfg["reach"]:
+                    release()
+                    self._set_aim_status(f"⚔️ ถึงมอนแล้ว — กำลังตี ({len(dots)} ตัวรอบตัว)", GREEN)
+                    self._farm_attack(cfg["keys"], cfg["atk_secs"])
+                    continue
+                # แปลงทิศบนแผนที่ -> ปุ่ม WASD (แผนที่ทิศเหนืออยู่บน: W=บน S=ล่าง A=ซ้าย D=ขวา)
+                th = max(3, rw * 0.03)
+                want = set()
+                if oy < -th:
+                    want.add("s" if cfg["swap_ud"] else "w")
+                elif oy > th:
+                    want.add("w" if cfg["swap_ud"] else "s")
+                if ox > th:
+                    want.add("a" if cfg["swap_lr"] else "d")
+                elif ox < -th:
+                    want.add("d" if cfg["swap_lr"] else "a")
+                # ปล่อยปุ่มที่ไม่ใช้ทิศนี้แล้ว กดปุ่มทิศใหม่ค้างไว้
+                for k in list(held):
+                    if k not in want:
+                        try:
+                            pydirectinput.keyUp(k)
+                        except Exception:
+                            pass
+                        held.remove(k)
+                for k in want:
+                    if k not in held:
+                        try:
+                            pydirectinput.keyDown(k)
+                        except Exception:
+                            pass
+                        held.append(k)
+                self._set_aim_status(
+                    f"🚶 เดินเข้าหามอน ({''.join(sorted(want)).upper()}) ห่าง {dist:.0f}px", GREEN)
+                self._sleep_unless_stopped(self.aim_running, cfg["step_secs"])
+        except Exception as e:
+            self._set_aim_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+        finally:
+            release()
         self.aim_running.clear()
         self.after(0, self._update_aim_ui)
-
-    def _aim_point(self, tx, ty, bg_hwnd, msg):
-        """เอาเม้าส์ (จำลองถ้าเปิดโหมดส่งตรง / จริงถ้าไม่) ไปชี้ที่พิกัดจอ"""
-        if bg_hwnd:
-            if not _user32.IsWindow(bg_hwnd):
-                raise _AimStop
-            bg_mouse_move(bg_hwnd, tx, ty)
-        else:
-            self.mouse_ctl.position = (tx, ty)
-        self._set_aim_status(msg, GREEN)
 
     def _update_aim_ui(self):
         hk = self._hk("aim")
         suffix = f"  ({hk})" if hk and hk != "ยังไม่ตั้ง" else ""
         if self.aim_running.is_set():
-            self.aim_btn.configure(text=f"⏹  หยุดเล็งมอน{suffix}", fg_color=RED, hover_color="#c04545")
+            self.aim_btn.configure(text=f"⏹  หยุดฟาร์ม{suffix}", fg_color=RED, hover_color="#c04545")
         else:
-            self.aim_btn.configure(text=f"▶  เริ่มเล็งมอน{suffix}", fg_color=GREEN, hover_color="#268c60")
+            self.aim_btn.configure(text=f"▶  เริ่มฟาร์มมอน{suffix}", fg_color=GREEN, hover_color="#268c60")
         self._refresh_status()
 
     # ---- แท็บ 8: ตั้งค่าปุ่มลัด ----
@@ -1533,7 +1448,7 @@ class EasyMacroApp(ctk.CTk):
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
-                  "anchor": "จุดยืน", "aim": "เล็งมอน", "combo": "ปุ่มรวม"}
+                  "anchor": "จุดยืน", "aim": "ฟาร์มมอน", "combo": "ปุ่มรวม"}
         # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
             f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS if self.hotkeys.get(a)))
@@ -1550,7 +1465,7 @@ class EasyMacroApp(ctk.CTk):
                   ("กดบัพ", self.buff_running),
                   ("เดินออโต้", self.walk_running),
                   ("เฝ้าจุดยืน", self.anchor_running),
-                  ("เล็งมอน", self.aim_running)]
+                  ("ฟาร์มมอน", self.aim_running)]
         return [name for name, ev in checks if ev.is_set()]
 
     def _refresh_status(self):
@@ -2283,10 +2198,10 @@ start "" "{exe_name}"
                                (self.anchor_interval, "anchor_interval"),
                                (self.anchor_tol, "anchor_tol"),
                                (self.bg_title, "bg_title"),
-                               (self.aim_cropsize, "aim_cropsize"),
-                               (self.aim_thresh, "aim_thresh"),
-                               (self.aim_interval, "aim_interval"),
-                               (self.aim_scale, "aim_scale")):
+                               (self.attack_keys, "attack_keys"),
+                               (self.attack_secs, "attack_secs"),
+                               (self.walk_step_secs, "walk_step_secs"),
+                               (self.reach_px, "reach_px")):
                 if key in cfg:
                     entry.delete(0, tk.END)
                     entry.insert(0, str(cfg[key]))
@@ -2304,12 +2219,10 @@ start "" "{exe_name}"
                     and all(isinstance(v, int) for v in areg)
                     and areg[2] - areg[0] >= 60 and areg[3] - areg[1] >= 60):
                 self.aim_region = areg
-            cp = cfg.get("char_point")
-            if isinstance(cp, list) and len(cp) == 2 and all(isinstance(v, int) for v in cp):
-                self.char_point = cp
-            if cfg.get("aim_mode") in ("🔴 จุดแดงบนแผนที่", "📸 จับภาพมอน"):
-                self.aim_mode.set(cfg["aim_mode"])
-                self._show_aim_mode_frame()
+            if cfg.get("walk_swap_lr"):
+                self.walk_swap_lr.select()
+            if cfg.get("walk_swap_ud"):
+                self.walk_swap_ud.select()
             self.topmost_on = bool(cfg.get("topmost", True))
             mp = cfg.get("mini_pos")
             if isinstance(mp, list) and len(mp) == 2 and all(isinstance(v, int) for v in mp):
@@ -2358,12 +2271,12 @@ start "" "{exe_name}"
             "anchor_interval": self.anchor_interval.get(),
             "anchor_tol": self.anchor_tol.get(),
             "aim_region": self.aim_region,
-            "char_point": self.char_point,
-            "aim_mode": self.aim_mode.get(),
-            "aim_scale": self.aim_scale.get(),
-            "aim_cropsize": self.aim_cropsize.get(),
-            "aim_thresh": self.aim_thresh.get(),
-            "aim_interval": self.aim_interval.get(),
+            "attack_keys": self.attack_keys.get(),
+            "attack_secs": self.attack_secs.get(),
+            "walk_step_secs": self.walk_step_secs.get(),
+            "reach_px": self.reach_px.get(),
+            "walk_swap_lr": bool(self.walk_swap_lr.get()),
+            "walk_swap_ud": bool(self.walk_swap_ud.get()),
             "topmost": self.topmost_on,
             "mini_pos": self._mini_pos,
             "combo_funcs": [a for a, cb in self.combo_checks.items() if cb.get()],
