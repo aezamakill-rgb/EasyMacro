@@ -17,6 +17,8 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
 และกดตรวจสอบเองได้ที่แท็บ ⚙️ ปุ่มลัด (ดูวิธีปล่อยอัพเดทใน วิธีปล่อยอัพเดท.md)
 """
 
+import ctypes
+import ctypes.wintypes
 import json
 import os
 import subprocess
@@ -44,7 +46,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
 UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
 
@@ -168,6 +170,100 @@ def _minimap_shift(ref, cur):
     if dx > w // 2:
         dx -= w
     return int(dx), int(dy)
+
+
+# ==================== ส่งปุ่มเข้าเกมโดยตรง (ไม่กวนหน้าต่างอื่น) ====================
+# ยิงข้อความ WM_KEYDOWN/WM_KEYUP เข้า "หน้าต่างเกมโดยเฉพาะ" ผ่าน Win32 PostMessage
+# ทำให้เกมได้รับปุ่มโดยที่เราไปพิมพ์/เล่นอย่างอื่นได้ — ใช้ได้กับหลายเกมแต่ไม่ทุกเกม
+# (เกมที่อ่านปุ่มแบบ raw input / GetAsyncKeyState จะไม่รับข้อความแบบนี้)
+
+_user32 = ctypes.windll.user32
+# ประกาศชนิดตัวแปรให้ครบ — ไม่งั้น ctypes จะตัดค่า HWND/LPARAM แบบ 64-bit จนส่งผิดหน้าต่าง
+_user32.PostMessageW.argtypes = [ctypes.wintypes.HWND, ctypes.c_uint,
+                                 ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM]
+_user32.PostMessageW.restype = ctypes.wintypes.BOOL
+_user32.IsWindow.argtypes = [ctypes.wintypes.HWND]
+_user32.ScreenToClient.argtypes = [ctypes.wintypes.HWND,
+                                   ctypes.POINTER(ctypes.wintypes.POINT)]
+_user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
+_user32.MapVirtualKeyW.restype = ctypes.c_uint
+
+_BG_SPECIAL_VK = {
+    "space": 0x20, "enter": 0x0D, "tab": 0x09, "esc": 0x1B, "backspace": 0x08,
+    "shift": 0x10, "ctrl": 0x11, "alt": 0x12, "capslock": 0x14,
+    "insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23,
+    "pageup": 0x21, "pagedown": 0x22,
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+}
+
+
+def _name_to_vk(name):
+    """แปลงชื่อปุ่ม (แบบเดียวกับที่พิมพ์ในช่องกดรัว/บัพ) เป็นรหัส Virtual-Key"""
+    name = name.strip().lower()
+    if not name:
+        return None
+    if name.startswith("f") and name[1:].isdigit():
+        n = int(name[1:])
+        return 0x6F + n if 1 <= n <= 24 else None
+    if name.startswith("num") and name[3:].isdigit():
+        return 0x60 + int(name[3:])
+    if len(name) == 1:
+        ch = name.upper()
+        # ตัวเลข/ตัวอักษรอังกฤษ แปลงตรงเป็นรหัส VK เลย — ไม่ผ่าน layout คีย์บอร์ด
+        # (ถ้าเครื่องตั้งภาษาไทยอยู่ VkKeyScanW จะแปลงพวกนี้เพี้ยน)
+        if ch.isascii() and (ch.isdigit() or "A" <= ch <= "Z"):
+            return ord(ch)
+        r = _user32.VkKeyScanW(ctypes.c_wchar(name))
+        return (r & 0xFF) if r != -1 else None
+    return _BG_SPECIAL_VK.get(name)
+
+
+def find_game_windows(title_part):
+    """หาหน้าต่างที่ชื่อมีคำที่กำหนด (ไม่นับหน้าต่างของโปรแกรมเราเอง) -> [(hwnd, ชื่อ)]"""
+    result = []
+    my_pid = os.getpid()
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+    def cb(hwnd, _):
+        if _user32.IsWindowVisible(hwnd):
+            n = _user32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                _user32.GetWindowTextW(hwnd, buf, n + 1)
+                if title_part.lower() in buf.value.lower():
+                    pid = ctypes.wintypes.DWORD()
+                    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    if pid.value != my_pid:
+                        result.append((hwnd, buf.value))
+        return True
+
+    _user32.EnumWindows(cb, 0)
+    return result
+
+
+def bg_key_press(hwnd, name):
+    """กดปุ่ม 1 ครั้งลงหน้าต่างเป้าหมายโดยตรง (ไม่แตะหน้าต่างที่โฟกัสอยู่)"""
+    vk = _name_to_vk(name)
+    if vk is None:
+        return
+    sc = _user32.MapVirtualKeyW(vk, 0)
+    lp = 1 | (sc << 16)
+    _user32.PostMessageW(hwnd, 0x0100, vk, lp)                      # WM_KEYDOWN
+    time.sleep(0.02)
+    _user32.PostMessageW(hwnd, 0x0101, vk, lp | (1 << 30) | (1 << 31))  # WM_KEYUP
+
+
+def bg_click(hwnd, screen_x, screen_y, button="left"):
+    """คลิกลงหน้าต่างเป้าหมายที่พิกัดหน้าจอนี้โดยตรง โดยไม่ขยับเม้าส์จริง"""
+    pt = ctypes.wintypes.POINT(int(screen_x), int(screen_y))
+    _user32.ScreenToClient(hwnd, ctypes.byref(pt))
+    lp = ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)
+    if button == "left":
+        _user32.PostMessageW(hwnd, 0x0201, 1, lp)   # WM_LBUTTONDOWN (MK_LBUTTON)
+        _user32.PostMessageW(hwnd, 0x0202, 0, lp)   # WM_LBUTTONUP
+    else:
+        _user32.PostMessageW(hwnd, 0x0204, 2, lp)   # WM_RBUTTONDOWN (MK_RBUTTON)
+        _user32.PostMessageW(hwnd, 0x0205, 0, lp)   # WM_RBUTTONUP
 
 # ชื่อปุ่มพิเศษของคีย์บอร์ด -> ชื่อที่แสดงใน UI
 KEY_DISPLAY = {
@@ -493,21 +589,32 @@ class EasyMacroApp(ctk.CTk):
                 self.buff_rows[0]["status"].configure(text="⚠️ ยังไม่ได้ติ๊กใช้ช่องไหนเลย",
                                                       text_color=ORANGE)
                 return
+            bg_hwnd = None
+            if self.bg_switch.get():
+                bg_hwnd = self._bg_target()
+                if not bg_hwnd:
+                    return
             self.buff_running.set()
-            threading.Thread(target=self._buff_loop, args=(buffs,), daemon=True).start()
+            threading.Thread(target=self._buff_loop, args=(buffs, bg_hwnd), daemon=True).start()
         self._update_buff_ui()
 
-    def _buff_loop(self, buffs):
+    def _buff_loop(self, buffs, bg_hwnd=None):
         # กดทุกบัพทันที 1 รอบแรก แล้วตั้งเวลารอบถัดไปของแต่ละปุ่ม
         now = time.time()
         for b in buffs:
             b["next"] = now
         while self.buff_running.is_set():
+            if bg_hwnd and not _user32.IsWindow(bg_hwnd):
+                self.buff_running.clear()   # หน้าต่างเกมถูกปิด — หยุดเอง
+                break
             now = time.time()
             for b in buffs:
                 if now >= b["next"]:
                     try:
-                        pydirectinput.press(b["key"])
+                        if bg_hwnd:
+                            bg_key_press(bg_hwnd, b["key"])
+                        else:
+                            pydirectinput.press(b["key"])
                     except Exception:
                         pass
                     b["next"] = now + b["secs"]
@@ -916,6 +1023,27 @@ class EasyMacroApp(ctk.CTk):
                                         command=self._check_update_clicked)
         self.update_btn.pack(side="right", padx=10, pady=6)
 
+        # ---- โหมดส่งปุ่มเข้าเกมโดยตรง (อยู่เหนือแถวอัพเดท) ----
+        bgf = ctk.CTkFrame(box)
+        bgf.pack(side="bottom", fill="x", pady=(8, 2))
+        row_a = ctk.CTkFrame(bgf, fg_color="transparent")
+        row_a.pack(fill="x", padx=8, pady=(6, 0))
+        self.bg_switch = ctk.CTkSwitch(
+            row_a, text="🎯 ส่งปุ่มเข้าเกมโดยตรง — กดรัว/บัพ/คลิก ลงเกมอย่างเดียว ใช้เครื่องทำอย่างอื่นได้",
+            font=ctk.CTkFont(size=13), command=self._save_config)
+        self.bg_switch.pack(side="left", padx=4)
+        row_b = ctk.CTkFrame(bgf, fg_color="transparent")
+        row_b.pack(fill="x", padx=8, pady=(2, 6))
+        ctk.CTkLabel(row_b, text="ชื่อหน้าต่างเกม:", font=ctk.CTkFont(size=13)).pack(side="left", padx=(4, 6))
+        self.bg_title = ctk.CTkEntry(row_b, width=160, justify="center")
+        self.bg_title.insert(0, "SpiritVale")
+        self.bg_title.pack(side="left")
+        ctk.CTkButton(row_b, text="🔍 ค้นหา", width=80,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._bg_find_clicked).pack(side="left", padx=6)
+        self.bg_result = ctk.CTkLabel(row_b, text="", text_color="#888888", anchor="w")
+        self.bg_result.pack(side="left", fill="x", expand=True, padx=4)
+
     def _hk(self, action):
         """ชื่อปุ่มลัดของ action สำหรับแสดงใน UI"""
         return hotkey_display(self.hotkeys.get(action))
@@ -1064,9 +1192,18 @@ class EasyMacroApp(ctk.CTk):
             if self.click_mode.get() == "จุดที่กำหนด" and fixed is None:
                 self.pos_label.configure(text="⚠️ ยังไม่ได้เลือกจุด — กดปุ่ม 'เลือกจุด' ก่อน")
                 return
+            bg_hwnd = None
+            if self.bg_switch.get():
+                if fixed is None:
+                    self.pos_label.configure(
+                        text="⚠️ โหมดส่งเข้าเกมโดยตรงต้องใช้ 'จุดที่กำหนด' — เลือกจุดในเกมก่อน")
+                    return
+                bg_hwnd = self._bg_target()
+                if not bg_hwnd:
+                    return
             self.clicker_running.set()
             threading.Thread(target=self._clicker_loop,
-                             args=(interval, button, fixed), daemon=True).start()
+                             args=(interval, button, fixed, bg_hwnd), daemon=True).start()
         self._update_clicker_ui()
 
     @staticmethod
@@ -1079,12 +1216,19 @@ class EasyMacroApp(ctk.CTk):
                 return
             time.sleep(min(remain, 0.05))
 
-    def _clicker_loop(self, interval, button, fixed):
+    def _clicker_loop(self, interval, button, fixed, bg_hwnd=None):
         while self.clicker_running.is_set():
-            if fixed:
-                self.mouse_ctl.position = fixed
-            self.mouse_ctl.click(button)
+            if bg_hwnd:
+                if not _user32.IsWindow(bg_hwnd):
+                    break   # หน้าต่างเกมถูกปิดไปแล้ว — หยุดเอง
+                bg_click(bg_hwnd, fixed[0], fixed[1],
+                         "left" if button == Button.left else "right")
+            else:
+                if fixed:
+                    self.mouse_ctl.position = fixed
+                self.mouse_ctl.click(button)
             self._sleep_unless_stopped(self.clicker_running, interval)
+        self.clicker_running.clear()
         self.after(0, self._update_clicker_ui)
 
     def _update_clicker_ui(self):
@@ -1107,20 +1251,31 @@ class EasyMacroApp(ctk.CTk):
                 interval = max(20, int(self.spam_interval.get())) / 1000.0
             except ValueError:
                 return
+            bg_hwnd = None
+            if self.bg_switch.get():
+                bg_hwnd = self._bg_target()
+                if not bg_hwnd:
+                    return
             self.spammer_running.set()
             threading.Thread(target=self._spammer_loop,
-                             args=(keys, interval), daemon=True).start()
+                             args=(keys, interval, bg_hwnd), daemon=True).start()
         self._update_spammer_ui()
 
-    def _spammer_loop(self, keys, interval):
+    def _spammer_loop(self, keys, interval, bg_hwnd=None):
         i = 0
         while self.spammer_running.is_set():
             try:
-                pydirectinput.press(keys[i % len(keys)])
+                if bg_hwnd:
+                    if not _user32.IsWindow(bg_hwnd):
+                        break   # หน้าต่างเกมถูกปิดไปแล้ว — หยุดเอง
+                    bg_key_press(bg_hwnd, keys[i % len(keys)])
+                else:
+                    pydirectinput.press(keys[i % len(keys)])
             except Exception:
                 pass  # ปุ่มที่พิมพ์มาไม่รู้จัก — ข้ามไป
             i += 1
             self._sleep_unless_stopped(self.spammer_running, interval)
+        self.spammer_running.clear()
         self.after(0, self._update_spammer_ui)
 
     def _update_spammer_ui(self):
@@ -1318,6 +1473,28 @@ class EasyMacroApp(ctk.CTk):
             self.record_btn.configure(text=f"⏹  หยุดบันทึก  ({hk})", fg_color=ORANGE, hover_color="#c78a2e")
         else:
             self.record_btn.configure(text=f"⏺  เริ่มบันทึก  ({hk})", fg_color=RED, hover_color="#c04545")
+
+    # -------------------------------------- ส่งปุ่มเข้าเกมโดยตรง ----
+    def _bg_find_clicked(self):
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        if wins:
+            extra = f"  (+อีก {len(wins) - 1})" if len(wins) > 1 else ""
+            self.bg_result.configure(text=f"✅ เจอ: {wins[0][1][:40]}{extra}", text_color=GREEN)
+        else:
+            self.bg_result.configure(text="⚠️ ไม่เจอหน้าต่างชื่อนี้ — เปิดเกมก่อน แล้วเช็คชื่อบนหัวหน้าต่าง",
+                                     text_color=ORANGE)
+
+    def _bg_target(self):
+        """คืน hwnd ของหน้าต่างเกม ถ้าเปิดโหมดส่งตรงอยู่ (None = โหมดปกติ/หาไม่เจอ)"""
+        if not self.bg_switch.get():
+            return None
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        if not wins:
+            self.bg_result.configure(text="⚠️ ไม่เจอหน้าต่างเกม — จะไม่เริ่มทำงาน (กันปุ่มหลุดไปโดนโปรแกรมอื่น)",
+                                     text_color=ORANGE)
+            return None
+        self.bg_result.configure(text=f"🎯 กำลังส่งปุ่มเข้า: {wins[0][1][:40]}", text_color=GREEN)
+        return wins[0][0]
 
     # ------------------------------------------------------ ปุ่มรวม ----
     def toggle_combo(self):
@@ -1699,7 +1876,8 @@ start "" "{exe_name}"
                                (self.walk_step, "walk_step"),
                                (self.walk_pause, "walk_pause"),
                                (self.anchor_interval, "anchor_interval"),
-                               (self.anchor_tol, "anchor_tol")):
+                               (self.anchor_tol, "anchor_tol"),
+                               (self.bg_title, "bg_title")):
                 if key in cfg:
                     entry.delete(0, tk.END)
                     entry.insert(0, str(cfg[key]))
@@ -1719,6 +1897,8 @@ start "" "{exe_name}"
             for a in cfg.get("combo_funcs", []):
                 if a in self.combo_checks:
                     self.combo_checks[a].select()
+            if cfg.get("bg_mode"):
+                self.bg_switch.select()
             self._on_click_mode(self.click_mode.get())
             if cfg.get("click_pos"):
                 self.click_pos = tuple(cfg["click_pos"])
@@ -1760,6 +1940,7 @@ start "" "{exe_name}"
             "topmost": self.topmost_on,
             "mini_pos": self._mini_pos,
             "combo_funcs": [a for a, cb in self.combo_checks.items() if cb.get()],
+            "bg_mode": bool(self.bg_switch.get()),
             "hotkeys": self.hotkeys,
             "buffs": [{"enabled": bool(r["enabled"].get()),
                        "key": r["key"].get(),
