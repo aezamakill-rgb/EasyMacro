@@ -1,3 +1,5 @@
 customtkinter
 pynput
 pydirectinput
+pillow
+numpy

@@ -5,7 +5,8 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
 
 ปุ่มลัด (ใช้ได้ทุกที่ แม้อยู่ในเกม) — ตั้งเองได้ที่แท็บ ⚙️ ปุ่มลัด:
   ค่าเริ่มต้น  F6 = ออโต้คลิก, F7 = กดปุ่มรัว, F8 = บันทึกมาโคร,
-              F9 = เล่นมาโคร, F10 = กดบัพ, F11 = เดินออโต้ (WASD)
+              F9 = เล่นมาโคร, F10 = กดบัพ, F11 = เดินออโต้ (WASD),
+              F12 = เฝ้าจุดยืน (มาร์คจุดจากแผนที่ในเกม เดินกลับจุดเดิมอัตโนมัติ)
   รองรับปุ่มคีย์บอร์ดทุกปุ่ม (รวมปุ่มพิเศษ เช่น Numpad, ปุ่ม Media)
   และปุ่มเม้าส์ (ปุ่มกลาง / ปุ่มข้าง X1, X2)
 
@@ -42,7 +43,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
 UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
 
@@ -113,9 +114,11 @@ HOTKEY_ACTIONS = [
     ("play", "▶ เล่นมาโคร"),
     ("buff", "⏰ กดบัพ"),
     ("walk", "🚶 เดินออโต้"),
+    ("anchor", "📍 เฝ้าจุดยืน"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
-                   "play": "key:f9", "buff": "key:f10", "walk": "key:f11"}
+                   "play": "key:f9", "buff": "key:f10", "walk": "key:f11",
+                   "anchor": "key:f12"}
 
 # รูปแบบการเดินด้วย WASD — ทุกแบบออกแบบให้สมมาตร เดินครบรอบแล้วกลับมาจุดกึ่งกลางเสมอ
 # แต่ละช่วง = (ปุ่มที่กดค้างพร้อมกัน)  กดทีละช่วงนานเท่ากัน
@@ -129,6 +132,36 @@ WALK_PATTERNS = {
     "➕ บวก": [("w",), ("s",), ("d",), ("a",),
               ("s",), ("w",), ("a",), ("d",)],
 }
+
+
+def _minimap_shift(ref, cur):
+    """เทียบภาพแผนที่ 2 ภาพ (ขาวดำขนาดเท่ากัน) ว่าภาพใหม่เลื่อนจากภาพอ้างอิงกี่พิกเซล
+
+    ใช้เทคนิค phase correlation: แผนที่ในเกมหมุนตามตัวละคร (ตัวเราอยู่กลางเสมอ)
+    พอเราเดิน พื้นหลังแผนที่จะเลื่อน ทิศที่พื้นหลังเลื่อน = ทิศที่ต้องเดินกลับพอดี
+    คืนค่า (dx, dy) เป็นพิกเซล: บวก = ขวา/ลง, ลบ = ซ้าย/ขึ้น
+    """
+    import numpy as np
+    a = np.asarray(ref, dtype=float).copy()
+    b = np.asarray(cur, dtype=float).copy()
+    h, w = a.shape
+    # ปิดไอคอนตัวเราตรงกลางแผนที่ — มันอยู่กลางเหมือนกันทุกภาพ ถ้าไม่ปิดจะลวงผลว่าไม่ขยับ
+    m = max(6, min(h, w) // 8)
+    cy, cx = h // 2, w // 2
+    a[cy - m:cy + m, cx - m:cx + m] = a.mean()
+    b[cy - m:cy + m, cx - m:cx + m] = b.mean()
+    # ขอบภาพจางลงด้วย Hanning window กันกรอบแผนที่ (ซึ่งอยู่นิ่งตลอด) มากวนผล
+    win = np.outer(np.hanning(h), np.hanning(w))
+    fa = np.fft.fft2((a - a.mean()) * win)
+    fb = np.fft.fft2((b - b.mean()) * win)
+    r = fb * np.conj(fa)
+    corr = np.abs(np.fft.ifft2(r / (np.abs(r) + 1e-9)))
+    dy, dx = np.unravel_index(int(np.argmax(corr)), corr.shape)
+    if dy > h // 2:
+        dy -= h
+    if dx > w // 2:
+        dx -= w
+    return int(dx), int(dy)
 
 # ชื่อปุ่มพิเศษของคีย์บอร์ด -> ชื่อที่แสดงใน UI
 KEY_DISPLAY = {
@@ -206,8 +239,8 @@ class EasyMacroApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(f"EasyMacro v{APP_VERSION} — มาโครช่วยเล่นเกม")
-        self.geometry("680x640")
-        self.minsize(620, 600)
+        self.geometry("780x660")
+        self.minsize(700, 620)
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("green")
 
@@ -218,7 +251,15 @@ class EasyMacroApp(ctk.CTk):
         self.spammer_running = threading.Event()
         self.buff_running = threading.Event()
         self.walk_running = threading.Event()
+        self.anchor_running = threading.Event()
         self.macro_playing = threading.Event()
+        # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
+        self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
+        self._walk_at_rest = threading.Event()    # ตั้ง = เดินออโต้ไม่ได้กดปุ่มค้างอยู่
+        self._walk_at_rest.set()
+        self._anchor_img = None                   # ภาพแผนที่อ้างอิงของจุดยืนที่มาร์คไว้
+        sw = self.winfo_screenwidth()
+        self.anchor_region = [sw - 270, 20, sw - 20, 270]   # กรอบแผนที่เริ่มต้น: มุมขวาบน
         self.recording = False
         self.macro_events = []          # [(เวลา(วิ), ชนิด, ข้อมูล...), ...]
         self._record_start = 0.0
@@ -234,6 +275,7 @@ class EasyMacroApp(ctk.CTk):
         self._build_ui()
         self._load_config()
         self._load_macro_file()
+        self._refresh_anchor_region_label()
         self._refresh_hotkey_ui()
         self._start_hotkey_listener()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -260,12 +302,14 @@ class EasyMacroApp(ctk.CTk):
         tab_buff = self.tabs.add("⏰ กดบัพ")
         tab_macro = self.tabs.add("🎬 บันทึกมาโคร")
         tab_walk = self.tabs.add("🚶 เดินออโต้")
+        tab_anchor = self.tabs.add("📍 จุดยืน")
         tab_hotkey = self.tabs.add("⚙️ ปุ่มลัด")
         self._build_clicker_tab(tab_click)
         self._build_spammer_tab(tab_spam)
         self._build_buff_tab(tab_buff)
         self._build_macro_tab(tab_macro)
         self._build_walk_tab(tab_walk)
+        self._build_anchor_tab(tab_anchor)
         self._build_hotkey_tab(tab_hotkey)
 
         # ===== แถบปุ่มลัดด้านล่าง =====
@@ -564,8 +608,12 @@ class EasyMacroApp(ctk.CTk):
         try:
             while self.walk_running.is_set():
                 for keys in seq:
+                    # ระบบเฝ้าจุดยืนกำลังใช้ปุ่ม WASD อยู่ — พักเดินจนกว่าจะเสร็จ
+                    while self.walk_paused.is_set() and self.walk_running.is_set():
+                        time.sleep(0.05)
                     if not self.walk_running.is_set():
                         break
+                    self._walk_at_rest.clear()
                     for k in keys:
                         pydirectinput.keyDown(k)
                         held.append(k)
@@ -573,6 +621,7 @@ class EasyMacroApp(ctk.CTk):
                     for k in keys:
                         pydirectinput.keyUp(k)
                     held.clear()
+                    self._walk_at_rest.set()
                 if pause > 0 and self.walk_running.is_set():
                     self._sleep_unless_stopped(self.walk_running, pause)
         finally:
@@ -582,6 +631,7 @@ class EasyMacroApp(ctk.CTk):
                     pydirectinput.keyUp(k)
                 except Exception:
                     pass
+            self._walk_at_rest.set()
         self.after(0, self._update_walk_ui)
 
     def _update_walk_ui(self):
@@ -592,7 +642,202 @@ class EasyMacroApp(ctk.CTk):
             self.walk_btn.configure(text=f"▶  เริ่มเดินออโต้  ({hk})", fg_color=GREEN, hover_color="#268c60")
         self._refresh_status()
 
-    # ---- แท็บ 6: ตั้งค่าปุ่มลัด ----
+    # ---- แท็บ 6: เฝ้าจุดยืน (อิงแผนที่ในเกม) ----
+    def _build_anchor_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="มาร์คจุดที่ยืนจากแผนที่มุมขวาบนของเกม (เช่น SpiritVale) แล้วเฝ้าไว้ตลอด\n"
+                              "ถ้าตัวละครหลุดจากจุด โปรแกรมจะมองแผนที่แล้วเดิน WASD กลับมายืนจุดกึ่งกลางเดิมให้เอง",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 8))
+
+        row1 = ctk.CTkFrame(box)
+        row1.pack(fill="x", pady=5)
+        ctk.CTkLabel(row1, text="🗺️ กรอบแผนที่", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 8), pady=10)
+        ctk.CTkButton(row1, text="เลือกกรอบ (ชี้มุม 2 ครั้ง)", width=170,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._pick_anchor_region).pack(side="left", padx=4)
+        self.anchor_region_label = ctk.CTkLabel(row1, text="", text_color="#888888")
+        self.anchor_region_label.pack(side="left", padx=8)
+
+        row2 = ctk.CTkFrame(box)
+        row2.pack(fill="x", pady=5)
+        ctk.CTkLabel(row2, text="⏱️ เช็คทุกๆ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.anchor_interval = ctk.CTkEntry(row2, width=90, justify="center")
+        self.anchor_interval.insert(0, "30")
+        self.anchor_interval.pack(side="left")
+        ctk.CTkLabel(row2, text="วินาที").pack(side="left", padx=(8, 20))
+        ctk.CTkLabel(row2, text="🎯 ยอมเพี้ยนได้", font=ctk.CTkFont(size=14)).pack(side="left", padx=(0, 6))
+        self.anchor_tol = ctk.CTkEntry(row2, width=70, justify="center")
+        self.anchor_tol.insert(0, "3")
+        self.anchor_tol.pack(side="left")
+        ctk.CTkLabel(row2, text="พิกเซล").pack(side="left", padx=8)
+
+        ctk.CTkLabel(box, text="ตอนกดเริ่ม โปรแกรมจะแคปแผนที่เก็บเป็นภาพจุดยืนให้อัตโนมัติ (บันทึกไว้ที่ anchor.png)\n"
+                              "ใช้คู่กับ 🚶 เดินออโต้ได้ — ระหว่างเดินกลับจุดยืน เดินออโต้จะพักรอให้เสร็จก่อน",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(2, 4))
+
+        rowb = ctk.CTkFrame(box, fg_color="transparent")
+        rowb.pack(fill="x", pady=(6, 0))
+        ctk.CTkButton(rowb, text="📸 มาร์คจุดยืนใหม่เดี๋ยวนี้", height=36, width=190,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._mark_anchor).pack(side="left", padx=(0, 8))
+        self.anchor_status = ctk.CTkLabel(rowb, text="ยังไม่ได้มาร์คจุดยืน", text_color=ORANGE, anchor="w")
+        self.anchor_status.pack(side="left", fill="x", expand=True)
+
+        self.anchor_btn = ctk.CTkButton(
+            box, text="▶  เริ่มเฝ้าจุดยืน  (F12)", height=52,
+            font=ctk.CTkFont(size=17, weight="bold"),
+            fg_color=GREEN, hover_color="#268c60",
+            command=self.toggle_anchor)
+        self.anchor_btn.pack(fill="x", pady=(14, 6))
+
+    def _refresh_anchor_region_label(self):
+        x1, y1, x2, y2 = self.anchor_region
+        self.anchor_region_label.configure(
+            text=f"({x1},{y1}) → ({x2},{y2})  ขนาด {x2 - x1}×{y2 - y1}", text_color="#888888")
+
+    def _pick_anchor_region(self):
+        """ตั้งกรอบแผนที่: นับถอยหลังให้เอาเม้าส์ชี้มุมซ้ายบน แล้วชี้มุมขวาล่าง"""
+        if self.anchor_running.is_set():
+            return
+
+        def countdown(n, step, p1=None):
+            which = "ซ้ายบน" if step == 1 else "ขวาล่าง"
+            if n > 0:
+                self.anchor_region_label.configure(
+                    text=f"👉 เอาเม้าส์ชี้มุม{which}ของแผนที่ในเกม... {n}", text_color=ORANGE)
+                self.after(1000, countdown, n - 1, step, p1)
+                return
+            x, y = self.mouse_ctl.position
+            if step == 1:
+                countdown(3, 2, (int(x), int(y)))
+                return
+            x1, x2 = sorted((p1[0], int(x)))
+            y1, y2 = sorted((p1[1], int(y)))
+            if x2 - x1 < 40 or y2 - y1 < 40:
+                self.anchor_region_label.configure(
+                    text="⚠️ กรอบเล็กเกินไป (ต้องกว้างอย่างน้อย 40px) ลองใหม่อีกครั้ง",
+                    text_color=ORANGE)
+                return
+            self.anchor_region = [x1, y1, x2, y2]
+            self._anchor_img = None   # เปลี่ยนกรอบแล้ว ภาพจุดยืนเดิมใช้ไม่ได้ ต้องมาร์คใหม่
+            self._save_config()
+            self._refresh_anchor_region_label()
+            self.anchor_status.configure(text="✅ ตั้งกรอบแผนที่แล้ว — กดเริ่มเฝ้าจุดยืนได้เลย",
+                                         text_color=GREEN)
+
+        countdown(3, 1)
+
+    def _grab_minimap(self):
+        from PIL import ImageGrab
+        x1, y1, x2, y2 = self.anchor_region
+        return ImageGrab.grab(bbox=(x1, y1, x2, y2)).convert("L")
+
+    def _mark_anchor(self):
+        """แคปแผนที่ตอนนี้เก็บเป็นภาพจุดยืนอ้างอิง + บันทึกลง anchor.png"""
+        try:
+            img = self._grab_minimap()
+        except Exception as e:
+            self.anchor_status.configure(text=f"⚠️ แคปหน้าจอไม่ได้: {e}", text_color=RED)
+            return False
+        self._anchor_img = img
+        try:
+            img.save(os.path.join(APP_DIR, "anchor.png"))
+        except Exception:
+            pass
+        self.anchor_status.configure(text="📸 มาร์คจุดยืนแล้ว (ภาพอยู่ที่ anchor.png)",
+                                     text_color=GREEN)
+        return True
+
+    def toggle_anchor(self):
+        if self.anchor_running.is_set():
+            self.anchor_running.clear()
+        else:
+            try:
+                import numpy   # noqa: F401 — เช็คว่าไลบรารีพร้อม
+                from PIL import ImageGrab   # noqa: F401
+            except ImportError:
+                self.anchor_status.configure(
+                    text="⚠️ ขาดไลบรารี pillow/numpy — เปิดไฟล์ ติดตั้งครั้งแรก.bat อีกรอบ",
+                    text_color=RED)
+                return
+            try:
+                interval = max(3.0, float(self.anchor_interval.get()))
+            except ValueError:
+                interval = 30.0
+            try:
+                tol = max(1, int(float(self.anchor_tol.get())))
+            except ValueError:
+                tol = 3
+            if not self._mark_anchor():   # มาร์คจุดที่ยืนตอนนี้ไว้เสมอ
+                return
+            self.anchor_running.set()
+            threading.Thread(target=self._anchor_loop, args=(interval, tol),
+                             daemon=True).start()
+        self._update_anchor_ui()
+
+    def _anchor_loop(self, interval, tol):
+        while self.anchor_running.is_set():
+            self._sleep_unless_stopped(self.anchor_running, interval)
+            if not self.anchor_running.is_set():
+                break
+            self._correct_position(tol)
+        self.after(0, self._update_anchor_ui)
+
+    def _set_anchor_status(self, text, color):
+        self.after(0, lambda: self.anchor_status.configure(text=text, text_color=color))
+
+    def _correct_position(self, tol):
+        """เทียบแผนที่กับภาพจุดยืน ถ้าหลุดจุดให้เดิน WASD กลับ เช็คซ้ำทุกก้าวจนตรง"""
+        self.walk_paused.set()               # ขอให้เดินออโต้พัก จะได้ไม่แย่งปุ่มกัน
+        self._walk_at_rest.wait(timeout=3)
+        held = []
+        try:
+            for _ in range(60):              # กันลูปค้าง: แก้ได้มากสุด ~60 ก้าวต่อรอบ
+                if not self.anchor_running.is_set():
+                    return
+                dx, dy = _minimap_shift(self._anchor_img, self._grab_minimap())
+                if abs(dx) <= tol and abs(dy) <= tol:
+                    self._set_anchor_status(
+                        f"✅ อยู่ตรงจุดยืน (เพี้ยน {abs(dx)},{abs(dy)} px)", GREEN)
+                    return
+                self._set_anchor_status(f"🚶 เดินกลับจุดยืน... (ห่าง {dx},{dy} px)", ORANGE)
+                # ทิศที่พื้นหลังแผนที่เลื่อน = ทิศที่ต้องเดินกลับ (ดูคำอธิบายใน _minimap_shift)
+                keys = []
+                if abs(dx) > tol:
+                    keys.append("d" if dx > 0 else "a")
+                if abs(dy) > tol:
+                    keys.append("s" if dy > 0 else "w")
+                for k in keys:
+                    pydirectinput.keyDown(k)
+                    held.append(k)
+                time.sleep(0.15)             # เดินก้าวสั้นๆ แล้ววัดใหม่ ค่อยๆ เข้าเป้า
+                for k in keys:
+                    pydirectinput.keyUp(k)
+                held = []
+                time.sleep(0.30)             # รอตัวละครหยุดนิ่งก่อนแคปวัดรอบถัดไป
+            self._set_anchor_status(
+                "⚠️ เดินกลับไม่ถึงจุดยืน (ฉากอาจเปลี่ยนไปมาก) จะลองใหม่รอบหน้า", RED)
+        except Exception as e:
+            self._set_anchor_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+        finally:
+            for k in held:
+                try:
+                    pydirectinput.keyUp(k)
+                except Exception:
+                    pass
+            self.walk_paused.clear()
+
+    def _update_anchor_ui(self):
+        hk = self._hk("anchor")
+        if self.anchor_running.is_set():
+            self.anchor_btn.configure(text=f"⏹  หยุดเฝ้าจุดยืน  ({hk})", fg_color=RED, hover_color="#c04545")
+        else:
+            self.anchor_btn.configure(text=f"▶  เริ่มเฝ้าจุดยืน  ({hk})", fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    # ---- แท็บ 7: ตั้งค่าปุ่มลัด ----
     def _build_hotkey_tab(self, tab):
         box = ctk.CTkFrame(tab, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=8, pady=4)
@@ -616,7 +861,7 @@ class EasyMacroApp(ctk.CTk):
         self.hotkey_hint = ctk.CTkLabel(box, text="", text_color="#888888", justify="left")
         self.hotkey_hint.pack(anchor="w", padx=4, pady=(8, 0))
 
-        ctk.CTkButton(box, text="↩️ คืนค่าเริ่มต้น (F6–F11)", height=36,
+        ctk.CTkButton(box, text="↩️ คืนค่าเริ่มต้น (F6–F12)", height=36,
                       fg_color="#444444", hover_color="#555555",
                       command=self._reset_hotkeys).pack(fill="x", pady=(14, 6))
 
@@ -717,10 +962,12 @@ class EasyMacroApp(ctk.CTk):
         self._update_spammer_ui()
         self._update_buff_ui()
         self._update_walk_ui()
+        self._update_anchor_ui()
         self._update_play_ui()
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
-                  "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้"}
+                  "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
+                  "anchor": "จุดยืน"}
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
             f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS))
 
@@ -741,6 +988,8 @@ class EasyMacroApp(ctk.CTk):
             self._set_status("กดบัพอัตโนมัติทำงานอยู่", GREEN)
         elif self.walk_running.is_set():
             self._set_status("เดินออโต้ทำงานอยู่", GREEN)
+        elif self.anchor_running.is_set():
+            self._set_status("เฝ้าจุดยืนทำงานอยู่", GREEN)
         else:
             self._set_status("พร้อมใช้งาน", GRAY)
 
@@ -913,6 +1162,8 @@ class EasyMacroApp(ctk.CTk):
         self.spammer_running.clear()
         self.buff_running.clear()
         self.walk_running.clear()
+        self.anchor_running.clear()
+        self.walk_paused.clear()
         self.macro_playing.clear()
         if self.recording:
             self._stop_record()
@@ -920,6 +1171,7 @@ class EasyMacroApp(ctk.CTk):
         self._update_spammer_ui()
         self._update_buff_ui()
         self._update_walk_ui()
+        self._update_anchor_ui()
         self._update_play_ui()
 
     def toggle_play(self):
@@ -1029,7 +1281,8 @@ class EasyMacroApp(ctk.CTk):
         """สั่งงานฟังก์ชันที่ผูกกับปุ่มลัดนี้ (ถ้ามี) — เรียกจากเธรดของ listener"""
         handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
                     "record": self.toggle_record, "play": self.toggle_play,
-                    "buff": self.toggle_buff, "walk": self.toggle_walk}
+                    "buff": self.toggle_buff, "walk": self.toggle_walk,
+                    "anchor": self.toggle_anchor}
         for action, bound in self.hotkeys.items():
             if bound == hid:
                 self.after(0, handlers[action])
@@ -1226,7 +1479,9 @@ start "" "{exe_name}"
                                (self.spam_interval, "spam_interval"),
                                (self.macro_loops, "macro_loops"),
                                (self.walk_step, "walk_step"),
-                               (self.walk_pause, "walk_pause")):
+                               (self.walk_pause, "walk_pause"),
+                               (self.anchor_interval, "anchor_interval"),
+                               (self.anchor_tol, "anchor_tol")):
                 if key in cfg:
                     entry.delete(0, tk.END)
                     entry.insert(0, str(cfg[key]))
@@ -1234,6 +1489,11 @@ start "" "{exe_name}"
             self.click_mode.set(cfg.get("click_mode", "ตามเม้าส์"))
             if cfg.get("walk_pattern") in WALK_PATTERNS:
                 self.walk_pattern.set(cfg["walk_pattern"])
+            reg = cfg.get("anchor_region")
+            if (isinstance(reg, list) and len(reg) == 4
+                    and all(isinstance(v, int) for v in reg)
+                    and reg[2] - reg[0] >= 40 and reg[3] - reg[1] >= 40):
+                self.anchor_region = reg
             self._on_click_mode(self.click_mode.get())
             if cfg.get("click_pos"):
                 self.click_pos = tuple(cfg["click_pos"])
@@ -1269,6 +1529,9 @@ start "" "{exe_name}"
             "walk_pattern": self.walk_pattern.get(),
             "walk_step": self.walk_step.get(),
             "walk_pause": self.walk_pause.get(),
+            "anchor_region": self.anchor_region,
+            "anchor_interval": self.anchor_interval.get(),
+            "anchor_tol": self.anchor_tol.get(),
             "hotkeys": self.hotkeys,
             "buffs": [{"enabled": bool(r["enabled"].get()),
                        "key": r["key"].get(),
