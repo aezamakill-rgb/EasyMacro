@@ -43,7 +43,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
 UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
 
@@ -260,6 +260,12 @@ class EasyMacroApp(ctk.CTk):
         self._anchor_img = None                   # ภาพแผนที่อ้างอิงของจุดยืนที่มาร์คไว้
         sw = self.winfo_screenwidth()
         self.anchor_region = [sw - 270, 20, sw - 20, 270]   # กรอบแผนที่เริ่มต้น: มุมขวาบน
+
+        # หน้าต่างลอยบนสุด + โหมดย่อ
+        self.topmost_on = True
+        self._mini = False
+        self._mini_frame = None
+        self._mini_pos = None                     # ตำแหน่งแถบย่อล่าสุด (จำไว้ใน config)
         self.recording = False
         self.macro_events = []          # [(เวลา(วิ), ชนิด, ข้อมูล...), ...]
         self._record_start = 0.0
@@ -277,6 +283,7 @@ class EasyMacroApp(ctk.CTk):
         self._load_macro_file()
         self._refresh_anchor_region_label()
         self._refresh_hotkey_ui()
+        self._apply_topmost()
         self._start_hotkey_listener()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         # เช็คอัพเดทอัตโนมัติหลังเปิดโปรแกรม 3 วินาที (ทำเงียบๆ เบื้องหลัง)
@@ -287,12 +294,21 @@ class EasyMacroApp(ctk.CTk):
         # ===== แถบหัวโปรแกรม =====
         header = ctk.CTkFrame(self, corner_radius=0, fg_color="#1a1a1a")
         header.pack(fill="x")
+        self._header = header
         ctk.CTkLabel(header, text="🎮 EasyMacro",
                      font=ctk.CTkFont(size=24, weight="bold")).pack(side="left", padx=16, pady=10)
         self.status_label = ctk.CTkLabel(header, text="●  พร้อมใช้งาน",
                                          font=ctk.CTkFont(size=15, weight="bold"),
                                          text_color=GRAY)
-        self.status_label.pack(side="right", padx=16)
+        self.status_label.pack(side="right", padx=(8, 16))
+        self.mini_btn = ctk.CTkButton(header, text="🗕 ย่อ", width=64, height=28,
+                                      fg_color="#333333", hover_color="#444444",
+                                      command=self._toggle_mini)
+        self.mini_btn.pack(side="right", padx=4)
+        self.pin_btn = ctk.CTkButton(header, text="📌 บนสุด", width=84, height=28,
+                                     fg_color=GREEN, hover_color="#268c60",
+                                     command=self._toggle_topmost)
+        self.pin_btn.pack(side="right", padx=4)
 
         # ===== แท็บหลัก =====
         self.tabs = ctk.CTkTabview(self, corner_radius=10)
@@ -315,6 +331,7 @@ class EasyMacroApp(ctk.CTk):
         # ===== แถบปุ่มลัดด้านล่าง =====
         footer = ctk.CTkFrame(self, corner_radius=0, fg_color="#1a1a1a")
         footer.pack(fill="x", side="bottom")
+        self._footer = footer
         self.footer_label = ctk.CTkLabel(
             footer, text="", font=ctk.CTkFont(size=13), text_color="#bbbbbb")
         self.footer_label.pack(pady=8)
@@ -975,23 +992,26 @@ class EasyMacroApp(ctk.CTk):
     def _set_status(self, text, color):
         self.status_label.configure(text=f"●  {text}", text_color=color)
 
+    def _active_functions(self):
+        """รายชื่อฟังก์ชันที่กำลังทำงานอยู่ตอนนี้ (เรียงตามความสำคัญ)"""
+        checks = [("เล่นมาโคร", self.macro_playing),
+                  ("ออโต้คลิก", self.clicker_running),
+                  ("กดปุ่มรัว", self.spammer_running),
+                  ("กดบัพ", self.buff_running),
+                  ("เดินออโต้", self.walk_running),
+                  ("เฝ้าจุดยืน", self.anchor_running)]
+        return [name for name, ev in checks if ev.is_set()]
+
     def _refresh_status(self):
+        active = self._active_functions()
         if self.recording:
             self._set_status(f"กำลังบันทึกมาโคร... (กด {self._hk('record')} เพื่อหยุด)", RED)
-        elif self.macro_playing.is_set():
-            self._set_status("กำลังเล่นมาโคร...", GREEN)
-        elif self.clicker_running.is_set():
-            self._set_status("ออโต้คลิกทำงานอยู่", GREEN)
-        elif self.spammer_running.is_set():
-            self._set_status("กดปุ่มรัวทำงานอยู่", GREEN)
-        elif self.buff_running.is_set():
-            self._set_status("กดบัพอัตโนมัติทำงานอยู่", GREEN)
-        elif self.walk_running.is_set():
-            self._set_status("เดินออโต้ทำงานอยู่", GREEN)
-        elif self.anchor_running.is_set():
-            self._set_status("เฝ้าจุดยืนทำงานอยู่", GREEN)
+        elif active:
+            # แสดงครบทุกฟังก์ชันที่ทำงานพร้อมกัน เช่น "ทำงานอยู่: ออโต้คลิก + กดบัพ"
+            self._set_status("ทำงานอยู่: " + " + ".join(active), GREEN)
         else:
             self._set_status("พร้อมใช้งาน", GRAY)
+        self._refresh_mini()
 
     # ------------------------------------------------------ ออโต้คลิก ----
     def _on_click_mode(self, value):
@@ -1325,6 +1345,156 @@ class EasyMacroApp(ctk.CTk):
         self._hotkeys_kb.start()
         self._hotkeys_ms.start()
 
+    # ------------------------------------- ลอยบนสุด + โหมดย่อ ----
+    def _toggle_topmost(self):
+        self.topmost_on = not self.topmost_on
+        self._apply_topmost()
+        self._save_config()
+
+    def _apply_topmost(self):
+        self.attributes("-topmost", self.topmost_on)
+        if self.topmost_on:
+            self.pin_btn.configure(text="📌 บนสุด", fg_color=GREEN, hover_color="#268c60")
+        else:
+            self.pin_btn.configure(text="📌 ปกติ", fg_color="#444444", hover_color="#555555")
+
+    # ปุ่มในแถบย่อ: action -> ไอคอน (เรียงตามที่ใช้บ่อย)
+    MINI_ACTIONS = [("clicker", "🖱️"), ("spammer", "⌨️"), ("buff", "⏰"),
+                    ("play", "▶"), ("walk", "🚶"), ("anchor", "📍")]
+
+    def _toggle_mini(self):
+        if self._mini:
+            self._exit_mini()
+        else:
+            self._enter_mini()
+
+    def _enter_mini(self):
+        """ยุบเป็นแถบเล็กลอยมุมจอ: ไม่มีขอบหน้าต่าง ลากย้ายได้ อยู่บนสุดเสมอ"""
+        if self._mini:
+            return
+        self._mini = True
+        self._prev_geo = self.geometry()
+        self._header.pack_forget()
+        self.tabs.pack_forget()
+        self._footer.pack_forget()
+        if self._mini_frame is None:
+            self._build_mini_frame()
+        self._mini_frame.pack(fill="both", expand=True)
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)   # โหมดย่ออยู่บนสุดเสมอ ไม่งั้นหาไม่เจอ
+        self.minsize(1, 1)
+        w, h = 268, 92
+        if self._mini_pos:
+            x, y = self._mini_pos
+        else:   # ครั้งแรก: มุมขวาล่าง เหนือ taskbar
+            x = self.winfo_screenwidth() - w - 16
+            y = self.winfo_screenheight() - h - 90
+        # กันแถบหลุดออกนอกจอ (เช่น เคยจำตำแหน่งไว้ตอนต่อจอเสริม)
+        x = max(0, min(x, self.winfo_screenwidth() - w))
+        y = max(0, min(y, self.winfo_screenheight() - h))
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self._refresh_status()
+
+    def _exit_mini(self):
+        if not self._mini:
+            return
+        self._mini = False
+        self._mini_frame.pack_forget()
+        self.overrideredirect(False)
+        # กระตุ้นหน้าต่างใหม่ให้ขอบ/taskbar กลับมาครบ
+        self.withdraw()
+        self.deiconify()
+        self.minsize(700, 620)
+        self._header.pack(fill="x")
+        self._footer.pack(fill="x", side="bottom")
+        self.tabs.pack(fill="both", expand=True, padx=12, pady=(6, 0))
+        self.geometry(self._prev_geo)
+        self._apply_topmost()
+        self._save_config()
+
+    def _build_mini_frame(self):
+        f = ctk.CTkFrame(self, corner_radius=12, fg_color="#1a1a1a",
+                         border_width=1, border_color="#3a3a3a")
+        self._mini_frame = f
+
+        top = ctk.CTkFrame(f, fg_color="transparent", height=26)
+        top.pack(fill="x", padx=8, pady=(6, 0))
+        self.mini_status = ctk.CTkLabel(top, text="●  EasyMacro", anchor="w",
+                                        font=ctk.CTkFont(size=12, weight="bold"),
+                                        text_color=GRAY)
+        self.mini_status.pack(side="left", padx=2)
+        ctk.CTkButton(top, text="⤢", width=28, height=22,
+                      fg_color="#333333", hover_color="#444444",
+                      command=self._exit_mini).pack(side="right", padx=(3, 0))
+        ctk.CTkButton(top, text="⛶", width=28, height=22,
+                      fg_color="#333333", hover_color="#444444",
+                      command=self._snap_corner).pack(side="right", padx=3)
+
+        row = ctk.CTkFrame(f, fg_color="transparent")
+        row.pack(fill="both", expand=True, padx=8, pady=(3, 7))
+        handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
+                    "buff": self.toggle_buff, "play": self.toggle_play,
+                    "walk": self.toggle_walk, "anchor": self.toggle_anchor}
+        labels = dict(HOTKEY_ACTIONS)
+        self.mini_btns = {}
+        for action, icon in self.MINI_ACTIONS:
+            b = ctk.CTkButton(row, text=icon, width=36, height=34,
+                              font=ctk.CTkFont(size=16),
+                              fg_color="#333333", hover_color="#444444",
+                              command=handlers[action])
+            b.pack(side="left", padx=2, expand=True, fill="x")
+            self.mini_btns[action] = b
+
+        # ลากย้ายแถบได้ด้วยการจับพื้นที่ว่าง/แถบชื่อ
+        for w in (f, top, self.mini_status, row):
+            w.bind("<Button-1>", self._mini_drag_start)
+            w.bind("<B1-Motion>", self._mini_drag_move)
+
+    def _mini_drag_start(self, e):
+        self._drag_off = (e.x_root - self.winfo_x(), e.y_root - self.winfo_y())
+
+    def _mini_drag_move(self, e):
+        x = e.x_root - self._drag_off[0]
+        y = e.y_root - self._drag_off[1]
+        self.geometry(f"+{x}+{y}")
+        self._mini_pos = [x, y]
+
+    def _snap_corner(self):
+        """กดวนสลับ 4 มุมจอ: ขวาบน -> ขวาล่าง -> ซ้ายล่าง -> ซ้ายบน"""
+        self.update_idletasks()
+        w, h = self.winfo_width(), self.winfo_height()
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        m = 14
+        corners = [(sw - w - m, m), (sw - w - m, sh - h - 90),
+                   (m, sh - h - 90), (m, m)]
+        self._corner_i = (getattr(self, "_corner_i", -1) + 1) % 4
+        x, y = corners[self._corner_i]
+        self.geometry(f"+{x}+{y}")
+        self._mini_pos = [x, y]
+
+    def _refresh_mini(self):
+        """อัปเดตสี/สถานะของแถบย่อให้ตรงกับการทำงานจริง"""
+        if not (self._mini and self._mini_frame):
+            return
+        states = {"clicker": self.clicker_running.is_set(),
+                  "spammer": self.spammer_running.is_set(),
+                  "buff": self.buff_running.is_set(),
+                  "play": self.macro_playing.is_set(),
+                  "walk": self.walk_running.is_set(),
+                  "anchor": self.anchor_running.is_set()}
+        for action, btn in self.mini_btns.items():
+            if states[action]:
+                btn.configure(fg_color=GREEN, hover_color="#268c60")
+            else:
+                btn.configure(fg_color="#333333", hover_color="#444444")
+        if self.recording:
+            self.mini_status.configure(text="●  อัดมาโคร...", text_color=RED)
+        elif any(states.values()):
+            icons = " ".join(icon for a, icon in self.MINI_ACTIONS if states[a])
+            self.mini_status.configure(text=f"●  {icons}", text_color=GREEN)
+        else:
+            self.mini_status.configure(text="●  พร้อม", text_color=GRAY)
+
     # ---------------------------------------------- อัพเดทออนไลน์ ----
     def _check_update_clicked(self):
         self.update_btn.configure(state="disabled")
@@ -1494,6 +1664,10 @@ start "" "{exe_name}"
                     and all(isinstance(v, int) for v in reg)
                     and reg[2] - reg[0] >= 40 and reg[3] - reg[1] >= 40):
                 self.anchor_region = reg
+            self.topmost_on = bool(cfg.get("topmost", True))
+            mp = cfg.get("mini_pos")
+            if isinstance(mp, list) and len(mp) == 2 and all(isinstance(v, int) for v in mp):
+                self._mini_pos = mp
             self._on_click_mode(self.click_mode.get())
             if cfg.get("click_pos"):
                 self.click_pos = tuple(cfg["click_pos"])
@@ -1532,6 +1706,8 @@ start "" "{exe_name}"
             "anchor_region": self.anchor_region,
             "anchor_interval": self.anchor_interval.get(),
             "anchor_tol": self.anchor_tol.get(),
+            "topmost": self.topmost_on,
+            "mini_pos": self._mini_pos,
             "hotkeys": self.hotkeys,
             "buffs": [{"enabled": bool(r["enabled"].get()),
                        "key": r["key"].get(),
