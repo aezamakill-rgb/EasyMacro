@@ -7,6 +7,7 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
   ค่าเริ่มต้น  F6 = ออโต้คลิก, F7 = กดปุ่มรัว, F8 = บันทึกมาโคร,
               F9 = เล่นมาโคร, F10 = กดบัพ, F11 = เดินออโต้ (WASD),
               F12 = เฝ้าจุดยืน (มาร์คจุดจากแผนที่ในเกม เดินกลับจุดเดิมอัตโนมัติ)
+  🎯 เล็งมอน = จับภาพมอนแล้วเม้าส์จำลองไปชี้มอนอัตโนมัติ (ตั้งปุ่มเองได้)
   🎛 ปุ่มรวม = ตั้งปุ่มเองได้ 1 ปุ่ม เริ่ม/หยุดหลายฟังก์ชันที่เลือกไว้พร้อมกัน
   รองรับปุ่มคีย์บอร์ดทุกปุ่ม (รวมปุ่มพิเศษ เช่น Numpad, ปุ่ม Media)
   และปุ่มเม้าส์ (ปุ่มกลาง / ปุ่มข้าง X1, X2)
@@ -46,7 +47,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
 UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
 
@@ -118,15 +119,19 @@ HOTKEY_ACTIONS = [
     ("buff", "⏰ กดบัพ"),
     ("walk", "🚶 เดินออโต้"),
     ("anchor", "📍 เฝ้าจุดยืน"),
+    ("aim", "🎯 เล็งมอน"),
     ("combo", "🎛 ปุ่มรวม"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
                    "play": "key:f9", "buff": "key:f10", "walk": "key:f11",
-                   "anchor": "key:f12", "combo": None}
+                   "anchor": "key:f12", "aim": None, "combo": None}
 
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
-                 ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน")]
+                 ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน"),
+                 ("aim", "เล็งมอน")]
+
+MONSTER_FILE_PREFIX = "monster_"   # ชื่อไฟล์ภาพมอนที่บันทึกไว้ข้างๆ โปรแกรม
 
 # รูปแบบการเดินด้วย WASD — ทุกแบบออกแบบให้สมมาตร เดินครบรอบแล้วกลับมาจุดกึ่งกลางเสมอ
 # แต่ละช่วง = (ปุ่มที่กดค้างพร้อมกัน)  กดทีละช่วงนานเท่ากัน
@@ -265,6 +270,45 @@ def bg_click(hwnd, screen_x, screen_y, button="left"):
         _user32.PostMessageW(hwnd, 0x0204, 2, lp)   # WM_RBUTTONDOWN (MK_RBUTTON)
         _user32.PostMessageW(hwnd, 0x0205, 0, lp)   # WM_RBUTTONUP
 
+
+def bg_mouse_move(hwnd, screen_x, screen_y):
+    """ขยับ 'เม้าส์จำลอง' ในหน้าต่างเกมไปที่พิกัดหน้าจอนี้ โดยเม้าส์จริงไม่ขยับ"""
+    pt = ctypes.wintypes.POINT(int(screen_x), int(screen_y))
+    _user32.ScreenToClient(hwnd, ctypes.byref(pt))
+    lp = ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)
+    _user32.PostMessageW(hwnd, 0x0200, 0, lp)   # WM_MOUSEMOVE
+
+
+# ==================== มองภาพหามอนสเตอร์ (OpenCV template matching) ====================
+# เก็บรูปมอน (crop จากหน้าจอ) ไว้เป็นภาพต้นแบบ แล้วเทียบหาในภาพหน้าจอปัจจุบัน
+# แนวทางเดียวกับโปรเจกต์ fARMER — ใช้ทำ auto-aim เอาเม้าส์ไปชี้มอนที่ใกล้กลางจอสุด
+
+def grab_bgr(bbox):
+    """แคปหน้าจอในกรอบที่กำหนด คืนเป็นภาพ BGR (numpy) สำหรับ OpenCV"""
+    from PIL import ImageGrab
+    import numpy as np
+    img = ImageGrab.grab(bbox=tuple(bbox))
+    return np.array(img)[:, :, ::-1].copy()   # RGB -> BGR
+
+
+def find_monsters(frame_bgr, templates, threshold):
+    """หามอนทุกตัวในภาพที่ตรงกับรูปต้นแบบเกินเกณฑ์ -> [(x, y, score), ...] (พิกัดในกรอบ)"""
+    import cv2
+    import numpy as np
+    hits = []
+    for tpl in templates:
+        th, tw = tpl.shape[:2]
+        if frame_bgr.shape[0] < th or frame_bgr.shape[1] < tw:
+            continue
+        res = cv2.matchTemplate(frame_bgr, tpl, cv2.TM_CCOEFF_NORMED)
+        ys, xs = np.where(res >= threshold)
+        for y, x in zip(ys, xs):
+            hits.append((int(x + tw / 2), int(y + th / 2), float(res[y, x])))
+        if len(hits) > 300:   # กันภาพรกจนช้า — เอาเฉพาะที่คะแนนสูง
+            hits.sort(key=lambda h: h[2], reverse=True)
+            hits = hits[:300]
+    return hits
+
 # ชื่อปุ่มพิเศษของคีย์บอร์ด -> ชื่อที่แสดงใน UI
 KEY_DISPLAY = {
     "space": "Space", "enter": "Enter", "tab": "Tab", "esc": "Esc",
@@ -354,7 +398,12 @@ class EasyMacroApp(ctk.CTk):
         self.buff_running = threading.Event()
         self.walk_running = threading.Event()
         self.anchor_running = threading.Event()
+        self.aim_running = threading.Event()
         self.macro_playing = threading.Event()
+        self.monster_templates = []               # รูปมอนต้นแบบ (BGR numpy) ไว้เทียบหา
+        sw0 = self.winfo_screenwidth()
+        sh0 = self.winfo_screenheight()
+        self.aim_region = [0, 0, sw0, sh0]        # กรอบค้นหามอน (เริ่มต้น: ทั้งจอ)
         # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
         self._walk_at_rest = threading.Event()    # ตั้ง = เดินออโต้ไม่ได้กดปุ่มค้างอยู่
@@ -383,6 +432,7 @@ class EasyMacroApp(ctk.CTk):
         self._build_ui()
         self._load_config()
         self._load_macro_file()
+        self._load_monsters()
         self._refresh_anchor_region_label()
         self._refresh_hotkey_ui()
         self._apply_topmost()
@@ -421,6 +471,7 @@ class EasyMacroApp(ctk.CTk):
         tab_macro = self.tabs.add("🎬 บันทึกมาโคร")
         tab_walk = self.tabs.add("🚶 เดินออโต้")
         tab_anchor = self.tabs.add("📍 จุดยืน")
+        tab_aim = self.tabs.add("🎯 เล็งมอน")
         tab_hotkey = self.tabs.add("⚙️ ปุ่มลัด")
         self._build_clicker_tab(tab_click)
         self._build_spammer_tab(tab_spam)
@@ -428,6 +479,7 @@ class EasyMacroApp(ctk.CTk):
         self._build_macro_tab(tab_macro)
         self._build_walk_tab(tab_walk)
         self._build_anchor_tab(tab_anchor)
+        self._build_aim_tab(tab_aim)
         self._build_hotkey_tab(tab_hotkey)
 
         # ===== แถบปุ่มลัดด้านล่าง =====
@@ -967,7 +1019,230 @@ class EasyMacroApp(ctk.CTk):
             self.anchor_btn.configure(text=f"▶  เริ่มเฝ้าจุดยืน  ({hk})", fg_color=GREEN, hover_color="#268c60")
         self._refresh_status()
 
-    # ---- แท็บ 7: ตั้งค่าปุ่มลัด ----
+    # ---- แท็บ 7: เล็งมอน (เม้าส์จำลองไปชี้มอนอัตโนมัติ) ----
+    def _build_aim_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="จับภาพมอนเก็บไว้ แล้วให้เม้าส์จำลองไปชี้มอนที่ใกล้กลางจอสุดอัตโนมัติ (ชี้เฉยๆ ไม่คลิก)\n"
+                              "เปิดสวิตช์ 🎯 ส่งปุ่มเข้าเกมโดยตรง (แท็บ ⚙️) ด้วย เม้าส์จริงจะไม่ขยับเลย",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 8))
+
+        row1 = ctk.CTkFrame(box)
+        row1.pack(fill="x", pady=5)
+        ctk.CTkButton(row1, text="📸 จับภาพมอน (ชี้กลางตัวมอน นับถอยหลัง 3 วิ)", width=300,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._capture_monster).pack(side="left", padx=(12, 8), pady=8)
+        ctk.CTkButton(row1, text="🗑 ล้าง", width=70,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._clear_monsters).pack(side="left", padx=4)
+        self.aim_count_label = ctk.CTkLabel(row1, text="", text_color="#888888")
+        self.aim_count_label.pack(side="left", padx=8)
+
+        row2 = ctk.CTkFrame(box)
+        row2.pack(fill="x", pady=5)
+        ctk.CTkLabel(row2, text="📐 ขนาดภาพมอน", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.aim_cropsize = ctk.CTkEntry(row2, width=70, justify="center")
+        self.aim_cropsize.insert(0, "70")
+        self.aim_cropsize.pack(side="left")
+        ctk.CTkLabel(row2, text="px  (กว้าง×สูง รอบจุดที่ชี้)").pack(side="left", padx=(6, 18))
+        ctk.CTkLabel(row2, text="🎯 ความแม่น", font=ctk.CTkFont(size=14)).pack(side="left", padx=(0, 6))
+        self.aim_thresh = ctk.CTkEntry(row2, width=60, justify="center")
+        self.aim_thresh.insert(0, "75")
+        self.aim_thresh.pack(side="left")
+        ctk.CTkLabel(row2, text="%").pack(side="left", padx=4)
+
+        row3 = ctk.CTkFrame(box)
+        row3.pack(fill="x", pady=5)
+        ctk.CTkLabel(row3, text="⏱️ เล็งใหม่ทุกๆ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
+        self.aim_interval = ctk.CTkEntry(row3, width=80, justify="center")
+        self.aim_interval.insert(0, "400")
+        self.aim_interval.pack(side="left")
+        ctk.CTkLabel(row3, text="มิลลิวินาที").pack(side="left", padx=(6, 18))
+        ctk.CTkButton(row3, text="🗺️ ตั้งกรอบค้นหา (2 มุม)", width=180,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._pick_aim_region).pack(side="left", padx=4)
+
+        self.aim_status = ctk.CTkLabel(box, text="ยังไม่ได้จับภาพมอน", text_color=ORANGE, anchor="w")
+        self.aim_status.pack(anchor="w", padx=12, pady=(6, 0))
+        ctk.CTkLabel(box, text="กรอบค้นหาเริ่มต้น = ทั้งจอ ตั้งให้แคบลงรอบตัวละครได้ จะเร็วขึ้นและแม่นขึ้น",
+                     text_color="#888888").pack(anchor="w", padx=12, pady=(2, 0))
+
+        self.aim_btn = ctk.CTkButton(
+            box, text="▶  เริ่มเล็งมอน", height=52,
+            font=ctk.CTkFont(size=17, weight="bold"),
+            fg_color=GREEN, hover_color="#268c60",
+            command=self.toggle_aim)
+        self.aim_btn.pack(fill="x", pady=(14, 6))
+
+    def _refresh_monster_count(self):
+        n = len(self.monster_templates)
+        self.aim_count_label.configure(
+            text=f"มีภาพมอน {n} แบบ" if n else "ยังไม่มีภาพมอน",
+            text_color=GREEN if n else "#888888")
+
+    def _capture_monster(self):
+        if self.aim_running.is_set():
+            return
+        try:
+            size = max(20, min(200, int(self.aim_cropsize.get())))
+        except ValueError:
+            size = 70
+
+        def countdown(n):
+            if n > 0:
+                self.aim_status.configure(text=f"👉 เอาเม้าส์ไปชี้กลางตัวมอนในเกม... {n}",
+                                          text_color=ORANGE)
+                self.after(1000, countdown, n - 1)
+                return
+            x, y = self.mouse_ctl.position
+            h = size // 2
+            bbox = (x - h, y - h, x + h, y + h)
+            try:
+                tpl = grab_bgr(bbox)
+            except Exception as e:
+                self.aim_status.configure(text=f"⚠️ แคปภาพไม่ได้: {e}", text_color=RED)
+                return
+            self.monster_templates.append(tpl)
+            idx = len(self.monster_templates)
+            try:
+                import cv2
+                cv2.imwrite(os.path.join(APP_DIR, f"{MONSTER_FILE_PREFIX}{idx}.png"), tpl)
+            except Exception:
+                pass
+            self._refresh_monster_count()
+            self.aim_status.configure(
+                text=f"📸 เก็บภาพมอนแบบที่ {idx} แล้ว — จับเพิ่มได้ หรือกดเริ่มเล็งมอนเลย",
+                text_color=GREEN)
+
+        countdown(3)
+
+    def _clear_monsters(self):
+        if self.aim_running.is_set():
+            return
+        self.monster_templates = []
+        import glob
+        for f in glob.glob(os.path.join(APP_DIR, f"{MONSTER_FILE_PREFIX}*.png")):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        self._refresh_monster_count()
+        self.aim_status.configure(text="🗑 ล้างภาพมอนทั้งหมดแล้ว", text_color="#888888")
+
+    def _load_monsters(self):
+        import glob
+        try:
+            import cv2
+        except ImportError:
+            return
+        files = sorted(glob.glob(os.path.join(APP_DIR, f"{MONSTER_FILE_PREFIX}*.png")))
+        for f in files:
+            img = cv2.imread(f, cv2.IMREAD_COLOR)
+            if img is not None:
+                self.monster_templates.append(img)
+        self._refresh_monster_count()
+        if self.monster_templates:
+            self.aim_status.configure(
+                text=f"📂 โหลดภาพมอนเดิม {len(self.monster_templates)} แบบ", text_color="#888888")
+
+    def _pick_aim_region(self):
+        if self.aim_running.is_set():
+            return
+
+        def countdown(n, step, p1=None):
+            which = "ซ้ายบน" if step == 1 else "ขวาล่าง"
+            if n > 0:
+                self.aim_status.configure(text=f"👉 เอาเม้าส์ชี้มุม{which}ของกรอบค้นหา... {n}",
+                                          text_color=ORANGE)
+                self.after(1000, countdown, n - 1, step, p1)
+                return
+            x, y = self.mouse_ctl.position
+            if step == 1:
+                countdown(3, 2, (int(x), int(y)))
+                return
+            x1, x2 = sorted((p1[0], int(x)))
+            y1, y2 = sorted((p1[1], int(y)))
+            if x2 - x1 < 60 or y2 - y1 < 60:
+                self.aim_status.configure(text="⚠️ กรอบเล็กไป ลองใหม่", text_color=ORANGE)
+                return
+            self.aim_region = [x1, y1, x2, y2]
+            self._save_config()
+            self.aim_status.configure(
+                text=f"✅ ตั้งกรอบค้นหาแล้ว {x2 - x1}×{y2 - y1} px", text_color=GREEN)
+
+        countdown(3, 1)
+
+    def toggle_aim(self):
+        if self.aim_running.is_set():
+            self.aim_running.clear()
+        else:
+            try:
+                import cv2   # noqa: F401
+            except ImportError:
+                self.aim_status.configure(
+                    text="⚠️ ขาดไลบรารี OpenCV — เปิดไฟล์ ติดตั้งครั้งแรก.bat อีกรอบ",
+                    text_color=RED)
+                return
+            if not self.monster_templates:
+                self.aim_status.configure(text="⚠️ ยังไม่มีภาพมอน — กด 📸 จับภาพมอน ก่อน",
+                                          text_color=ORANGE)
+                return
+            try:
+                interval = max(100, int(self.aim_interval.get())) / 1000.0
+            except ValueError:
+                interval = 0.4
+            try:
+                thr = max(30, min(99, int(self.aim_thresh.get()))) / 100.0
+            except ValueError:
+                thr = 0.75
+            bg_hwnd = self._bg_target() if self.bg_switch.get() else None
+            self.aim_running.set()
+            threading.Thread(target=self._aim_loop,
+                             args=(interval, thr, list(self.aim_region), bg_hwnd),
+                             daemon=True).start()
+        self._update_aim_ui()
+
+    def _set_aim_status(self, text, color):
+        self.after(0, lambda: self.aim_status.configure(text=text, text_color=color))
+
+    def _aim_loop(self, interval, threshold, region, bg_hwnd):
+        cx = (region[0] + region[2]) // 2
+        cy = (region[1] + region[3]) // 2
+        while self.aim_running.is_set():
+            try:
+                frame = grab_bgr(region)
+                hits = find_monsters(frame, self.monster_templates, threshold)
+                if hits:
+                    # เลือกมอนที่ใกล้กลางกรอบสุด แล้วเอาเม้าส์ไปชี้ (บวก offset ของกรอบกลับเป็นพิกัดจอ)
+                    best = min(hits, key=lambda h: (h[0] + region[0] - cx) ** 2
+                               + (h[1] + region[1] - cy) ** 2)
+                    tx, ty = best[0] + region[0], best[1] + region[1]
+                    if bg_hwnd:
+                        if not _user32.IsWindow(bg_hwnd):
+                            break
+                        bg_mouse_move(bg_hwnd, tx, ty)
+                    else:
+                        self.mouse_ctl.position = (tx, ty)
+                    self._set_aim_status(f"🎯 เล็งมอนที่ ({tx},{ty})  แม่น {best[2] * 100:.0f}%", GREEN)
+                else:
+                    self._set_aim_status("👀 ไม่เจอมอนในกรอบ...", ORANGE)
+            except Exception as e:
+                self._set_aim_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+            self._sleep_unless_stopped(self.aim_running, interval)
+        self.aim_running.clear()
+        self.after(0, self._update_aim_ui)
+
+    def _update_aim_ui(self):
+        hk = self._hk("aim")
+        suffix = f"  ({hk})" if hk and hk != "ยังไม่ตั้ง" else ""
+        if self.aim_running.is_set():
+            self.aim_btn.configure(text=f"⏹  หยุดเล็งมอน{suffix}", fg_color=RED, hover_color="#c04545")
+        else:
+            self.aim_btn.configure(text=f"▶  เริ่มเล็งมอน{suffix}", fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    # ---- แท็บ 8: ตั้งค่าปุ่มลัด ----
     def _build_hotkey_tab(self, tab):
         box = ctk.CTkFrame(tab, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=8, pady=4)
@@ -1130,11 +1405,12 @@ class EasyMacroApp(ctk.CTk):
         self._update_buff_ui()
         self._update_walk_ui()
         self._update_anchor_ui()
+        self._update_aim_ui()
         self._update_play_ui()
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
-                  "anchor": "จุดยืน", "combo": "ปุ่มรวม"}
+                  "anchor": "จุดยืน", "aim": "เล็งมอน", "combo": "ปุ่มรวม"}
         # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
             f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS if self.hotkeys.get(a)))
@@ -1150,7 +1426,8 @@ class EasyMacroApp(ctk.CTk):
                   ("กดปุ่มรัว", self.spammer_running),
                   ("กดบัพ", self.buff_running),
                   ("เดินออโต้", self.walk_running),
-                  ("เฝ้าจุดยืน", self.anchor_running)]
+                  ("เฝ้าจุดยืน", self.anchor_running),
+                  ("เล็งมอน", self.aim_running)]
         return [name for name, ev in checks if ev.is_set()]
 
     def _refresh_status(self):
@@ -1361,6 +1638,7 @@ class EasyMacroApp(ctk.CTk):
         self.buff_running.clear()
         self.walk_running.clear()
         self.anchor_running.clear()
+        self.aim_running.clear()
         self.walk_paused.clear()
         self.macro_playing.clear()
         if self.recording:
@@ -1370,6 +1648,7 @@ class EasyMacroApp(ctk.CTk):
         self._update_buff_ui()
         self._update_walk_ui()
         self._update_anchor_ui()
+        self._update_aim_ui()
         self._update_play_ui()
 
     def toggle_play(self):
@@ -1507,10 +1786,12 @@ class EasyMacroApp(ctk.CTk):
             return
         running = {"clicker": self.clicker_running, "spammer": self.spammer_running,
                    "buff": self.buff_running, "play": self.macro_playing,
-                   "walk": self.walk_running, "anchor": self.anchor_running}
+                   "walk": self.walk_running, "anchor": self.anchor_running,
+                   "aim": self.aim_running}
         handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
                     "buff": self.toggle_buff, "play": self.toggle_play,
-                    "walk": self.toggle_walk, "anchor": self.toggle_anchor}
+                    "walk": self.toggle_walk, "anchor": self.toggle_anchor,
+                    "aim": self.toggle_aim}
         if any(running[a].is_set() for a in selected):
             # มีตัวไหนในชุดทำงานอยู่ = กดเพื่อหยุด — หยุดเฉพาะตัวที่กำลังทำงาน
             for a in selected:
@@ -1527,7 +1808,8 @@ class EasyMacroApp(ctk.CTk):
         handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
                     "record": self.toggle_record, "play": self.toggle_play,
                     "buff": self.toggle_buff, "walk": self.toggle_walk,
-                    "anchor": self.toggle_anchor, "combo": self.toggle_combo}
+                    "anchor": self.toggle_anchor, "aim": self.toggle_aim,
+                    "combo": self.toggle_combo}
         for action, bound in self.hotkeys.items():
             if bound == hid:
                 self.after(0, handlers[action])
@@ -1877,7 +2159,10 @@ start "" "{exe_name}"
                                (self.walk_pause, "walk_pause"),
                                (self.anchor_interval, "anchor_interval"),
                                (self.anchor_tol, "anchor_tol"),
-                               (self.bg_title, "bg_title")):
+                               (self.bg_title, "bg_title"),
+                               (self.aim_cropsize, "aim_cropsize"),
+                               (self.aim_thresh, "aim_thresh"),
+                               (self.aim_interval, "aim_interval")):
                 if key in cfg:
                     entry.delete(0, tk.END)
                     entry.insert(0, str(cfg[key]))
@@ -1890,6 +2175,11 @@ start "" "{exe_name}"
                     and all(isinstance(v, int) for v in reg)
                     and reg[2] - reg[0] >= 40 and reg[3] - reg[1] >= 40):
                 self.anchor_region = reg
+            areg = cfg.get("aim_region")
+            if (isinstance(areg, list) and len(areg) == 4
+                    and all(isinstance(v, int) for v in areg)
+                    and areg[2] - areg[0] >= 60 and areg[3] - areg[1] >= 60):
+                self.aim_region = areg
             self.topmost_on = bool(cfg.get("topmost", True))
             mp = cfg.get("mini_pos")
             if isinstance(mp, list) and len(mp) == 2 and all(isinstance(v, int) for v in mp):
@@ -1937,6 +2227,10 @@ start "" "{exe_name}"
             "anchor_region": self.anchor_region,
             "anchor_interval": self.anchor_interval.get(),
             "anchor_tol": self.anchor_tol.get(),
+            "aim_region": self.aim_region,
+            "aim_cropsize": self.aim_cropsize.get(),
+            "aim_thresh": self.aim_thresh.get(),
+            "aim_interval": self.aim_interval.get(),
             "topmost": self.topmost_on,
             "mini_pos": self._mini_pos,
             "combo_funcs": [a for a, cb in self.combo_checks.items() if cb.get()],

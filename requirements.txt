@@ -3,3 +3,4 @@ pynput
 pydirectinput
 pillow
 numpy
+opencv-python-headless
