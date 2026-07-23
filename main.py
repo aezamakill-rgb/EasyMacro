@@ -8,6 +8,14 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
               F9 = เล่นมาโคร, F10 = กดบัพ, F11 = เดินออโต้ (WASD),
               F12 = เฝ้าจุดยืน (มาร์คจุดจากแผนที่ในเกม เดินกลับจุดเดิมอัตโนมัติ)
   🌾 ฟาร์มมอน = อ่านจุดแดงบนแผนที่ เดินเข้าหามอน + ตีอัตโนมัติ
+              เลี่ยงจุดสีฟ้า (วาร์ปไปแมพอื่น) อัตโนมัติ — ไม่เดินเข้า เข้าใกล้แล้วถอยเอง
+              สกิลเลือกได้ 2 แบบ: AOE กดเลย / เล็งตัว (เม้าส์ชี้มอนก่อนกด ไม่คลิก)
+              มีโหมด 👁 ทดสอบการมองเห็น ดูภาพสดว่าบอทจับจุดมอน/วาร์ปติดไหม + ปรับความไวจับสีได้
+              กันจับไอคอน UI บนแผนที่เป็นมอนปลอม + แผนที่ว่างจะเดินลาดตระเวนหามอนเอง
+              ตามวงฟ้าตัวผู้เล่นบนแผนที่ (แมพแผนที่นิ่ง/หนีบขอบ ตัวเราไม่อยู่กลางกรอบก็ฟาร์มถูก)
+              รู้ตัวเมื่อมองไม่เห็นแผนที่ (หลุดจากเกม/แผนที่ถูกปิด) — หยุดกดปุ่มรอจนกว่าจะเห็น
+              💚 ฮีลอัตโนมัติ: เฝ้าแถบเลือดเขียวมุมซ้ายบน เลือดต่ำกว่าเกณฑ์หยุดทุกอย่างกดฮีลรัว
+              เริ่มฟาร์ม/เฝ้าจุดยืนแล้วโปรแกรมดึงหน้าต่างเกมขึ้นมาโฟกัสให้เอง
   🎛 ปุ่มรวม = ตั้งปุ่มเองได้ 1 ปุ่ม เริ่ม/หยุดหลายฟังก์ชันที่เลือกไว้พร้อมกัน
   รองรับปุ่มคีย์บอร์ดทุกปุ่ม (รวมปุ่มพิเศษ เช่น Numpad, ปุ่ม Media)
   และปุ่มเม้าส์ (ปุ่มกลาง / ปุ่มข้าง X1, X2)
@@ -22,11 +30,13 @@ import ctypes
 import ctypes.wintypes
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
+import urllib.parse
 import urllib.request
 
 import customtkinter as ctk
@@ -47,9 +57,10 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.9.0"
-# ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุดบนอินเทอร์เน็ต — แก้ให้ตรงกับ GitHub ของเรา
-UPDATE_URL = "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main/update.json"
+APP_VERSION = "1.10.0"
+# ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
+# ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
+UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
 
 
 def _version_tuple(v):
@@ -66,7 +77,26 @@ def _version_tuple(v):
 def _http_get(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "EasyMacro-Updater"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+        data = resp.read()
+    # Google Drive: ไฟล์ใหญ่ (เช่น .exe) จะเจอหน้า HTML ยืนยันสแกนไวรัสก่อน —
+    # แกะฟอร์มในหน้านั้นแล้วตามลิงก์ดาวน์โหลดจริงต่อให้เอง
+    if "drive.google" in url and data[:200].lstrip()[:1] == b"<":
+        import re
+        html = data.decode("utf-8", "replace")
+        m = re.search(r'<form[^>]+action="([^"]+)"', html)
+        action = m.group(1).replace("&amp;", "&") if m else ""
+        if not action.startswith("http") or "signin" in action or "accounts.google" in action:
+            # เจอหน้าให้ล็อกอิน = ไฟล์ไม่ได้เปิดสาธารณะ (ไม่ใช่หน้ายืนยันสแกนไวรัส)
+            raise RuntimeError("Google Drive ไม่ให้โหลดไฟล์ — เช็คว่าแชร์แบบ 'ทุกคนที่มีลิงก์' แล้ว")
+        params = dict(re.findall(r'name="([^"]+)"\s+value="([^"]*)"', html))
+        real = action + ("&" if "?" in action else "?") + urllib.parse.urlencode(params)
+        req = urllib.request.Request(real, headers={"User-Agent": "EasyMacro-Updater"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+        if data[:200].lstrip()[:1] == b"<":
+            # ยังได้หน้าเว็บกลับมาอีก = ไฟล์ไม่เปิดสาธารณะ (เจอหน้า login)
+            raise RuntimeError("Google Drive ไม่ให้โหลดไฟล์ — เช็คว่าแชร์แบบ 'ทุกคนที่มีลิงก์' แล้ว")
+    return data
 
 
 def fetch_update_info():
@@ -196,6 +226,148 @@ _user32.ScreenToClient.argtypes = [ctypes.wintypes.HWND,
                                    ctypes.POINTER(ctypes.wintypes.POINT)]
 _user32.MapVirtualKeyW.argtypes = [ctypes.c_uint, ctypes.c_uint]
 _user32.MapVirtualKeyW.restype = ctypes.c_uint
+_user32.SetForegroundWindow.argtypes = [ctypes.wintypes.HWND]
+_user32.ShowWindow.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
+_user32.IsIconic.argtypes = [ctypes.wintypes.HWND]
+
+
+def focus_window(hwnd):
+    """ดึงหน้าต่างขึ้นมาโฟกัส (เผื่อถูกย่ออยู่ก็เด้งกลับมา) — คืน True ถ้าสั่งได้"""
+    if not _user32.IsWindow(hwnd):
+        return False
+    if _user32.IsIconic(hwnd):
+        _user32.ShowWindow(hwnd, 9)          # SW_RESTORE
+    # แตะปุ่ม ALT หลอก 1 ที — ปลดล็อกกฎของ Windows ที่ห้ามโปรแกรมเบื้องหลังแย่ง foreground
+    _user32.keybd_event(0x12, 0, 0, 0)
+    ok = bool(_user32.SetForegroundWindow(hwnd))
+    _user32.keybd_event(0x12, 0, 2, 0)       # KEYEVENTF_KEYUP
+    return ok
+
+
+def window_center(hwnd):
+    """พิกัดหน้าจอของจุดกลางพื้นที่หน้าต่าง (= ตำแหน่งตัวละครในเกมส่วนใหญ่) หรือ None"""
+    if not _user32.IsWindow(hwnd):
+        return None
+    rect = ctypes.wintypes.RECT()
+    if not _user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        return None
+    pt = ctypes.wintypes.POINT((rect.right - rect.left) // 2,
+                               (rect.bottom - rect.top) // 2)
+    _user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    return int(pt.x), int(pt.y)
+
+
+def window_origin(hwnd):
+    """พิกัดจอของมุมซ้ายบนพื้นที่หน้าต่าง (client area) หรือ (0, 0) ถ้าไม่มีหน้าต่าง"""
+    if not (hwnd and _user32.IsWindow(hwnd)):
+        return (0, 0)
+    pt = ctypes.wintypes.POINT(0, 0)
+    _user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    return int(pt.x), int(pt.y)
+
+
+def _axis_of(d):
+    """แกนของทิศเดิน: ซ้าย/ขวา = x, บน/ล่าง = y"""
+    return "x" if d in ("left", "right") else "y"
+
+
+def calibrate_aim_scale(region, center, status=lambda s: None, hwnd=None, stop=None):
+    """จูนการเล็งอัตโนมัติ: สั่งตัวละครเดินสั้นๆ (ขวา-กลับ, ลง-กลับ) แล้ววัด 2 อย่าง
+
+    1) ทิศ: กด d/s แล้วพื้นหลังแผนที่เลื่อนไปทางไหน -> ได้แกนของจอบนแผนที่
+       (วัดจากเกมจริง: แผนที่หมุนเอียงเทียบทิศเดินได้ ไม่ใช่แค่สลับซ้ายขวา
+       ต้องใช้เมทริกซ์หมุนเต็มรูป) — วัดจากแผนที่ล้วนๆ ผลนิ่งเชื่อถือได้
+    2) ซูม: ฉากพื้นข้างตัว (เลี่ยงตัวละคร+เงา+UI ที่อยู่นิ่งกลางจอ) เลื่อนกี่ px
+       ต่อแผนที่ 1px — เกมมุมกล้อง 3D ค่านี้แกว่งตามตำแหน่งจอ (parallax)
+       เก็บหลายจุดหลายขาแล้วใช้ค่ากลาง วัดไม่ได้เลยก็ใช้ค่าประมาณ 6
+
+    คืนเมทริกซ์แปลงแผนที่🡒จอ {"m00","m01","m10","m11","k"}:
+      จอx = กลางจอx + m00*แผนที่x + m01*แผนที่y   (แผนที่ x,y = offset จากกลางแผนที่)
+      จอy = กลางจอy + m10*แผนที่x + m11*แผนที่y
+    หรือ None ถ้าวัดทิศไม่ได้ (ตัวละครติดกำแพง/ไม่ขยับ)
+    """
+    import numpy as np
+    from PIL import ImageGrab
+    P = 170
+    offs = ((-520, 0), (520, 0), (0, -380))   # แพทช์พื้นซ้าย/ขวา/เหนือตัวละคร
+    boxes = [(center[0] + dx - P, center[1] + dy - P,
+              center[0] + dx + P, center[1] + dy + P) for dx, dy in offs]
+    ks = []
+
+    def snap():
+        c = grab_bgr(tuple(region))
+        m = np.asarray(c, dtype=float).mean(axis=2)
+        ss = [np.asarray(ImageGrab.grab(bbox=b).convert("L"), dtype=float) for b in boxes]
+        return m, ss, find_player_dot(c)
+
+    def leg(key, dur=0.6):
+        """เดิน 1 ขา คืน (เวกเตอร์การขยับของตัวเราบนแผนที่, ระยะ)
+
+        วัดจากเกมจริง แผนที่มี 2 แบบ: เลื่อนตามตัวเรา (พื้นหลังเลื่อนสวนทาง)
+        กับแผนที่นิ่ง/หนีบขอบ (วงผู้เล่นเลื่อนตรงๆ พื้นหลังไม่ขยับ) — เอาวงผู้เล่น
+        เป็นหลักเพราะตรงกว่า พื้นหลังเป็นตัวสำรอง"""
+        if hwnd:
+            focus_window(hwnd)   # กันโฟกัสหลุดระหว่างจูน — ปุ่มต้องลงเกมทุกขา
+            time.sleep(0.15)
+        m0, s0, p0 = snap()
+        pydirectinput.keyDown(key)
+        time.sleep(dur)
+        pydirectinput.keyUp(key)
+        time.sleep(0.5)   # รอตัวละคร/กล้องหยุดนิ่งก่อนแคปวัด
+        m1, s1, p1 = snap()
+        mv, mvlen = (0.0, 0.0), 0.0
+        if p0 and p1:
+            dd = (p1[0] - p0[0], p1[1] - p0[1])
+            dlen = (dd[0] ** 2 + dd[1] ** 2) ** 0.5
+            if dlen >= 4:
+                mv, mvlen = dd, dlen
+        if mvlen < 4:
+            md = _minimap_shift(m0, m1)
+            mlen = (md[0] ** 2 + md[1] ** 2) ** 0.5
+            if mlen >= 4:
+                mv, mvlen = (-md[0], -md[1]), mlen
+        if mvlen >= 4:
+            for a, b in zip(s0, s1):
+                sd = _minimap_shift(a, b)
+                slen = (sd[0] ** 2 + sd[1] ** 2) ** 0.5
+                # ฉากต้องขยับจริง (ไม่โดนของนิ่งครอบงำ) และไม่เกินครึ่งแพทช์ (วัดเพี้ยน)
+                if 6 <= slen <= 260 and 1.5 <= slen / mvlen <= 40:
+                    ks.append(slen / mvlen)
+        return mv, mvlen
+
+    def axis_from(fwd, back, name):
+        """เดินไป-กลับวัดแกนหนึ่ง (ลองซ้ำได้ 1 รอบถ้าตัวละครติดกำแพง)"""
+        for _attempt in range(2):
+            if stop is not None and not stop():
+                return None   # ผู้ใช้สั่งหยุดระหว่างจูน
+            status(f"เดิน{name}...")
+            da, la = leg(fwd)
+            status("เดินกลับ...")
+            db, lb = leg(back)
+            # leg คืนทิศการขยับจริงแล้ว: ทิศกด fwd = เฉลี่ย(+ขาไป, -ขากลับ)
+            if la >= 4 and lb >= 4:
+                v = (da[0] - db[0], da[1] - db[1])
+            elif la >= 4:
+                v = (da[0], da[1])
+            elif lb >= 4:
+                v = (-db[0], -db[1])
+            else:
+                continue
+            n = (v[0] ** 2 + v[1] ** 2) ** 0.5
+            if n >= 4:
+                return (v[0] / n, v[1] / n)
+        return None
+
+    ex = axis_from("d", "a", "ขวา วัดแกนนอน")   # ทิศบนแผนที่ของ "ขวาจอ"
+    ey = axis_from("s", "w", "ลง วัดแกนตั้ง")    # ทิศบนแผนที่ของ "ล่างจอ"
+    if ex is None or ey is None:
+        return None
+    if abs(ex[0] * ey[0] + ex[1] * ey[1]) > 0.5:
+        return None   # สองแกนที่วัดได้ไม่ตั้งฉากกัน = การวัดเพี้ยน อย่าเอาไปใช้
+    k = float(np.median(ks)) if ks else 6.0   # วัดซูมไม่ได้ก็ใช้ค่าประมาณ — ทิศสำคัญกว่า
+    return {"m00": round(k * ex[0], 3), "m01": round(k * ex[1], 3),
+            "m10": round(k * ey[0], 3), "m11": round(k * ey[1], 3),
+            "k": round(k, 2)}
 
 _BG_SPECIAL_VK = {
     "space": 0x20, "enter": 0x0D, "tab": 0x09, "esc": 0x1B, "backspace": 0x08,
@@ -314,18 +486,22 @@ def find_monsters(frame_bgr, templates, threshold):
     return hits
 
 
-def find_red_dots(minimap_bgr, min_area=2, center_ignore=10):
+def find_red_dots(minimap_bgr, min_area=2, center_ignore=10, sensitivity=3):
     """หาจุดสีแดง-ส้ม (มอน) บนภาพแผนที่ย่อ -> [(x, y, area), ...] (พิกัดในภาพแผนที่)
 
     จุดมอนบน minimap เป็นแดง-ส้ม (R เด่นกว่า G,B ชัด) — วัดจากเกมจริง แยกด้วย RGB
     แม่นกว่า HSV เพราะสีแดง-ส้มคร่อมช่วง Hue. กลางแผนที่ = ตัวเรา (เว้นวงกลางกันจับไอคอนเอง)
+    sensitivity 1-5: ยิ่งมากยิ่งจับสีแดงจางๆ ได้ (แต่ละแมพ/เกมสีจุดมอนไม่เท่ากัน)
+    3 = ค่ากลางที่วัดจากเกมจริง
     """
     import cv2
     import numpy as np
+    s = max(1, min(5, int(sensitivity)))
+    r_min, rg_min, rb_min = 165 - 15 * s, 85 - 10 * s, 105 - 10 * s
     b = minimap_bgr[:, :, 0].astype(int)
     g = minimap_bgr[:, :, 1].astype(int)
     r = minimap_bgr[:, :, 2].astype(int)
-    mask = ((r > 120) & (r - g > 55) & (r - b > 75)).astype(np.uint8) * 255
+    mask = ((r > r_min) & (r - g > rg_min) & (r - b > rb_min)).astype(np.uint8) * 255
     h, w = mask.shape
     cy, cx = h // 2, w // 2
     if center_ignore > 0:
@@ -338,6 +514,425 @@ def find_red_dots(minimap_bgr, min_area=2, center_ignore=10):
             mx, my = centroids[i]
             dots.append((float(mx), float(my), int(stats[i, cv2.CC_STAT_AREA])))
     return dots
+
+
+def find_blue_dots(minimap_bgr, min_area=2, max_area=100, center_ignore=0):
+    """หาจุดสีฟ้า-น้ำเงิน (วาร์ปไปแมพอื่น) บนแผนที่ย่อ -> [(x, y, area), ...]
+
+    บอทห้ามเดินเข้าจุดพวกนี้เด็ดขาด ไม่งั้นหลุดไปแมพอื่นทั้งที่กำลังฟาร์ม
+    max_area กรองไอคอน UI สีฟ้าก้อนใหญ่ (เช่น ปุ่มแผนที่มุมกรอบ ~440px) ออก
+    เกณฑ์ครอบทั้งน้ำเงินเข้มและฟ้าสว่าง แต่ไม่ติดสีเขียวอมฟ้าของพื้นน้ำ (B ต้องนำ G)
+    """
+    import cv2
+    b = minimap_bgr[:, :, 0].astype(int)
+    g = minimap_bgr[:, :, 1].astype(int)
+    r = minimap_bgr[:, :, 2].astype(int)
+    mask = ((b > 120) & (b - r > 50) & (b - g >= 10)).astype("uint8") * 255
+    h, w = mask.shape
+    cy, cx = h // 2, w // 2
+    if center_ignore > 0:
+        mask[max(0, cy - center_ignore):cy + center_ignore,
+             max(0, cx - center_ignore):cx + center_ignore] = 0
+    num, _, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    dots = []
+    for i in range(1, num):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if min_area <= area <= max_area:
+            mx, my = centroids[i]
+            dots.append((float(mx), float(my), area))
+    return dots
+
+
+def _map_icon_color_mask(bgr):
+    """หน้ากากสีฟ้าอมเขียวสดของไอคอน UI บนแผนที่ (วัดจากเกมจริง B~192 G~140 R~11)"""
+    b = bgr[:, :, 0].astype(int)
+    g = bgr[:, :, 1].astype(int)
+    r = bgr[:, :, 2].astype(int)
+    return ((b > 150) & (b - g > 25) & (g - r > 70)).astype("uint8") * 255
+
+
+def minimap_visible(minimap_bgr, min_area=100):
+    """เช็คว่าภาพที่แคปมายังเป็นแผนที่ย่อจริงไหม — ดูจากไอคอนปุ่มแผนที่ที่ต้องติดมุมกรอบ
+
+    เจอจากการรันจริง: เกมตัดการเชื่อมต่อ (idle นาน) เด้งไปหน้าเมนู แผนที่หายจากจอ
+    แต่บอทยังเดิน/กดปุ่มมั่วใส่หน้าเมนูต่อไปเรื่อยๆ — ต้องรู้ตัวว่ามองไม่เห็นแผนที่แล้ว
+    """
+    import cv2
+    mask = _map_icon_color_mask(minimap_bgr)
+    num, _, stats, _c = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    return any(int(stats[i, cv2.CC_STAT_AREA]) >= min_area for i in range(1, num))
+
+
+def _blob_is_player(area, w, h):
+    """ก้อนสีฟ้าที่เป็น 'วงกลมตัน' = วงตัวผู้เล่น (ก้อนสีบนไอคอน UI รูปร่างเบี้ยว/มีลายแทรก)"""
+    if not (60 <= area <= 2500) or w <= 0 or h <= 0:
+        return False
+    return 0.6 <= w / h <= 1.65 and area / (w * h) >= 0.65
+
+
+def find_player_dot(minimap_bgr):
+    """หา 'วงตัวผู้เล่น' บนแผนที่ย่อ -> (x, y) หรือ None
+
+    วัดจากเกมจริง: แผนที่บางแมพไม่เลื่อนตามตัวเรา (แผนที่นิ่ง/หนีบขอบจอ) ตัวเรา
+    เป็นวงกลมสีฟ้าเลื่อนไปมาบนแผนที่แทน — สมมติ 'ตัวเรา = กลางกรอบ' แล้วทิศ/ระยะ
+    เพี้ยนหมด ต้องหาวงนี้ทุกเฟรม วงผู้เล่นสีโทนเดียวกับไอคอนปุ่มแผนที่เป๊ะ
+    แยกกันได้ที่รูปทรง: วงผู้เล่นเป็นวงกลมตันเต็มก้อน
+    """
+    import cv2
+    mask = _map_icon_color_mask(minimap_bgr)
+    num, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    best = None
+    for i in range(1, num):
+        a = int(stats[i, cv2.CC_STAT_AREA])
+        w = int(stats[i, cv2.CC_STAT_WIDTH])
+        h = int(stats[i, cv2.CC_STAT_HEIGHT])
+        if _blob_is_player(a, w, h) and (best is None or a > best[2]):
+            best = (float(cents[i][0]), float(cents[i][1]), a)
+    return (best[0], best[1]) if best else None
+
+
+def mask_ui_icons(minimap_bgr, pad=10, min_area=100):
+    """ทาดำไอคอน UI ที่ซ้อนอยู่บนแผนที่ย่อ (ปุ่มแผนที่ ฯลฯ) ก่อนตรวจจับจุดมอน/วาร์ป
+
+    เจอจากจอจริง: รูปไอคอนปุ่มแผนที่มีหมุดสีแดง+น้ำทะเลสีฟ้าในตัว บอทจับเป็น
+    มอน/วาร์ปปลอมแล้วพยายามเดินเข้ามุมแผนที่ไม่เลิก ไอคอนพวกนี้มีสีฟ้าอมเขียวสด
+    เป็นเอกลักษณ์ (เกณฑ์เดียวกับ find_map_icon) เลยใช้หาตัวไอคอนแล้วทาดำคลุม
+    ทั้งก้อนพร้อมขอบรอบๆ — ไอคอนอยู่ตรงไหนของกรอบก็โดนตัดถูกจุด
+    (ยกเว้นวงตัวผู้เล่นที่สีโทนเดียวกัน — ดู _blob_is_player)
+    """
+    import cv2
+    mask = _map_icon_color_mask(minimap_bgr)
+    num, _, stats, _c = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    out = minimap_bgr
+    h, w = mask.shape
+    for i in range(1, num):
+        if stats[i, cv2.CC_STAT_AREA] < min_area:
+            continue
+        if _blob_is_player(int(stats[i, cv2.CC_STAT_AREA]),
+                           int(stats[i, cv2.CC_STAT_WIDTH]),
+                           int(stats[i, cv2.CC_STAT_HEIGHT])):
+            continue   # วงตัวผู้เล่น — ห้ามลบ ต้องใช้เป็นจุดอ้างอิง
+        if out is minimap_bgr:
+            out = minimap_bgr.copy()
+        x, y, bw, bh = (int(stats[i, cv2.CC_STAT_LEFT]), int(stats[i, cv2.CC_STAT_TOP]),
+                        int(stats[i, cv2.CC_STAT_WIDTH]), int(stats[i, cv2.CC_STAT_HEIGHT]))
+        out[max(0, y - pad):min(h, y + bh + pad),
+            max(0, x - pad):min(w, x + bw + pad)] = 0
+    return out
+
+
+def find_map_icon(screen_bgr, min_area=150, max_area=2000):
+    """หาไอคอนปุ่มแผนที่ (สีฟ้าอมเขียวสด อยู่ชิดมุมขวาล่างของแผนที่ย่อในเกม)
+    บนภาพหน้าจอ -> (x, y) จุดกึ่งกลางไอคอน หรือ None
+
+    ใช้เป็นหมุดอ้างอิงให้ปุ่ม 'หาแผนที่อัตโนมัติ' — สีวัดจากเกมจริง (B~192 G~140 R~11)
+    UI อื่นในเกมก็มีสีนี้ (ไอคอนบัพ แถบสกิล) เลยเลือกก้อนที่ "ใกล้มุมขวาบนของจอสุด"
+    เพราะแผนที่ย่ออยู่มุมขวาบนเสมอ — วัดจากจอจริงแล้วแยกถูกตัวชัดเจน
+    """
+    import cv2
+    mask = _map_icon_color_mask(screen_bgr)
+    num, _, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    w = mask.shape[1]
+    best, best_d = None, None
+    for i in range(1, num):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if not (min_area <= area <= max_area):
+            continue
+        cx, cy = float(centroids[i][0]), float(centroids[i][1])
+        d = (w - cx) ** 2 + cy ** 2   # ระยะถึงมุมขวาบน
+        if best_d is None or d < best_d:
+            best, best_d = (cx, cy), d
+    return best
+
+
+def _hp_green_mask(bgr):
+    """หน้ากากสีเขียวสดของแถบเลือด (วัดจากเกมจริง: เขียวนำแดง/น้ำเงินชัด)"""
+    b = bgr[:, :, 0].astype(int)
+    g = bgr[:, :, 1].astype(int)
+    r = bgr[:, :, 2].astype(int)
+    return (g > 130) & (g - r > 50) & (g - b > 50)
+
+
+def find_hp_bar(origin):
+    """หาแถบเลือดเขียวมุมซ้ายบนของหน้าต่างเกม -> กรอบจอ [x1,y1,x2,y2] หรือ None
+
+    วัดจากเกมจริง: แถบ HP เขียวสด สูง ~23px กว้าง ~250px มีตัวหนังสือขาว
+    "HP xxxx / xxxx" คั่นกลางแถบ อยู่แถวบนสุดของโซนซ้ายบน (แถบ MP ฟ้าอยู่ใต้ลงไป)
+    เผื่อความกว้างด้านขวาไว้ด้วย — ตอนหาแถบเลือดอาจไม่เต็มหลอด
+    """
+    import cv2
+    import numpy as np
+    bgr = grab_bgr((origin[0], origin[1], origin[0] + 600, origin[1] + 300))
+    m = _hp_green_mask(bgr).astype(np.uint8) * 255
+    num, _, stats, _c = cv2.connectedComponentsWithStats(m, connectivity=8)
+    # แถบเลือด = แท่งนอนแบนๆ ชิดซ้ายบน (ฉากหลังเกมมีหญ้า/ต้นไม้สีเขียวโทนเดียวกัน
+    # หลอกได้ — แต่หญ้าเป็นก้อนใหญ่รูปร่างมั่ว ไม่ใช่แท่งเตี้ยยาวตัน)
+    cands = []
+    for i in range(1, num):
+        x, y, w, h, a = (int(stats[i, k]) for k in range(5))
+        if 10 <= h <= 35 and 30 <= w <= 350 and x <= 60 + 300 and y <= 150 \
+                and a / (w * h) >= 0.5:
+            cands.append((x, y, w, h))
+    if not cands:
+        return None
+    # ตัวหนังสือ "HP xxxx" คั่นแถบขาดเป็น 2-3 ก้อนแถวเดียวกัน — รวมก้อนแถวเดียวกัน
+    # แล้วไล่ทีละแถวจากบนลงล่าง เอาแถวแรกที่หน้าตาเป็นแถบเลือดจริง (ชิดซ้าย ยาวพอ)
+    cands.sort(key=lambda c: c[1])
+    seen = set()
+    for c in cands:
+        if c in seen:
+            continue
+        band = [d for d in cands if abs(d[1] - c[1]) <= 8]
+        seen.update(band)
+        x1 = min(d[0] for d in band)
+        y1 = min(d[1] for d in band)
+        x2 = max(d[0] + d[2] for d in band)
+        y2 = max(d[1] + d[3] for d in band)
+        if 60 <= x2 - x1 <= 400 and x1 <= 60 and y2 - y1 <= 35:
+            full_x2 = min(600, x1 + int((x2 - x1) * 1.7))   # เผื่อขวา — แถบอาจไม่เต็ม
+            return [origin[0] + max(0, x1 - 2), origin[1] + max(0, y1 - 2),
+                    origin[0] + full_x2, origin[1] + y2 + 3]
+    return None
+
+
+def hp_green_width(bar_bgr, max_gap=15):
+    """ความกว้าง (px) ของส่วนเขียวในกรอบแถบเลือด — ขอบขวาของสีเขียว = ระดับเลือด
+
+    วัดเป็นช่วงต่อเนื่องจากขอบซ้ายเท่านั้น (แถบเลือดยึดฝั่งซ้ายเสมอ): ข้ามช่องว่าง
+    ตัวหนังสือขาวคั่นได้ไม่เกิน max_gap แต่หญ้าเขียวในฉากหลังที่อยู่เลยปลายแถบ
+    ออกไปจะไม่ถูกนับ (ช่องว่างกว้างกว่า) — เจอจากจอจริงว่าหญ้าหลอกการวัดได้"""
+    cols = _hp_green_mask(bar_bgr).any(axis=0)
+    xs = [i for i, v in enumerate(cols) if v]
+    if not xs or xs[0] > 40:
+        return 0   # เขียวไม่เริ่มจากฝั่งซ้าย = ไม่ใช่เนื้อแถบเลือด (เลือดหมด/หญ้าล้วน)
+    end = xs[0]
+    for x in xs[1:]:
+        if x - end > max_gap:
+            break
+        end = x
+    return end - xs[0] + 1
+
+
+# ทิศบนแผนที่ (ตามภาพ — ไม่ผูกกับปุ่มจริง เพราะผู้ใช้สลับแกนได้)
+_OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
+_PERPENDICULAR = {"up": ("left", "right"), "down": ("left", "right"),
+                  "left": ("up", "down"), "right": ("up", "down")}
+
+
+def farm_direction(ox, oy, th):
+    """แปลงตำแหน่งเป้าหมายเทียบตัวเรา (พิกเซลบนแผนที่ บวก=ขวา/ล่าง) เป็นทิศที่ต้องเดิน"""
+    dirs = set()
+    if oy < -th:
+        dirs.add("up")
+    elif oy > th:
+        dirs.add("down")
+    if ox > th:
+        dirs.add("right")
+    elif ox < -th:
+        dirs.add("left")
+    if not dirs:
+        # เป้าอยู่เฉียงใกล้ๆ ทั้งสองแกนต่ำกว่า th แต่ระยะรวมยังไกลเกินระยะตี
+        # ถ้าไม่กดอะไรเลยบอทจะยืนค้าง — เดินตามแกนที่ห่างกว่าให้ขยับเข้าไป
+        if abs(ox) >= abs(oy):
+            dirs.add("right" if ox > 0 else "left")
+        else:
+            dirs.add("down" if oy > 0 else "up")
+    return dirs
+
+
+def dirs_to_keys(dirs, swap_lr, swap_ud):
+    """แปลงทิศบนแผนที่เป็นปุ่ม WASD (แผนที่ทิศเหนืออยู่บน สลับแกนได้ตามสวิตช์)"""
+    m = {"up": "s" if swap_ud else "w", "down": "w" if swap_ud else "s",
+         "right": "a" if swap_lr else "d", "left": "d" if swap_lr else "a"}
+    return {m[d] for d in dirs}
+
+
+def _portal_ahead(d, portals, avoid):
+    """ทิศนี้มีจุดวาร์ปขวางอยู่ข้างหน้าไหม (ในระยะ avoid และไม่เยื้องข้างเกินไป)"""
+    for bx, by in portals:
+        if d == "right" and 0 < bx < avoid and abs(by) < avoid * 0.8:
+            return True
+        if d == "left" and -avoid < bx < 0 and abs(by) < avoid * 0.8:
+            return True
+        if d == "down" and 0 < by < avoid and abs(bx) < avoid * 0.8:
+            return True
+        if d == "up" and -avoid < by < 0 and abs(bx) < avoid * 0.8:
+            return True
+    return False
+
+
+def steer_around_portals(dirs, portals, avoid):
+    """ตัดทิศที่พาเดินชนจุดวาร์ป ถ้าโดนตัดหมดให้เบี่ยงทิศตั้งฉาก/ถอยหลังอ้อมแทน"""
+    if not portals or not dirs:
+        return dirs
+    safe = {d for d in dirs if not _portal_ahead(d, portals, avoid)}
+    if safe:
+        return safe
+    candidates = []
+    for d in dirs:
+        candidates.extend(_PERPENDICULAR[d])
+    candidates.extend(_OPPOSITE[d] for d in dirs)
+    for c in candidates:
+        if c not in dirs and not _portal_ahead(c, portals, avoid):
+            return {c}
+    return {_OPPOSITE[next(iter(dirs))]}   # ทุกทิศตัน — ถอยหลังออกมาก่อน
+
+
+class PetTracker:
+    """จับตาจุดแดงที่ 'เกาะติดตัวเราตลอด' = สัตว์เลี้ยงเก็บของ — กันบอทเล็ง/ไล่ตีมัน
+
+    บนแผนที่ สัตว์เลี้ยงเป็นจุดแดงสีเดียวกับมอนเป๊ะ (วัดจากเกมจริง) แยกด้วยสีไม่ได้
+    แต่พฤติกรรมต่างกัน: มอนจริงเดี๋ยวก็ตาย/เราเดินหนีห่าง ส่วนสัตว์เลี้ยงวิ่งตามเราตลอด
+    จุดไหนอยู่ใกล้ตัวเรา (รัศมี follow_r) ต่อเนื่องเกิน mark_secs วินาที = สัตว์เลี้ยง
+    ถ้าจุดที่ฟันธงเลิกตามเรา (เช่น เป็นมอนจริงที่โดนเข้าใจผิด) จะปลดออกให้เอง
+    """
+
+    def __init__(self, follow_r=28, mark_secs=6.0, jump=15, grace=1.2):
+        self.follow_r = follow_r
+        self.mark_secs = mark_secs
+        self.jump = jump          # ระยะสูงสุดที่จุดเดิมขยับได้ระหว่างเฟรม (ใช้ตามรอย)
+        self.grace = grace        # หายจากจอชั่วคราวได้ไม่เกินกี่วิ ก่อนถือว่าหลุดการตามรอย
+        self.cand = None          # ผู้ต้องสงสัย: (x, y, เวลาที่เริ่มเห็น)
+        self.pet = None           # ตำแหน่งล่าสุดของตัวที่ฟันธงแล้ว
+        self.pet_seen = 0.0
+
+    @staticmethod
+    def _near(a, b):
+        return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
+
+    def filter(self, dots):
+        """ตัดจุดที่อยู่แถวตำแหน่งสัตว์เลี้ยงล่าสุดออก (ใช้ตอนเห็นภาพไม่ครบทั้งแผนที่)"""
+        if self.pet is None:
+            return dots
+        return [d for d in dots if self._near(d, self.pet) > 16 ** 2]
+
+    def update(self, dots, cx, cy, now):
+        """อัปเดตจากจุดทั้งแผนที่เฟรมนี้ คืนรายการจุดที่ 'ไม่ใช่สัตว์เลี้ยง'"""
+        if self.pet is not None:
+            tracked = min(dots, key=lambda d: self._near(d, self.pet), default=None)
+            if tracked is not None and self._near(tracked, self.pet) <= self.jump ** 2:
+                self.pet = (tracked[0], tracked[1])
+                self.pet_seen = now
+                return [d for d in dots if d != tracked]
+            if now - self.pet_seen <= self.grace:
+                return self.filter(dots)   # หายแวบเดียว (โดนมอนบัง) — ยังกันที่เดิมไว้
+            self.pet = None                # เลิกตามเราแล้ว — ไม่ใช่สัตว์เลี้ยง ปลดออก
+        near = [d for d in dots
+                if (d[0] - cx) ** 2 + (d[1] - cy) ** 2 <= self.follow_r ** 2]
+        if not near:
+            self.cand = None
+            return dots
+        if self.cand is not None:
+            c = min(near, key=lambda d: self._near(d, self.cand))
+            if self._near(c, self.cand) <= self.jump ** 2:
+                if now - self.cand[2] >= self.mark_secs:
+                    self.pet = (c[0], c[1])   # เกาะติดเรานานพอแล้ว — ฟันธงว่าสัตว์เลี้ยง
+                    self.pet_seen = now
+                    self.cand = None
+                    return [d for d in dots if d != c]
+                self.cand = (c[0], c[1], self.cand[2])
+                return dots
+        c = min(near, key=lambda d: (d[0] - cx) ** 2 + (d[1] - cy) ** 2)
+        self.cand = (c[0], c[1], now)
+        return dots
+
+
+DIR_VEC = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+KEY_TO_DIR = {"d": "right", "a": "left", "s": "down", "w": "up"}
+
+
+def cal_is_valid(cal):
+    """เช็คว่าเมทริกซ์จูนยังมีสภาพดีไหม: สองแกนต้องเกือบตั้งฉากกัน (แกนแผนที่จริง
+    ตั้งฉากเสมอ) และขนาดสมเหตุผล — ค่าที่เสื่อม (แกนลู่เข้าหากัน) ทำให้เล็ง/เดินมั่ว
+    เจอจากการรันจริง: การวัดพลาดสะสม (โดนผลัก/ไถลกำแพง) พังเมทริกซ์ได้"""
+    try:
+        exx, exy = cal["m00"], cal["m01"]
+        eyx, eyy = cal["m10"], cal["m11"]
+    except (KeyError, TypeError):
+        return False
+    mx = (exx * exx + exy * exy) ** 0.5
+    my = (eyx * eyx + eyy * eyy) ** 0.5
+    if not (1.0 <= mx <= 60 and 1.0 <= my <= 60):
+        return False
+    dot = abs((exx / mx) * (eyx / my) + (exy / mx) * (eyy / my))
+    return dot <= 0.6
+
+
+def walk_keys_from_cal(cal, dirs, second=0.45):
+    """เลือกปุ่มเดิน 1-2 ปุ่มจากเมทริกซ์จูน: อยากไปทิศนี้บนแผนที่ ควรกดปุ่มไหนบ้าง
+
+    หลักบอทที่ดี: อย่าเดาทิศ ให้ใช้ทิศจริงของแต่ละปุ่มที่วัดมาจากการจูน —
+    แผนที่หมุนกี่องศาก็เลือกปุ่มถูก (แทนสวิตช์สลับแกนที่ถูกแค่บางมุมกล้อง)
+    เป้าเฉียงกดสองปุ่มพร้อมกัน (เดินทแยง) — เร็วกว่าซิกแซกทีละแกน ~40%
+    และไม่สลับปุ่มถี่จนตัวละครกระตุก (ผู้ใช้รายงานว่าเดินช้า)
+    ปุ่มที่สองเอาเฉพาะที่ช่วยจริง (คะแนน >= second เท่าของปุ่มหลัก)"""
+    vx = sum(DIR_VEC[d][0] for d in dirs)
+    vy = sum(DIR_VEC[d][1] for d in dirs)
+    n = (vx * vx + vy * vy) ** 0.5
+    if n < 1e-6:
+        return set()
+    ux, uy = vx / n, vy / n
+    ex, ey = (cal["m00"], cal["m01"]), (cal["m10"], cal["m11"])
+    em = (ex[0] ** 2 + ex[1] ** 2) ** 0.5 or 1.0
+    eym = (ey[0] ** 2 + ey[1] ** 2) ** 0.5 or 1.0
+    sd = (ex[0] * ux + ex[1] * uy) / em
+    ss = (ey[0] * ux + ey[1] * uy) / eym
+    kx = ("d", sd) if sd >= 0 else ("a", -sd)
+    ky = ("s", ss) if ss >= 0 else ("w", -ss)
+    first, other = (kx, ky) if kx[1] >= ky[1] else (ky, kx)
+    keys = {first[0]}
+    if other[1] >= second * first[1] and other[1] > 0.25:
+        keys.add(other[0])
+    return keys
+
+
+def pick_target(dots, prev, cx, cy, reach, search):
+    """เลือกเป้าเล็งเม้าส์: เกาะเป้าเดิมก่อนถ้ามันยังอยู่แถวตำแหน่งเดิม (กันเม้าส์กระโดด
+    สลับตัวไปมา) ไม่งั้นค่อยล็อคมอนตัวใกล้กลางสุดที่ยังอยู่ในระยะตี — ไม่มีคืน None"""
+    if not dots:
+        return None
+    if prev is not None:
+        cand = min(dots, key=lambda d: (d[0] - prev[0]) ** 2 + (d[1] - prev[1]) ** 2)
+        if ((cand[0] - prev[0]) ** 2 + (cand[1] - prev[1]) ** 2) ** 0.5 < search * 0.9:
+            return cand
+    cand = min(dots, key=lambda d: (d[0] - cx) ** 2 + (d[1] - cy) ** 2)
+    if ((cand[0] - cx) ** 2 + (cand[1] - cy) ** 2) ** 0.5 <= reach * 1.6:
+        return cand
+    return None
+
+
+def farm_decide(dots, portals, rw, rh, reach, avoid, center=None):
+    """ตัดสินใจ 1 เฟรมของโหมดฟาร์ม (แยกเป็นฟังก์ชันล้วนๆ ให้เทสได้/ใช้ร่วมกับหน้าต่างทดสอบ)
+
+    dots = จุดมอน (พิกัดในกรอบ), portals = จุดวาร์ป (offset จากตัวเรา)
+    center = ตำแหน่งตัวเราในกรอบ (จาก find_player_dot) — ไม่ส่งมาก็ใช้กลางกรอบ
+    คืน (การกระทำ, ข้อมูล):
+      ("flee", ทิศหนี)        เราอยู่ใกล้จุดวาร์ปเกินไป — ถอยออกก่อนเรื่องอื่น
+      ("idle", None)          ไม่เห็นมอนบนแผนที่
+      ("blocked", None)       มอนที่เห็นอยู่ติดจุดวาร์ปหมด — ไม่เสี่ยงเดินเข้าไป
+      ("attack", (เป้า, ระยะ)) ถึงตัวมอนแล้ว ตีได้
+      ("walk", (ทิศ, เป้า, ระยะ)) เดินเข้าหามอน (เลี่ยงวาร์ปให้แล้ว)
+    """
+    cx, cy = center if center else (rw / 2, rh / 2)
+    if portals:
+        bx, by = min(portals, key=lambda p: p[0] ** 2 + p[1] ** 2)
+        if (bx * bx + by * by) ** 0.5 < avoid * 0.7:
+            return "flee", {"up" if by > 0 else "down", "left" if bx > 0 else "right"}
+    if not dots:
+        return "idle", None
+    safe = [d for d in dots
+            if all((d[0] - cx - bx) ** 2 + (d[1] - cy - by) ** 2 > avoid * avoid
+                   for bx, by in portals)]
+    if not safe:
+        return "blocked", None
+    tgt = min(safe, key=lambda d: (d[0] - cx) ** 2 + (d[1] - cy) ** 2)
+    ox, oy = tgt[0] - cx, tgt[1] - cy
+    dist = (ox * ox + oy * oy) ** 0.5
+    if dist <= reach:
+        return "attack", (tgt, dist)
+    th = min(max(3.0, rw * 0.03), reach * 0.6)   # th ต้องเล็กกว่าระยะตี กันจุดบอดยืนค้าง
+    dirs = steer_around_portals(farm_direction(ox, oy, th), portals, avoid)
+    return "walk", (dirs, tgt, dist)
 
 # ชื่อปุ่มพิเศษของคีย์บอร์ด -> ชื่อที่แสดงใน UI
 KEY_DISPLAY = {
@@ -429,6 +1024,13 @@ class EasyMacroApp(ctk.CTk):
         self.walk_running = threading.Event()
         self.anchor_running = threading.Event()
         self.aim_running = threading.Event()
+        self.aim_preview_running = threading.Event()   # หน้าต่างทดสอบการมองเห็น
+        self._preview_win = None
+        self._pv = {}                                  # ค่าที่หน้าต่างทดสอบใช้ (อ่านจาก UI ฝั่งเธรดหลัก)
+        self._aim_cal = None                           # ผลจูนเล็งอัตโนมัติ {"kx","ky"} (px จอ/px แผนที่)
+        self._tuning = False
+        self._pet_tracker = PetTracker()               # จับตาสัตว์เลี้ยงเก็บของ (จุดแดงที่ตามเรา)
+        self._pv_tracker = PetTracker()                # ตัวจับตาแยกของหน้าต่างทดสอบ
         self.macro_playing = threading.Event()
         sw0 = self.winfo_screenwidth()
         self.aim_region = [sw0 - 270, 60, sw0 - 20, 320]   # กรอบแผนที่ย่อ (เริ่มต้น: มุมขวาบน)
@@ -635,7 +1237,15 @@ class EasyMacroApp(ctk.CTk):
             self.buff_rows.append({"enabled": enabled, "key": key,
                                    "secs": secs, "status": status})
 
-        ctk.CTkLabel(box, text="ติ๊ก ✔ เฉพาะช่องที่จะใช้  เริ่มทำงานแล้วจะกดทันที 1 ครั้งก่อน แล้วนับเวลารอรอบถัดไป",
+        rowg = ctk.CTkFrame(box)
+        rowg.pack(fill="x", pady=(6, 0))
+        ctk.CTkLabel(rowg, text="⏳ หน่วงระหว่างบัพ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=8)
+        self.buff_gap = ctk.CTkEntry(rowg, width=90, justify="center")
+        self.buff_gap.insert(0, "800")
+        self.buff_gap.pack(side="left")
+        ctk.CTkLabel(rowg, text="มิลลิวินาที — ร่ายบัพ 1 ตัวแล้วเว้นช่วงก่อนกดตัวถัดไป (กันร่ายชนกัน)").pack(side="left", padx=8)
+
+        ctk.CTkLabel(box, text="ติ๊ก ✔ เฉพาะช่องที่จะใช้  เริ่มทำงานแล้วจะกดทีละตัวตามคิว เว้นช่วงตามหน่วงที่ตั้ง แล้วนับเวลารอบถัดไป",
                      text_color="#888888").pack(anchor="w", padx=4, pady=(6, 0))
 
         self.buff_btn = ctk.CTkButton(
@@ -674,34 +1284,51 @@ class EasyMacroApp(ctk.CTk):
                 bg_hwnd = self._bg_target()
                 if not bg_hwnd:
                     return
+            try:
+                gap = max(0, int(self.buff_gap.get())) / 1000.0
+            except ValueError:
+                gap = 0.8
             self.buff_running.set()
-            threading.Thread(target=self._buff_loop, args=(buffs, bg_hwnd), daemon=True).start()
+            threading.Thread(target=self._buff_loop, args=(buffs, gap, bg_hwnd),
+                             daemon=True).start()
         self._update_buff_ui()
 
-    def _buff_loop(self, buffs, bg_hwnd=None):
-        # กดทุกบัพทันที 1 รอบแรก แล้วตั้งเวลารอบถัดไปของแต่ละปุ่ม
+    def _buff_loop(self, buffs, gap, bg_hwnd=None):
+        """กดบัพทีละตัวตามคิว — บัพร่ายพร้อมกันไม่ได้ เลยเว้นช่วง gap วิ หลังร่ายแต่ละตัว
+        ตัวที่ถึงเวลาแต่ยังติดหน่วงจะรอคิว แล้วโดนกดทันทีที่พ้นช่วงหน่วง"""
         now = time.time()
         for b in buffs:
-            b["next"] = now
+            b["next"] = now   # รอบแรกทุกตัวเข้าคิวทันที (ทยอยกดตามหน่วง)
+        last_press = 0.0
+        last_ui = 0.0
         while self.buff_running.is_set():
             if bg_hwnd and not _user32.IsWindow(bg_hwnd):
                 self.buff_running.clear()   # หน้าต่างเกมถูกปิด — หยุดเอง
                 break
             now = time.time()
-            for b in buffs:
-                if now >= b["next"]:
-                    try:
-                        if bg_hwnd:
-                            bg_key_press(bg_hwnd, b["key"])
-                        else:
-                            pydirectinput.press(b["key"])
-                    except Exception:
-                        pass
-                    b["next"] = now + b["secs"]
-                remain = max(0, int(b["next"] - now))
-                self.after(0, self._set_buff_status, b["idx"],
-                           f"✅ อีก {remain} วิ กดอีกครั้ง", GREEN)
-            time.sleep(0.2)
+            due = [b for b in buffs if now >= b["next"]]
+            if due and now - last_press >= gap:
+                b = due[0]   # กดตัวเดียวต่อรอบหน่วง เรียงตามลำดับช่องบนจอ
+                try:
+                    if bg_hwnd:
+                        bg_key_press(bg_hwnd, b["key"])
+                    else:
+                        pydirectinput.press(b["key"])
+                except Exception:
+                    pass
+                last_press = now
+                b["next"] = now + b["secs"]
+            if now - last_ui >= 0.2:
+                last_ui = now
+                for b in buffs:
+                    if now >= b["next"]:
+                        self.after(0, self._set_buff_status, b["idx"],
+                                   "⌛ ถึงเวลาแล้ว — รอคิวร่าย (เว้นช่วงกันชนกัน)", ORANGE)
+                    else:
+                        remain = max(0, int(b["next"] - now))
+                        self.after(0, self._set_buff_status, b["idx"],
+                                   f"✅ อีก {remain} วิ กดอีกครั้ง", GREEN)
+            time.sleep(0.05)
         for b in buffs:
             self.after(0, self._set_buff_status, b["idx"], "หยุดแล้ว", "#888888")
         self.after(0, self._update_buff_ui)
@@ -864,7 +1491,9 @@ class EasyMacroApp(ctk.CTk):
         row1 = ctk.CTkFrame(box)
         row1.pack(fill="x", pady=5)
         ctk.CTkLabel(row1, text="🗺️ กรอบแผนที่", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 8), pady=10)
-        ctk.CTkButton(row1, text="เลือกกรอบ (ชี้มุม 2 ครั้ง)", width=170,
+        ctk.CTkButton(row1, text="🔍 หาอัตโนมัติ", width=120,
+                      command=self._auto_find_map_region).pack(side="left", padx=4)
+        ctk.CTkButton(row1, text="🖱 ลากกรอบเอง", width=120,
                       fg_color="#444444", hover_color="#555555",
                       command=self._pick_anchor_region).pack(side="left", padx=4)
         self.anchor_region_label = ctk.CTkLabel(row1, text="", text_color="#888888")
@@ -884,7 +1513,8 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(row2, text="พิกเซล").pack(side="left", padx=8)
 
         ctk.CTkLabel(box, text="ตอนกดเริ่ม โปรแกรมจะแคปแผนที่เก็บเป็นภาพจุดยืนให้อัตโนมัติ (บันทึกไว้ที่ anchor.png)\n"
-                              "ใช้คู่กับ 🚶 เดินออโต้ได้ — ระหว่างเดินกลับจุดยืน เดินออโต้จะพักรอให้เสร็จก่อน",
+                              "ทดสอบ: มาร์คจุด → เดินหนีในเกม → กด 📏 วัดระยะ ดูตัวเลขว่าถูกทิศไหม (ไม่ขยับตัวละคร)\n"
+                              "ถ้าเดินกลับผิดทิศ ใช้สวิตช์สลับแกนในแท็บ 🌾 ฟาร์มมอน (ใช้ค่าเดียวกัน)",
                      text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(2, 4))
 
         rowb = ctk.CTkFrame(box, fg_color="transparent")
@@ -892,6 +1522,9 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkButton(rowb, text="📸 มาร์คจุดยืนใหม่เดี๋ยวนี้", height=36, width=190,
                       fg_color="#444444", hover_color="#555555",
                       command=self._mark_anchor).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(rowb, text="📏 วัดระยะตอนนี้", height=36, width=130,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._test_anchor_now).pack(side="left", padx=(0, 8))
         self.anchor_status = ctk.CTkLabel(rowb, text="ยังไม่ได้มาร์คจุดยืน", text_color=ORANGE, anchor="w")
         self.anchor_status.pack(side="left", fill="x", expand=True)
 
@@ -908,36 +1541,23 @@ class EasyMacroApp(ctk.CTk):
             text=f"({x1},{y1}) → ({x2},{y2})  ขนาด {x2 - x1}×{y2 - y1}", text_color="#888888")
 
     def _pick_anchor_region(self):
-        """ตั้งกรอบแผนที่: นับถอยหลังให้เอาเม้าส์ชี้มุมซ้ายบน แล้วชี้มุมขวาล่าง"""
+        """ตั้งกรอบแผนที่จุดยืน: ลากคลุมครั้งเดียวบนม่านทึบ (แบบเครื่องมือแคปหน้าจอ)"""
         if self.anchor_running.is_set():
             return
 
-        def countdown(n, step, p1=None):
-            which = "ซ้ายบน" if step == 1 else "ขวาล่าง"
-            if n > 0:
+        def done(region):
+            if not region or region[2] - region[0] < 40 or region[3] - region[1] < 40:
                 self.anchor_region_label.configure(
-                    text=f"👉 เอาเม้าส์ชี้มุม{which}ของแผนที่ในเกม... {n}", text_color=ORANGE)
-                self.after(1000, countdown, n - 1, step, p1)
+                    text="⚠️ ยกเลิก/กรอบเล็กไป (ต้องกว้างเกิน 40px) ลองใหม่", text_color=ORANGE)
                 return
-            x, y = self.mouse_ctl.position
-            if step == 1:
-                countdown(3, 2, (int(x), int(y)))
-                return
-            x1, x2 = sorted((p1[0], int(x)))
-            y1, y2 = sorted((p1[1], int(y)))
-            if x2 - x1 < 40 or y2 - y1 < 40:
-                self.anchor_region_label.configure(
-                    text="⚠️ กรอบเล็กเกินไป (ต้องกว้างอย่างน้อย 40px) ลองใหม่อีกครั้ง",
-                    text_color=ORANGE)
-                return
-            self.anchor_region = [x1, y1, x2, y2]
+            self.anchor_region = region
             self._anchor_img = None   # เปลี่ยนกรอบแล้ว ภาพจุดยืนเดิมใช้ไม่ได้ ต้องมาร์คใหม่
             self._save_config()
             self._refresh_anchor_region_label()
             self.anchor_status.configure(text="✅ ตั้งกรอบแผนที่แล้ว — กดเริ่มเฝ้าจุดยืนได้เลย",
                                          text_color=GREEN)
 
-        countdown(3, 1)
+        self._select_region_overlay(done)
 
     def _grab_minimap(self):
         from PIL import ImageGrab
@@ -982,23 +1602,50 @@ class EasyMacroApp(ctk.CTk):
                 tol = 3
             if not self._mark_anchor():   # มาร์คจุดที่ยืนตอนนี้ไว้เสมอ
                 return
+            swap_lr = bool(self.walk_swap_lr.get())
+            swap_ud = bool(self.walk_swap_ud.get())
+            self._focus_game_window()   # ปุ่ม WASD ตอนเดินกลับจะได้ลงเกมแน่ๆ
             self.anchor_running.set()
-            threading.Thread(target=self._anchor_loop, args=(interval, tol),
+            threading.Thread(target=self._anchor_loop,
+                             args=(interval, tol, swap_lr, swap_ud),
                              daemon=True).start()
         self._update_anchor_ui()
 
-    def _anchor_loop(self, interval, tol):
+    def _anchor_loop(self, interval, tol, swap_lr, swap_ud):
         while self.anchor_running.is_set():
             self._sleep_unless_stopped(self.anchor_running, interval)
             if not self.anchor_running.is_set():
                 break
-            self._correct_position(tol)
+            self._correct_position(tol, swap_lr, swap_ud)
         self.after(0, self._update_anchor_ui)
+
+    def _test_anchor_now(self):
+        """วัดว่าตอนนี้ห่างจากจุดยืนที่มาร์คไว้เท่าไหร่ แล้วโชว์ตัวเลข — ไม่ขยับตัวละคร
+        ไว้ทดสอบว่าโปรแกรมอ่านแผนที่ถูกไหม: เดินหนีในเกมเอง แล้วกดปุ่มนี้ดูค่า"""
+        if self._anchor_img is None:
+            self.anchor_status.configure(text="⚠️ ยังไม่ได้มาร์คจุดยืน — กด 📸 มาร์คก่อน",
+                                         text_color=ORANGE)
+            return
+
+        def work():
+            try:
+                dx, dy = _minimap_shift(self._anchor_img, self._grab_minimap())
+            except Exception as e:
+                self._set_anchor_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+                return
+            lr = ("ขวา" if dx > 0 else "ซ้าย") if dx else ""
+            ud = ("ล่าง" if dy > 0 else "บน") if dy else ""
+            tis = " ".join(t for t in (lr, ud) if t) or "ตรงจุดพอดี"
+            self._set_anchor_status(
+                f"📏 ห่างจุดยืน x={dx}, y={dy} px (ต้องเดินกลับทาง: {tis}) — "
+                f"เดินในเกมแล้วกดซ้ำ เช็คว่าตัวเลขวิ่งถูกทิศ", GREEN if tis != "ตรงจุดพอดี" else GRAY)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _set_anchor_status(self, text, color):
         self.after(0, lambda: self.anchor_status.configure(text=text, text_color=color))
 
-    def _correct_position(self, tol):
+    def _correct_position(self, tol, swap_lr=False, swap_ud=False):
         """เทียบแผนที่กับภาพจุดยืน ถ้าหลุดจุดให้เดิน WASD กลับ เช็คซ้ำทุกก้าวจนตรง"""
         self.walk_paused.set()               # ขอให้เดินออโต้พัก จะได้ไม่แย่งปุ่มกัน
         self._walk_at_rest.wait(timeout=3)
@@ -1014,11 +1661,14 @@ class EasyMacroApp(ctk.CTk):
                     return
                 self._set_anchor_status(f"🚶 เดินกลับจุดยืน... (ห่าง {dx},{dy} px)", ORANGE)
                 # ทิศที่พื้นหลังแผนที่เลื่อน = ทิศที่ต้องเดินกลับ (ดูคำอธิบายใน _minimap_shift)
+                # สลับแกนได้ด้วยสวิตช์เดียวกับแท็บฟาร์มมอน — เผื่อเกมกลับทิศ
                 keys = []
                 if abs(dx) > tol:
-                    keys.append("d" if dx > 0 else "a")
+                    k = "d" if dx > 0 else "a"
+                    keys.append({"a": "d", "d": "a"}[k] if swap_lr else k)
                 if abs(dy) > tol:
-                    keys.append("s" if dy > 0 else "w")
+                    k = "s" if dy > 0 else "w"
+                    keys.append({"w": "s", "s": "w"}[k] if swap_ud else k)
                 for k in keys:
                     pydirectinput.keyDown(k)
                     held.append(k)
@@ -1058,9 +1708,11 @@ class EasyMacroApp(ctk.CTk):
 
         r1 = ctk.CTkFrame(box)
         r1.pack(fill="x", pady=4)
-        ctk.CTkButton(r1, text="🗺️ ตั้งกรอบแผนที่ (ชี้ 2 มุม)", width=210,
+        ctk.CTkButton(r1, text="🔍 หาแผนที่อัตโนมัติ", width=170,
+                      command=self._auto_find_map_region).pack(side="left", padx=(12, 6), pady=8)
+        ctk.CTkButton(r1, text="🖱 ลากกรอบเอง", width=130,
                       fg_color="#444444", hover_color="#555555",
-                      command=self._pick_aim_region).pack(side="left", padx=(12, 8), pady=8)
+                      command=self._pick_aim_region).pack(side="left", padx=(0, 8))
         self.aim_region_label = ctk.CTkLabel(r1, text="", text_color="#888888")
         self.aim_region_label.pack(side="left", padx=6)
 
@@ -1071,7 +1723,22 @@ class EasyMacroApp(ctk.CTk):
                                         placeholder_text="เช่น 1,2,3 หรือ leftclick")
         self.attack_keys.insert(0, "1")
         self.attack_keys.pack(side="left")
-        ctk.CTkLabel(r2, text="พิมพ์ leftclick = คลิกซ้าย  |  ใส่หลายปุ่มคั่น , จะกดวน").pack(side="left", padx=8)
+        ctk.CTkLabel(r2, text="หลายปุ่มคั่น , กดวน | leftclick = คลิกซ้าย").pack(side="left", padx=8)
+
+        r2b = ctk.CTkFrame(box)
+        r2b.pack(fill="x", pady=4)
+        ctk.CTkLabel(r2b, text="🎯 แบบสกิล", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 8), pady=8)
+        self.skill_mode = ctk.CTkSegmentedButton(
+            r2b, values=["AOE วงกว้าง", "เล็งตัว (เม้าส์ชี้มอน)"], command=lambda _v: self._save_config())
+        self.skill_mode.set("AOE วงกว้าง")
+        self.skill_mode.pack(side="left")
+        self.aim_tune_btn = ctk.CTkButton(r2b, text="🔧 จูนเล็งใหม่", width=120,
+                                          fg_color="#444444", hover_color="#555555",
+                                          command=self._auto_tune_aim)
+        self.aim_tune_btn.pack(side="left", padx=(14, 6))
+        self.aim_cal_label = ctk.CTkLabel(r2b, text="ยังไม่จูน (จะจูนเองตอนเริ่มฟาร์ม)",
+                                          text_color="#888888")
+        self.aim_cal_label.pack(side="left", padx=4)
 
         r3 = ctk.CTkFrame(box)
         r3.pack(fill="x", pady=4)
@@ -1098,9 +1765,44 @@ class EasyMacroApp(ctk.CTk):
         self.walk_swap_lr.pack(side="left", padx=6)
         self.walk_swap_ud = ctk.CTkSwitch(r4, text="สลับบน-ล่าง", command=self._save_config)
         self.walk_swap_ud.pack(side="left", padx=6)
+        ctk.CTkLabel(r4, text="🚫 เลี่ยงจุดฟ้า(วาร์ป)", font=ctk.CTkFont(size=13)).pack(side="left", padx=(16, 4))
+        self.avoid_px = ctk.CTkEntry(r4, width=52, justify="center")
+        self.avoid_px.insert(0, "35")
+        self.avoid_px.pack(side="left")
+        ctk.CTkLabel(r4, text="px").pack(side="left", padx=4)
 
-        ctk.CTkLabel(box, text="ตั้งกรอบให้ครอบเฉพาะพื้นที่แผนที่ย่อ (ไม่รวมแถบชื่อ Channel ด้านบน)\n"
-                              "จุดสีแดง = มอน, กลางแผนที่ = ตัวเรา — เริ่มแล้วบอทจะวนหา/เดิน/ตีมอนไปเรื่อยๆ",
+        r5 = ctk.CTkFrame(box)
+        r5.pack(fill="x", pady=4)
+        ctk.CTkLabel(r5, text="🎨 ความไวจับจุดแดง", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 8), pady=8)
+        self.aim_sens = ctk.CTkSlider(r5, from_=1, to=5, number_of_steps=4, width=140,
+                                      command=self._on_aim_sens)
+        self.aim_sens.set(3)
+        self.aim_sens.pack(side="left")
+        self.aim_sens_label = ctk.CTkLabel(r5, text="3 (ปกติ)", width=86, anchor="w")
+        self.aim_sens_label.pack(side="left", padx=6)
+        self.aim_preview_btn = ctk.CTkButton(r5, text="👁 ทดสอบการมองเห็น", width=170,
+                                             fg_color="#444444", hover_color="#555555",
+                                             command=self._toggle_aim_preview)
+        self.aim_preview_btn.pack(side="right", padx=(6, 10))
+
+        r6 = ctk.CTkFrame(box)
+        r6.pack(fill="x", pady=4)
+        self.heal_on = ctk.CTkSwitch(r6, text="💚 ฮีลอัตโนมัติ: เลือดต่ำกว่า",
+                                     command=self._save_config)
+        self.heal_on.pack(side="left", padx=(12, 4), pady=8)
+        self.heal_pct = ctk.CTkEntry(r6, width=48, justify="center")
+        self.heal_pct.insert(0, "40")
+        self.heal_pct.pack(side="left")
+        ctk.CTkLabel(r6, text="% หยุดทุกอย่างกดปุ่มฮีลรัว ปุ่ม:").pack(side="left", padx=(4, 6))
+        self.heal_key = ctk.CTkEntry(r6, width=56, justify="center")
+        self.heal_key.insert(0, "9")
+        self.heal_key.pack(side="left")
+        ctk.CTkLabel(r6, text="(อ่านแถบเลือดเขียวมุมซ้ายบนของจอเกมเอง)",
+                     text_color="#888888").pack(side="left", padx=8)
+
+        ctk.CTkLabel(box, text="กด 👁 ทดสอบการมองเห็น ดูภาพสดว่าบอทจับจุดมอน/จุดวาร์ปติดไหม (ยังไม่กดปุ่มลงเกม)\n"
+                              "เล็งตัว = เดินหามอน+เม้าส์ชี้ตาม แล้วกดสกิล (ไม่คลิก) | AOE = ถึงระยะแล้วกดสกิลเลย\n"
+                              "ระบบจูนเล็งให้เองตอนเริ่มฟาร์ม และจูนต่อเนื่องระหว่างเดิน — หมุนกล้องก็ปรับตามอัตโนมัติ",
                      text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(4, 0))
 
         self.aim_status = ctk.CTkLabel(box, text="ตั้งกรอบแผนที่ + ปุ่มโจมตี แล้วกดเริ่ม", text_color=ORANGE, anchor="w")
@@ -1118,36 +1820,281 @@ class EasyMacroApp(ctk.CTk):
         x1, y1, x2, y2 = self.aim_region
         self.aim_region_label.configure(text=f"{x2 - x1}×{y2 - y1} px", text_color="#888888")
 
+    SENS_LABELS = {1: "เข้มงวดมาก", 2: "เข้มงวด", 3: "ปกติ", 4: "ไว", 5: "ไวมาก"}
+
+    def _on_aim_sens(self, value):
+        s = int(round(value))
+        self.aim_sens_label.configure(text=f"{s} ({self.SENS_LABELS[s]})")
+        self._save_config()
+
+    # ---- โหมดทดสอบการมองเห็น: โชว์ภาพสดว่าบอทเห็นจุดมอนตรงไหน โดยไม่กดปุ่มลงเกม ----
+    def _sync_preview_params(self):
+        """อ่านค่าจาก UI ในเธรดหลัก เก็บไว้ให้เธรดทดสอบใช้ (เธรดอื่นแตะ widget ตรงๆ ไม่ได้)"""
+        try:
+            reach = max(4, int(self.reach_px.get()))
+        except (ValueError, tk.TclError):
+            reach = 22
+        try:
+            avoid = max(10, int(self.avoid_px.get()))
+        except (ValueError, tk.TclError):
+            avoid = 35
+        self._pv = {"reach": reach, "avoid": avoid,
+                    "sens": int(round(self.aim_sens.get())),
+                    "swap_lr": bool(self.walk_swap_lr.get()),
+                    "swap_ud": bool(self.walk_swap_ud.get())}
+
+    def _toggle_aim_preview(self):
+        if self.aim_preview_running.is_set():
+            self.aim_preview_running.clear()   # เธรดทดสอบจะปิดหน้าต่างให้เอง
+            return
+        try:
+            import cv2   # noqa: F401
+            import numpy   # noqa: F401
+            from PIL import ImageGrab   # noqa: F401
+        except ImportError:
+            self.aim_status.configure(
+                text="⚠️ ขาดไลบรารี OpenCV — เปิดไฟล์ ติดตั้งครั้งแรก.bat อีกรอบ", text_color=RED)
+            return
+        win = ctk.CTkToplevel(self)
+        self._preview_win = win
+        win.title("👁 สิ่งที่บอทเห็นบนแผนที่")
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
+        self._preview_img_label = ctk.CTkLabel(win, text="กำลังแคปแผนที่...")
+        self._preview_img_label.pack(padx=10, pady=(10, 4))
+        self._preview_info = ctk.CTkLabel(win, text="", wraplength=400, justify="left")
+        self._preview_info.pack(anchor="w", padx=10, pady=(0, 4))
+        ctk.CTkLabel(win, text="🟡 วงเหลือง = จุดมอน   🟢 เส้นเขียว = ตัวที่จะเดินไปหา   🔵 วงฟ้า = ระยะถึงตัว\n"
+                              "🟣 วงม่วง = จุดวาร์ป+เขตห้ามเข้า   ⚪ วงขาว = สัตว์เลี้ยงเรา (ยืนนิ่งดู ~6 วิ ระบบจะจับเอง)\n"
+                              "⚠️ อย่าลากหน้าต่างนี้ทับแผนที่ในเกม",
+                     text_color="#888888", justify="left",
+                     font=ctk.CTkFont(size=11)).pack(anchor="w", padx=10, pady=(0, 8))
+        win.protocol("WM_DELETE_WINDOW", self.aim_preview_running.clear)
+        # วางหน้าต่างฝั่งตรงข้ามกับกรอบแผนที่ กันบังภาพที่บอทกำลังมอง
+        sw = self.winfo_screenwidth()
+        x = 40 if self.aim_region[0] > sw // 2 else max(40, sw - 480)
+        win.geometry(f"+{x}+80")
+        self._sync_preview_params()
+        self._pv_tracker = PetTracker()   # เริ่มจับตาสัตว์เลี้ยงใหม่ทุกครั้งที่เปิดหน้าต่างทดสอบ
+        self.aim_preview_running.set()
+        self._update_aim_preview_btn()
+        threading.Thread(target=self._aim_preview_loop, daemon=True).start()
+
+    def _update_aim_preview_btn(self):
+        if self.aim_preview_running.is_set():
+            self.aim_preview_btn.configure(text="⏹ ปิดทดสอบ", fg_color=ORANGE,
+                                           hover_color="#c78a2e")
+        else:
+            self.aim_preview_btn.configure(text="👁 ทดสอบการมองเห็น", fg_color="#444444",
+                                           hover_color="#555555")
+
+    def _preview_show(self, photo, text, color):
+        if self._preview_win and self._preview_win.winfo_exists():
+            if photo is not None:
+                self._preview_img_label.configure(image=photo, text="")
+            self._preview_info.configure(text=text, text_color=color)
+
+    def _aim_preview_loop(self):
+        from PIL import Image, ImageDraw, ImageGrab
+        import numpy as np
+        while self.aim_preview_running.is_set():
+            self.after(0, self._sync_preview_params)   # อ่านค่าล่าสุดจาก UI (สไลเดอร์/ระยะ/สวิตช์)
+            p = dict(self._pv)
+            region = list(self.aim_region)
+            photo = None
+            try:
+                img = ImageGrab.grab(bbox=tuple(region)).convert("RGB")
+                bgr = np.array(img)[:, :, ::-1].copy()
+                w, h = img.size
+                cx, cy = w / 2, h / 2
+                reach, avoid = p["reach"], p["avoid"]
+                scan = mask_ui_icons(bgr)   # ตัดไอคอน UI เหมือนตอนฟาร์มจริง
+                pdot = find_player_dot(bgr)   # ตัวเราบนแผนที่ (แมพนิ่งไม่อยู่กลางกรอบ)
+                if pdot:
+                    cx, cy = pdot
+                dots = find_red_dots(scan, sensitivity=p["sens"])
+                dots = self._pv_tracker.update(dots, cx, cy, time.time())
+                blues = find_blue_dots(scan)
+                portals = [(x - cx, y - cy) for x, y, _a in blues]
+                action, data = farm_decide(dots, portals, w, h, reach, avoid,
+                                           center=(cx, cy))
+                draw = ImageDraw.Draw(img)
+                draw.ellipse([cx - reach, cy - reach, cx + reach, cy + reach],
+                             outline=(60, 180, 255))
+                draw.line([(cx - 6, cy), (cx + 6, cy)], fill=(60, 180, 255), width=2)
+                draw.line([(cx, cy - 6), (cx, cy + 6)], fill=(60, 180, 255), width=2)
+                for mx, my, _a in dots:
+                    draw.ellipse([mx - 5, my - 5, mx + 5, my + 5],
+                                 outline=(255, 220, 0), width=2)
+                for mx, my, _a in blues:   # จุดวาร์ป + เขตห้ามเข้ารอบมัน
+                    draw.ellipse([mx - 5, my - 5, mx + 5, my + 5],
+                                 outline=(255, 0, 255), width=2)
+                    draw.ellipse([mx - avoid, my - avoid, mx + avoid, my + avoid],
+                                 outline=(160, 0, 160))
+                pet = self._pv_tracker.pet
+                if pet:   # สัตว์เลี้ยงเก็บของที่ตัดออกจากเป้าแล้ว — วงขาว
+                    draw.ellipse([pet[0] - 7, pet[1] - 7, pet[0] + 7, pet[1] + 7],
+                                 outline=(255, 255, 255), width=2)
+                base = f"เจอมอน {len(dots)} จุด" + (f" | วาร์ป {len(blues)}" if blues else "") \
+                       + (" | 🐾 ตัดสัตว์เลี้ยงออกแล้ว (วงขาว)" if pet else "")
+                if not minimap_visible(bgr):
+                    text, color = ("🗺 กรอบนี้มองไม่เห็นแผนที่ย่อ (ไม่เจอไอคอนปุ่มแผนที่) — "
+                                   "เปิดเกมให้เห็นแผนที่ หรือกดหาแผนที่อัตโนมัติใหม่"), RED
+                elif action == "idle":
+                    text, color = ("ไม่เจอจุดแดงบนแผนที่ — ลองเลื่อนความไวจับสีขึ้น "
+                                   "หรือเช็คว่ากรอบครอบแผนที่พอดี"), ORANGE
+                elif action == "blocked":
+                    text, color = f"{base} — 🚫 มอนทุกตัวติดจุดวาร์ป บอทจะไม่เข้าไป", ORANGE
+                elif action == "flee":
+                    keys = dirs_to_keys(data, p["swap_lr"], p["swap_ud"])
+                    text, color = (f"{base} — ⚠️ ใกล้จุดวาร์ปเกินไป "
+                                   f"บอทจะถอยปุ่ม: {' '.join(sorted(keys)).upper()}"), ORANGE
+                else:
+                    tgt, dist = (data[0], data[1]) if action == "attack" else (data[1], data[2])
+                    draw.line([(cx, cy), (tgt[0], tgt[1])], fill=(0, 230, 90), width=2)
+                    if action == "attack":
+                        text, color = f"{base} | ใกล้สุด {dist:.0f}px — ⚔️ ถึงระยะตีแล้ว", GREEN
+                    else:
+                        keys = dirs_to_keys(data[0], p["swap_lr"], p["swap_ud"])
+                        text, color = (f"{base} | ใกล้สุด {dist:.0f}px | "
+                                       f"จะเดินปุ่ม: {' '.join(sorted(keys)).upper()}"), GREEN
+                if max(img.size) <= 320:   # แผนที่เล็ก ขยาย 2 เท่าให้เห็นชัด
+                    img = img.resize((w * 2, h * 2), Image.NEAREST)
+                photo = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+                self._preview_photo = photo   # กัน garbage collect ระหว่างแสดง
+            except Exception as e:
+                text, color = f"⚠️ แคปหน้าจอไม่ได้: {str(e) or type(e).__name__}", RED
+            self.after(0, self._preview_show, photo, text, color)
+            time.sleep(0.25)
+        def close():
+            if self._preview_win and self._preview_win.winfo_exists():
+                self._preview_win.destroy()
+            self._preview_win = None
+            self._update_aim_preview_btn()
+        self.after(0, close)
+
     def _load_monsters(self):
         pass   # โหมดฟาร์มใช้จุดแดงบนแผนที่ ไม่ต้องโหลดภาพมอนแล้ว
+
+    # ---- ตั้งกรอบแผนที่: ลากคลุมครั้งเดียว (แบบเครื่องมือแคปหน้าจอ) หรือหาอัตโนมัติ ----
+    def _select_region_overlay(self, on_done):
+        """เปิดม่านทึบบางๆ ทั้งจอ ให้ลากเม้าส์คลุมกรอบครั้งเดียวแล้วปล่อย — ง่ายกว่าชี้ 2 มุม
+        เสร็จแล้วเรียก on_done([x1,y1,x2,y2]) หรือ on_done(None) ถ้ายกเลิก"""
+        ov = tk.Toplevel(self)
+        ov.overrideredirect(True)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        ov.geometry(f"{sw}x{sh}+0+0")
+        ov.attributes("-topmost", True)
+        ov.attributes("-alpha", 0.30)
+        cv = tk.Canvas(ov, bg="black", highlightthickness=0, cursor="crosshair")
+        cv.pack(fill="both", expand=True)
+        cv.create_text(sw // 2, 70, fill="white", font=("Segoe UI", 20, "bold"),
+                       text="🖱 ลากเม้าส์คลุมแผนที่ย่อในเกม แล้วปล่อย   (คลิกขวา หรือ Esc = ยกเลิก)")
+        state = {"p": None, "rect": None}
+
+        def finish(region):
+            ov.destroy()
+            on_done(region)
+
+        def press(e):
+            state["p"] = (e.x_root, e.y_root)
+
+        def drag(e):
+            if state["p"] is None:
+                return
+            if state["rect"]:
+                cv.delete(state["rect"])
+            state["rect"] = cv.create_rectangle(state["p"][0], state["p"][1],
+                                                e.x_root, e.y_root,
+                                                outline="#2fa572", width=3)
+
+        def release(e):
+            if state["p"] is None:
+                return finish(None)
+            x1, x2 = sorted((state["p"][0], e.x_root))
+            y1, y2 = sorted((state["p"][1], e.y_root))
+            finish([x1, y1, x2, y2])
+
+        cv.bind("<ButtonPress-1>", press)
+        cv.bind("<B1-Motion>", drag)
+        cv.bind("<ButtonRelease-1>", release)
+        cv.bind("<ButtonPress-3>", lambda e: finish(None))
+        ov.bind("<Escape>", lambda e: finish(None))
+        ov.focus_force()
+
+    # ไอคอนแผนที่อยู่ตรงไหนของกรอบแผนที่ + ขนาดกรอบ (วัดจากเกมจริงบนเครื่องนี้)
+    MAP_ICON_TO_REGION = (207, 90, 277, 112)   # (offset x, offset y, กว้าง, สูง)
+
+    def _auto_find_map_region(self):
+        """หาแผนที่ย่อบนจอให้อัตโนมัติ: สแกนหาไอคอนปุ่มแผนที่สีฟ้า แล้วคำนวณกรอบจากมัน
+        ตั้งให้ทั้งฟาร์มมอนและเฝ้าจุดยืนพร้อมกัน เสร็จแล้วเปิดหน้าต่างทดสอบให้ดูเลย"""
+        try:
+            import cv2   # noqa: F401
+            import numpy as np
+            from PIL import ImageGrab
+        except ImportError:
+            self.aim_status.configure(
+                text="⚠️ ขาดไลบรารี OpenCV — เปิดไฟล์ ติดตั้งครั้งแรก.bat อีกรอบ", text_color=RED)
+            return
+        self.aim_status.configure(text="🔍 กำลังสแกนหาแผนที่บนจอ...", text_color=ORANGE)
+        self._focus_game_window()
+
+        def work():
+            time.sleep(0.5)   # รอหน้าต่างเกมขึ้นมาหน้าสุดก่อนแคป
+            try:
+                img = ImageGrab.grab()
+                bgr = np.array(img)[:, :, ::-1].copy()
+            except Exception as e:
+                self.after(0, lambda: self.aim_status.configure(
+                    text=f"⚠️ แคปหน้าจอไม่ได้: {e}", text_color=RED))
+                return
+            half = bgr.shape[1] // 2   # แผนที่อยู่ฝั่งขวาของจอเสมอ — สแกนครึ่งขวาพอ
+            hit = find_map_icon(bgr[:, half:])
+            self.after(0, self._apply_auto_region,
+                       (hit[0] + half, hit[1]) if hit else None,
+                       bgr.shape[1], bgr.shape[0])
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_auto_region(self, icon_pos, sw, sh):
+        if icon_pos is None:
+            self.aim_status.configure(
+                text="⚠️ หาไอคอนแผนที่ไม่เจอ — เปิดเกมให้เห็นแผนที่ หรือใช้ 🖱 ลากกรอบเอง",
+                text_color=ORANGE)
+            return
+        ox, oy, w, h = self.MAP_ICON_TO_REGION
+        x1 = max(0, min(int(icon_pos[0]) - ox, sw - w))
+        y1 = max(0, min(int(icon_pos[1]) - oy, sh - h))
+        self.aim_region = [x1, y1, x1 + w, y1 + h]
+        self.anchor_region = list(self.aim_region)   # จุดยืนใช้แผนที่เดียวกัน
+        self._anchor_img = None
+        self._save_config()
+        self._refresh_aim_region_label()
+        self._refresh_anchor_region_label()
+        self.aim_status.configure(text=f"✅ เจอแผนที่แล้วที่ ({x1},{y1}) — เช็คในหน้าต่างทดสอบได้เลย",
+                                  text_color=GREEN)
+        self.anchor_status.configure(text="✅ ตั้งกรอบแผนที่ให้แล้ว (จากปุ่มหาอัตโนมัติ)",
+                                     text_color=GREEN)
+        if not self.aim_preview_running.is_set():
+            self._toggle_aim_preview()
 
     def _pick_aim_region(self):
         if self.aim_running.is_set():
             return
 
-        def countdown(n, step, p1=None):
-            which = "ซ้ายบน" if step == 1 else "ขวาล่าง"
-            if n > 0:
-                self.aim_status.configure(text=f"👉 เอาเม้าส์ชี้มุม{which}ของแผนที่ย่อ... {n}",
+        def done(region):
+            if not region or region[2] - region[0] < 60 or region[3] - region[1] < 60:
+                self.aim_status.configure(text="⚠️ ยกเลิก/กรอบเล็กไป (ต้องกว้างเกิน 60px) ลองใหม่",
                                           text_color=ORANGE)
-                self.after(1000, countdown, n - 1, step, p1)
                 return
-            x, y = self.mouse_ctl.position
-            if step == 1:
-                countdown(3, 2, (int(x), int(y)))
-                return
-            x1, x2 = sorted((p1[0], int(x)))
-            y1, y2 = sorted((p1[1], int(y)))
-            if x2 - x1 < 60 or y2 - y1 < 60:
-                self.aim_status.configure(text="⚠️ กรอบเล็กไป ลองใหม่", text_color=ORANGE)
-                return
-            self.aim_region = [x1, y1, x2, y2]
+            self.aim_region = region
             self._save_config()
             self._refresh_aim_region_label()
             self.aim_status.configure(
-                text=f"✅ ตั้งกรอบแผนที่แล้ว {x2 - x1}×{y2 - y1} px", text_color=GREEN)
+                text=f"✅ ตั้งกรอบแผนที่แล้ว {region[2] - region[0]}×{region[3] - region[1]} px",
+                text_color=GREEN)
 
-        countdown(3, 1)
+        self._select_region_overlay(done)
 
     def toggle_aim(self):
         if self.aim_running.is_set():
@@ -1176,38 +2123,320 @@ class EasyMacroApp(ctk.CTk):
                 reach = max(4, int(self.reach_px.get()))
             except ValueError:
                 reach = 22
+            try:
+                avoid = max(10, int(self.avoid_px.get()))
+            except ValueError:
+                avoid = 35
+            # ดึงหน้าต่างเกมขึ้นมาโฟกัสก่อน — ปุ่ม WASD/โจมตีลงเกมแน่ๆ ไม่หลุดไปโปรแกรมอื่น
+            hwnd = self._focus_game_window()
+            if hwnd:
+                self.aim_status.configure(text="🎯 ดึงหน้าต่างเกมขึ้นมาแล้ว — เริ่มฟาร์ม",
+                                          text_color=GREEN)
+            try:
+                heal_pct = min(90, max(5, int(self.heal_pct.get())))
+            except ValueError:
+                heal_pct = 40
+            heal_key = self.heal_key.get().strip().lower()
             cfg = {"keys": keys, "atk_secs": atk_secs, "step_secs": step_secs,
                    "reach": reach, "region": list(self.aim_region),
+                   "sens": int(round(self.aim_sens.get())),
+                   "avoid": avoid, "hwnd": hwnd,
+                   "heal_on": bool(self.heal_on.get()) and bool(heal_key),
+                   "heal_pct": heal_pct, "heal_key": heal_key,
+                   "cal": self._aim_cal,   # ใช้ dict เดียวกัน — จูนต่อเนื่องระหว่างเดินอัปเดตถึงกัน
+                   "aim_mode": self.skill_mode.get().startswith("เล็งตัว"),
                    "swap_lr": bool(self.walk_swap_lr.get()),
                    "swap_ud": bool(self.walk_swap_ud.get())}
+            if cfg["aim_mode"] and not cfg["cal"]:
+                self.aim_status.configure(
+                    text="💡 ยังไม่จูนเล็ง — ใช้ค่าประมาณไปก่อน กด 🔧 จูนเล็งอัตโนมัติ จะแม่นขึ้นมาก",
+                    text_color=ORANGE)
+            self._pet_tracker = PetTracker()   # เริ่มจับตาสัตว์เลี้ยงใหม่ทุกรอบฟาร์ม
             self.aim_running.set()
             threading.Thread(target=self._farm_loop, args=(cfg,), daemon=True).start()
         self._update_aim_ui()
 
+    # ---- จูนเล็งอัตโนมัติ: เดินสั้นๆ แล้ววัดอัตราส่วนแผนที่->จอเอง ----
+    def _auto_tune_aim(self):
+        if self.aim_running.is_set() or self._tuning:
+            return
+        try:
+            import numpy   # noqa: F401
+            from PIL import ImageGrab   # noqa: F401
+        except ImportError:
+            self.aim_status.configure(
+                text="⚠️ ขาดไลบรารี pillow/numpy — เปิดไฟล์ ติดตั้งครั้งแรก.bat อีกรอบ",
+                text_color=RED)
+            return
+        hwnd = self._focus_game_window()
+        center = window_center(hwnd) if hwnd else None
+        if center is None:
+            center = (self.winfo_screenwidth() // 2, self.winfo_screenheight() // 2)
+        self._tuning = True
+        self.aim_tune_btn.configure(state="disabled", text="🔧 กำลังจูน...")
+        self.aim_status.configure(
+            text="🔧 เริ่มจูนเล็ง — ตัวละครจะเดินสั้นๆ 4 ครั้ง อย่าแตะเม้าส์/คีย์บอร์ดสักครู่",
+            text_color=ORANGE)
+        region = list(self.aim_region)
+
+        def work():
+            time.sleep(0.6)
+            cal, err = None, None
+            try:
+                cal = calibrate_aim_scale(
+                    region, center, lambda s: self._set_aim_status("🔧 " + s, ORANGE),
+                    hwnd=hwnd)
+            except Exception as e:
+                err = str(e) or type(e).__name__
+            self.after(0, self._tune_done, cal, err)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _tune_done(self, cal, err):
+        self._tuning = False
+        self.aim_tune_btn.configure(state="normal", text="🔧 จูนเล็งอัตโนมัติ")
+        if cal is None:
+            msg = "⚠️ จูนไม่สำเร็จ" + (f" ({err})" if err else "") + \
+                  " — พาตัวละครไปยืนที่โล่งๆ ไม่ติดกำแพง แล้วกดจูนใหม่"
+            self.aim_status.configure(text=msg, text_color=RED)
+            return
+        self._aim_cal = cal
+        self._save_config()
+        self._refresh_cal_label()
+        self.aim_status.configure(
+            text=f"✅ จูนเล็งสำเร็จ — {self._cal_text(cal)} เล็งแม่นขึ้นแล้ว", text_color=GREEN)
+
+    @staticmethod
+    def _cal_text(cal):
+        import math
+        ang = math.degrees(math.atan2(cal["m01"], cal["m00"]))
+        return f"ซูม ×{cal.get('k', 0):.1f} แผนที่เอียง {ang:+.0f}°"
+
+    def _refresh_cal_label(self):
+        if self._aim_cal:
+            self.aim_cal_label.configure(text=f"จูนแล้ว ✓  {self._cal_text(self._aim_cal)}",
+                                         text_color=GREEN)
+        else:
+            self.aim_cal_label.configure(text="ยังไม่จูน (จะจูนเองตอนเริ่มฟาร์ม)",
+                                         text_color="#888888")
+
+    def _focus_game_window(self):
+        """หาหน้าต่างเกมตามชื่อที่ตั้งไว้ ดึงขึ้นมาโฟกัส — คืน hwnd (None = ไม่เจอ)"""
+        title = self.bg_title.get().strip()
+        if not title:
+            return None
+        wins = find_game_windows(title)
+        if not wins:
+            return None
+        focus_window(wins[0][0])
+        return wins[0][0]
+
     def _set_aim_status(self, text, color):
         self.after(0, lambda: self.aim_status.configure(text=text, text_color=color))
 
-    def _farm_attack(self, keys, secs):
-        """โจมตีมอนที่อยู่ตรงหน้า: กดปุ่ม/คลิกที่ตั้งไว้วนๆ ตามเวลาที่กำหนด"""
-        deadline = time.time() + secs
+    def _passive_axis_update(self, cal, key_dir, g0, g1, p0=None, p1=None):
+        """จูนทิศเล็งต่อเนื่องจากการเดินจริงระหว่างฟาร์ม — ไม่ต้องกดปุ่มจูนอีก
+
+        ระหว่างเดินหามอน บอทเดินทีละแกนอยู่แล้ว เทียบแผนที่ก่อน-หลังก้าวได้ทิศจริง
+        ของแกนนั้นสดๆ แล้วค่อยๆ ปรับเมทริกซ์ตาม (EMA) — ผู้ใช้หมุนกล้อง แผนที่เอียงใหม่
+        ค่าจูนก็ไหลตามเองภายในไม่กี่ก้าว
+        p0, p1 = ตำแหน่งวงผู้เล่นก่อน-หลังก้าว (ถ้าเห็น) — แมพแบบแผนที่นิ่งพื้นหลัง
+        ไม่เลื่อน ต้องวัดจากวงผู้เล่นแทน"""
+        move = None
+        if p0 is not None and p1 is not None:
+            ddx, ddy = p1[0] - p0[0], p1[1] - p0[1]
+            if (ddx * ddx + ddy * ddy) ** 0.5 >= 3:
+                move = (ddx, ddy)   # วงผู้เล่นเลื่อน = ทิศที่ตัวเราขยับตรงๆ
+        if move is None:
+            try:
+                dx, dy = _minimap_shift(g0, g1)
+            except Exception:
+                return
+            if (dx * dx + dy * dy) ** 0.5 < 3:
+                return   # ก้าวนี้แทบไม่ขยับ (ติดกำแพง?) — อย่าเอามาจูน
+            # ทิศที่ตัวเราขยับ = ลบของทิศที่พื้นหลังแผนที่เลื่อน
+            move = (-dx, -dy)
+        dx, dy = move
+        n = (dx * dx + dy * dy) ** 0.5
+        # ฝั่งลบของแกน (ซ้าย/บน) กลับเครื่องหมายให้เป็นทิศของฝั่งบวกก่อนจูน
+        sx, sy = dx / n, dy / n
+        if key_dir in ("left", "up"):
+            sx, sy = -sx, -sy
+        row = ("m00", "m01") if _axis_of(key_dir) == "x" else ("m10", "m11")
+        other = ("m10", "m11") if row == ("m00", "m01") else ("m00", "m01")
+        ox, oy = cal[row[0]], cal[row[1]]
+        mag = (ox * ox + oy * oy) ** 0.5 or 6.0
+        bx = 0.7 * (ox / mag) + 0.3 * sx
+        by = 0.7 * (oy / mag) + 0.3 * sy
+        bn = (bx * bx + by * by) ** 0.5
+        if bn < 1e-6:
+            return
+        # กันเมทริกซ์เสื่อม: แกนแผนที่จริงตั้งฉากกันเสมอ — ถ้าการวัดนี้จะดันสองแกน
+        # ลู่เข้าหากัน (เช่น วัดตอนโดนผลัก/ไถลตามกำแพง) ให้ทิ้งการวัดนี้ไปเลย
+        o2x, o2y = cal[other[0]], cal[other[1]]
+        om = (o2x * o2x + o2y * o2y) ** 0.5
+        if om > 1e-6 and abs((bx / bn) * (o2x / om) + (by / bn) * (o2y / om)) > 0.45:
+            return
+        cal[row[0]] = round(mag * bx / bn, 3)
+        cal[row[1]] = round(mag * by / bn, 3)
+
+    def _aim_screen_point(self, cfg, center, ax, ay):
+        """แปลง offset บนแผนที่ (ax, ay จากกลางแผนที่) เป็นพิกัดจอที่เม้าส์ควรชี้"""
+        cal = cfg["cal"]
+        if cal:
+            # เมทริกซ์จากการจูนอัตโนมัติ — รวมทั้งการหมุนของแผนที่และซูมในตัว
+            px = center[0] + ax * cal["m00"] + ay * cal["m01"]
+            py = center[1] + ax * cal["m10"] + ay * cal["m11"]
+        else:
+            # ยังไม่จูน — ใช้ค่าประมาณ 8 px จอ/1 px แผนที่ + สวิตช์สลับแกนของผู้ใช้
+            if cfg["swap_lr"]:
+                ax = -ax
+            if cfg["swap_ud"]:
+                ay = -ay
+            px = center[0] + ax * 8.0
+            py = center[1] + ay * 8.0
+        # ตำแหน่งที่ฉายได้คือ 'เท้า' ของมอนบนพื้น — เล็งสูงขึ้นนิดให้ชี้กลางลำตัว
+        return px, py - 30
+
+    def _press_attack_key(self, k):
+        try:
+            if k in ("leftclick", "left", "click"):
+                self.mouse_ctl.click(Button.left)
+            elif k in ("rightclick", "right"):
+                self.mouse_ctl.click(Button.right)
+            else:
+                pydirectinput.press(k)
+        except Exception:
+            pass
+
+    def _farm_attack(self, cfg):
+        """โจมตีมอนที่อยู่ตรงหน้า: กดปุ่ม/คลิกที่ตั้งไว้วนๆ ตามเวลาที่กำหนด
+        แบบเล็งตัว = ล็อคเป้าแล้วเม้าส์เล็งตามมอนต่อเนื่อง | แบบ AOE = กดเฉยๆ"""
+        if cfg["aim_mode"]:
+            self._farm_attack_aimed(cfg)
+            return
+        deadline = time.time() + cfg["atk_secs"]
+        keys = cfg["keys"]
         i = 0
         while self.aim_running.is_set() and time.time() < deadline:
-            k = keys[i % len(keys)]
-            try:
-                if k in ("leftclick", "left", "click"):
-                    self.mouse_ctl.click(Button.left)
-                elif k in ("rightclick", "right"):
-                    self.mouse_ctl.click(Button.right)
-                else:
-                    pydirectinput.press(k)
-            except Exception:
-                pass
+            self._press_attack_key(keys[i % len(keys)])
             i += 1
-            self._sleep_unless_stopped(self.aim_running, 0.35)
+            # เว้นจังหวะแบบสุ่มเล็กน้อย — จังหวะเป๊ะเกินไปมักชนรอบรับคำสั่งของเกมเอง
+            self._sleep_unless_stopped(self.aim_running, 0.22 + random.random() * 0.1)
+
+    def _heal_burst(self, cfg, hp_region, hp_peak):
+        """เลือดต่ำ — พักเดิน/ตีทุกอย่าง กดปุ่มฮีลรัวจนเลือดพ้นเขตปลอดภัย (หรือครบ 8 วิ)
+
+        เติมเกินเส้นอันตรายพอสมควรค่อยกลับไปฟาร์ม (hysteresis) — ไม่งั้นเลือดแกว่ง
+        แถวเส้นพอดี บอทจะสลับฮีล/ตีถี่ยิกไม่เป็นอันทำอะไร"""
+        safe = min(95.0, cfg["heal_pct"] + 25.0)
+        t0 = time.time()
+        while self.aim_running.is_set() and time.time() - t0 < 8:
+            self._press_attack_key(cfg["heal_key"])
+            try:
+                pct = hp_green_width(grab_bgr(hp_region)) / hp_peak * 100
+            except Exception:
+                break
+            self._set_aim_status(
+                f"💚 เลือด {pct:.0f}% — กดฮีล ({cfg['heal_key'].upper()}) รัว...", ORANGE)
+            if pct >= safe:
+                break
+            self._sleep_unless_stopped(self.aim_running, 0.25)
+
+    # ค่าจูนระบบเล็งตัว
+    AIM_HZ = 0.05        # รอบเล็ง (วินาที) ~20 ครั้ง/วิ — เม้าส์เกาะติดมอนที่กำลังวิ่ง
+    AIM_SEARCH = 34      # ครึ่งกว้างหน้าต่างค้นหารอบเป้าเดิม (แคปจอเล็กลง = เร็วขึ้นมาก)
+    AIM_LEAD = 0.09      # วินาทีที่เล็งดักหน้ามอน (ชดเชยเวลาแคปจอ+ขยับเม้าส์)
+    AIM_LOST_SECS = 0.5  # เป้าหายนานเกินนี้ = มอนตายแล้ว เลิกตี
+
+    def _farm_attack_aimed(self, cfg):
+        """โหมดเล็งตัว: ล็อคเป้ามอนตัวเดิม เล็งเม้าส์ตาม ~20 ครั้ง/วิ พร้อมเล็งดักหน้า
+        มอนที่กำลังวิ่ง แล้วกดสกิลตามรอบของมันโดยไม่หยุดเล็ง — แม่นและไวสุดที่ทำได้
+
+        เทคนิคความเร็ว: หลังล็อคเป้าแล้ว แคปเฉพาะสี่เหลี่ยมเล็กรอบเป้าเดิมแทนทั้งแผนที่
+        เทคนิคความแม่น: เกาะเป้าเดิม (กันสลับตัว), เฉลี่ยความเร็วเป้าแบบ EMA (กันสั่น),
+        smooth ตำแหน่งเม้าส์ เพราะ 1px บนแผนที่ = หลาย px บนจอ
+        """
+        region = cfg["region"]
+        rx1, ry1 = region[0], region[1]
+        rw, rh = region[2] - rx1, region[3] - ry1
+        # ตัวเราบนแผนที่ — ระหว่างตีเรายืนกับที่ หาครั้งเดียวตอนเริ่มพอ
+        pdot = find_player_dot(grab_bgr(region))
+        cx, cy = pdot if pdot else (rw / 2, rh / 2)
+        center = window_center(cfg["hwnd"]) if cfg["hwnd"] else None
+        if center is None:
+            center = (self.winfo_screenwidth() // 2, self.winfo_screenheight() // 2)
+        deadline = time.time() + cfg["atk_secs"]
+        keys = cfg["keys"]
+        next_press = 0.0
+        i = 0
+        tgt = None            # ตำแหน่งเป้าล่าสุด (พิกัดในกรอบแผนที่)
+        vel = (0.0, 0.0)      # ความเร็วเป้า px/วิ (เฉลี่ยแบบ EMA กันกระตุก)
+        last_t = None
+        lost_since = None
+        sm = None             # ตำแหน่งเม้าส์บนจอแบบ smooth แล้ว
+        while self.aim_running.is_set() and time.time() < deadline:
+            t0 = time.time()
+            # แคปแคบๆ รอบเป้าเดิมถ้ามี (เร็วกว่าแคปทั้งแผนที่หลายเท่า)
+            if tgt is not None:
+                sx1 = max(0, int(tgt[0]) - self.AIM_SEARCH)
+                sy1 = max(0, int(tgt[1]) - self.AIM_SEARCH)
+                sx2 = min(rw, int(tgt[0]) + self.AIM_SEARCH)
+                sy2 = min(rh, int(tgt[1]) + self.AIM_SEARCH)
+                bbox = [rx1 + sx1, ry1 + sy1, rx1 + sx2, ry1 + sy2]
+                off = (sx1, sy1)
+            else:
+                bbox = list(region)
+                off = (0, 0)
+            try:
+                found = find_red_dots(mask_ui_icons(grab_bgr(bbox)),
+                                      sensitivity=cfg["sens"], center_ignore=0)
+            except Exception:
+                found = []
+            # แปลงกลับเป็นพิกัดเต็มกรอบ + ตัดไอคอนตัวเรากลางแผนที่ทิ้ง
+            dots = [(x + off[0], y + off[1], a) for x, y, a in found
+                    if abs(x + off[0] - cx) > 9 or abs(y + off[1] - cy) > 9]
+            # ตัดสัตว์เลี้ยงตามตำแหน่งที่จับตาไว้ (ภาพนี้เป็นแค่ส่วนเล็กๆ ไม่พออัปเดตสถานะ)
+            dots = self._pet_tracker.filter(dots)
+            now = time.time()
+            pick = pick_target(dots, tgt, cx, cy, cfg["reach"], self.AIM_SEARCH)
+            if pick is None:
+                if lost_since is None:
+                    lost_since = now
+                elif now - lost_since > self.AIM_LOST_SECS:
+                    return   # มอนตาย/หลุดระยะ — กลับไปหาตัวใหม่ ไม่กดสกิลทิ้งเปล่า
+            else:
+                lost_since = None
+                if tgt is not None and last_t and now > last_t:
+                    dt = now - last_t
+                    vel = (0.5 * vel[0] + 0.5 * (pick[0] - tgt[0]) / dt,
+                           0.5 * vel[1] + 0.5 * (pick[1] - tgt[1]) / dt)
+                tgt = (pick[0], pick[1])
+                last_t = now
+            if tgt is not None:
+                # เล็งดักหน้าตามความเร็วมอน (จำกัดระยะดัก กันเผลอเล็งเลยตัว)
+                lx = max(-6.0, min(6.0, vel[0] * self.AIM_LEAD))
+                ly = max(-6.0, min(6.0, vel[1] * self.AIM_LEAD))
+                ax, ay = tgt[0] + lx - cx, tgt[1] + ly - cy
+                px, py = self._aim_screen_point(cfg, center, ax, ay)
+                sm = (px, py) if sm is None else (0.3 * sm[0] + 0.7 * px,
+                                                  0.3 * sm[1] + 0.7 * py)
+                self.mouse_ctl.position = (int(round(sm[0])), int(round(sm[1])))
+                # กดสกิลตามรอบของมัน — เม้าส์ชี้เป้าค้างอยู่แล้ว ไม่ต้องรอเล็งใหม่
+                if now >= next_press:
+                    self._press_attack_key(keys[i % len(keys)])
+                    i += 1
+                    next_press = now + 0.22 + random.random() * 0.1
+            elapsed = time.time() - t0
+            self._sleep_unless_stopped(self.aim_running,
+                                       max(0.01, self.AIM_HZ - elapsed))
 
     def _farm_loop(self, cfg):
         region = cfg["region"]
         rw, rh = region[2] - region[0], region[3] - region[1]
+        center = window_center(cfg["hwnd"]) if cfg["hwnd"] else None
+        if center is None:
+            center = (self.winfo_screenwidth() // 2, self.winfo_screenheight() // 2)
         held = []
 
         def release():
@@ -1218,56 +2447,294 @@ class EasyMacroApp(ctk.CTk):
                     pass
             held.clear()
 
+        def hold_keys(want):
+            # ปล่อยปุ่มที่ไม่ใช้ทิศนี้แล้ว กดปุ่มทิศใหม่ค้างไว้
+            for k in list(held):
+                if k not in want:
+                    try:
+                        pydirectinput.keyUp(k)
+                    except Exception:
+                        pass
+                    held.remove(k)
+            for k in want:
+                if k not in held:
+                    try:
+                        pydirectinput.keyDown(k)
+                    except Exception:
+                        pass
+                    held.append(k)
+
+        # สถานะตามหลักบอทที่ดี: วัดผลทุกการกระทำจากจอจริง — เดินแล้วต้องรู้ว่าขยับจริงไหม
+        # เป้าที่เอาชนะไม่ได้ต้องข้าม ไม่ใช่กดปุ่มวนไปเรื่อยๆ โดยไม่ดูผล
+        axis_key = None    # ทิศ (up/down/left/right) ที่กำลังเดินวัดจูนอยู่
+        axis_gray = None   # ภาพแผนที่ตอนเริ่มช่วงวัดแกนนี้
+        axis_pc = None     # ตำแหน่งวงผู้เล่นตอนเริ่มช่วงวัดแกนนี้ (ถ้าเห็น)
+        axis_t0 = 0.0
+        prog_gray = None   # ภาพแผนที่ไว้เช็คว่าเดินแล้ว "ขยับจริง" ไหม (จับติดกำแพง)
+        prog_pc = None     # ตำแหน่งวงผู้เล่นคู่กับ prog_gray (แมพนิ่งพื้นหลังไม่เลื่อน)
+        prog_t = 0.0
+        stuck_n = 0
+        blacklist = []     # [(x, y, หมดอายุ)] มอนที่เดินไม่ถึง/ตีไม่ตาย — ข้ามชั่วคราว
+        atk_pos = None     # ตำแหน่งมอนที่กำลังตี + นับรอบ ไว้จับ 'ตีเท่าไหร่ก็ไม่ตาย'
+        atk_rounds = 0
+        pd_last = None     # ตำแหน่งวงผู้เล่นล่าสุดที่เห็น (วงโดนจุดมอนทับได้ชั่วคราว)
+        pd_last_t = 0.0
+        hp_region = None   # กรอบแถบเลือดเขียวมุมซ้ายบน (หาอัตโนมัติตอนเริ่ม/หลุด)
+        hp_next_find = 0.0
+        hp_peak = 1        # ความกว้างเขียวมากสุดที่เคยเห็น = เลือดเต็ม (ไว้คิด %)
+        idle_t = None      # เวลาเริ่มไม่เจอมอน — ยืนรอสั้นๆ ก่อนออกเดินลาดตระเวน
+        roam_dir = None    # ทิศลาดตระเวนหามอนปัจจุบัน (up/down/left/right)
+        roam_until = 0.0   # เดินทิศนี้ถึงเมื่อไหร่ค่อยสุ่มทิศใหม่
+        roam_gray = None   # ภาพแผนที่ไว้จับติดกำแพงระหว่างลาดตระเวน
+        roam_pc = None     # ตำแหน่งวงผู้เล่นคู่กับ roam_gray
+        roam_t = 0.0
+
+        def unstick(cur_keys):
+            """ติดสิ่งกีดขวาง: ถอยสวนทางเดิม + สไลด์ข้างแบบสุ่ม ให้หลุดจากมุมอับ"""
+            release()
+            back = {"w": "s", "s": "w", "a": "d", "d": "a"}.get(
+                next(iter(cur_keys), ""), "s")
+            side = random.choice(("a", "d") if back in ("w", "s") else ("w", "s"))
+            for k, dur in ((back, 0.35), (side, 0.55)):
+                if not self.aim_running.is_set():
+                    return
+                try:
+                    pydirectinput.keyDown(k)
+                    self._sleep_unless_stopped(self.aim_running, dur)
+                finally:
+                    try:
+                        pydirectinput.keyUp(k)
+                    except Exception:
+                        pass
+
         try:
+            # เผื่อเวลาให้ Windows สลับโฟกัสไปหน้าต่างเกมก่อน ค่อยเริ่มกดปุ่ม
+            self._sleep_unless_stopped(self.aim_running, 0.4)
+            if cfg["cal"] and not cal_is_valid(cfg["cal"]):
+                # ค่าจูนเก่าเสื่อมสภาพ (สองแกนลู่เข้าหากัน) — ทิ้งแล้วจูนใหม่เลย
+                cfg["cal"] = None
+                self._aim_cal = None
+            # ยังไม่เคยจูนทิศเดิน/เล็ง — จูนอัตโนมัติให้เลยก่อนเริ่ม (เดินสั้นๆ 4 ครั้ง)
+            if not cfg["cal"] and self.aim_running.is_set():
+                self._set_aim_status("🔧 จูนเล็งอัตโนมัติก่อนเริ่มฟาร์ม...", ORANGE)
+                try:
+                    cal = calibrate_aim_scale(
+                        region, center, lambda s: self._set_aim_status("🔧 " + s, ORANGE),
+                        hwnd=cfg["hwnd"], stop=self.aim_running.is_set)
+                except Exception:
+                    cal = None
+                if not cal:
+                    # จูนไม่ได้ — ตั้งค่าเริ่มจากสวิตช์สลับแกนไปก่อน แล้วให้ระบบจูน
+                    # ต่อเนื่องระหว่างเดินปรับทิศให้เข้าที่เองภายในไม่กี่ก้าว
+                    cal = {"m00": -8.0 if cfg["swap_lr"] else 8.0, "m01": 0.0,
+                           "m10": 0.0, "m11": -8.0 if cfg["swap_ud"] else 8.0, "k": 8.0}
+                    self._set_aim_status(
+                        "⚠️ จูนก่อนเริ่มไม่ได้ (ติดกำแพง?) — จะค่อยๆ จูนเองระหว่างเดินหามอน",
+                        ORANGE)
+                cfg["cal"] = cal
+                self._aim_cal = cal
+                self.after(0, self._save_config)
+                self.after(0, self._refresh_cal_label)
             while self.aim_running.is_set():
-                dots = find_red_dots(grab_bgr(region))
-                if not dots:
+                frame = grab_bgr(region)
+                now = time.time()
+                if not minimap_visible(frame):
+                    # หลุดจากเกม/แผนที่ถูกปิด/มีหน้าต่างบัง — หยุดกดปุ่มทันที รอเห็นอีกครั้ง
                     release()
-                    self._set_aim_status("👀 ไม่เจอมอนบนแผนที่ — รอมอนเกิด/ลองเดินหา...", ORANGE)
+                    prog_gray = None
+                    idle_t = roam_dir = roam_gray = roam_pc = None
+                    axis_key = axis_gray = axis_pc = None
+                    self._set_aim_status(
+                        "🗺 มองไม่เห็นแผนที่ย่อในกรอบ — หลุดจากเกม/แผนที่ถูกปิด? หยุดรอจนกว่าจะเห็น...", RED)
+                    self._sleep_unless_stopped(self.aim_running, 1.0)
+                    continue
+                # เฝ้าหลอดเลือดตัวเอง — เลือดต่ำสำคัญกว่าทุกอย่าง สลับไปกดฮีลรัวก่อน
+                if cfg["heal_on"]:
+                    if hp_region is None and now >= hp_next_find:
+                        hp_region = find_hp_bar(window_origin(cfg["hwnd"]))
+                        hp_next_find = now + 10   # หาไม่เจอค่อยลองใหม่ ไม่สแกนถี่ให้ช้า
+                        if hp_region is None:
+                            self._set_aim_status(
+                                "💚 หาแถบเลือดเขียวมุมซ้ายบนไม่เจอ — ฮีลอัตโนมัติรอลองใหม่", ORANGE)
+                    if hp_region is not None:
+                        hpw = hp_green_width(grab_bgr(hp_region))
+                        hp_peak = max(hp_peak, hpw)
+                        if hp_peak >= 40 and hpw / hp_peak * 100 < cfg["heal_pct"]:
+                            release()
+                            self._heal_burst(cfg, hp_region, hp_peak)
+                            prog_gray = None
+                            idle_t = roam_dir = roam_gray = roam_pc = None
+                            axis_key = axis_gray = axis_pc = None
+                            continue
+                gray = frame.mean(axis=2)   # ไว้เทียบวัดทิศแผนที่ระหว่างเดิน
+                scan = mask_ui_icons(frame)   # ตัดไอคอน UI บนแผนที่ กันจับเป็นมอน/วาร์ปปลอม
+                # ตัวเราบนแผนที่: บางแมพแผนที่นิ่ง/หนีบขอบ ตัวเราไม่อยู่กลางกรอบ
+                pdot = find_player_dot(frame)
+                if pdot:
+                    pd_last, pd_last_t = pdot, now
+                # วงโดนจุดมอนรุมทับจนรูปทรงเพี้ยนได้ — ใช้ตำแหน่งล่าสุดแทน (ตัวเราไม่วาร์ป)
+                pc = pdot or (pd_last if pd_last and now - pd_last_t <= 3.0
+                              else None) or (rw / 2, rh / 2)
+                dots = find_red_dots(scan, sensitivity=cfg["sens"])
+                # ตัดจุดสัตว์เลี้ยงเก็บของที่วิ่งตามเราออก — ไม่ใช่มอน อย่าไปไล่ตีมัน
+                dots = self._pet_tracker.update(dots, pc[0], pc[1], now)
+                if blacklist:   # ข้ามมอนที่พิสูจน์แล้วว่าเดินไม่ถึง/ตีไม่เข้า (มีหมดอายุ)
+                    blacklist[:] = [b for b in blacklist if b[2] > now]
+                    dots = [d for d in dots
+                            if all((d[0] - b[0]) ** 2 + (d[1] - b[1]) ** 2 > 12 ** 2
+                                   for b in blacklist)]
+                portals = [(x - pc[0], y - pc[1])
+                           for x, y, _a in find_blue_dots(scan)]
+                action, data = farm_decide(dots, portals, rw, rh,
+                                           cfg["reach"], cfg["avoid"], center=pc)
+                if action != "idle":
+                    idle_t = roam_dir = roam_gray = None   # เจอมอนแล้ว — จบช่วงลาดตระเวน
+                if action != "walk" and axis_key is not None:
+                    # จบช่วงเดิน — ปิดการวัดแกนค้างไว้ (ยาวพอก็เก็บผลจูน)
+                    if cfg["cal"] and axis_gray is not None and now - axis_t0 >= 0.35:
+                        self._passive_axis_update(cfg["cal"], axis_key, axis_gray, gray,
+                                                  axis_pc, pdot)
+                    axis_key = axis_gray = axis_pc = None
+                if action == "idle":
+                    prog_gray = None
+                    if idle_t is None:
+                        idle_t = now
+                        release()
+                    if now - idle_t < 0.5:
+                        # ยืนรอแวบเดียวกันภาพหลอก (มอนเพิ่งตายจุดยังไม่หาย) แล้วรีบออกหา
+                        self._set_aim_status("👀 ไม่เจอมอนบนแผนที่ — กำลังออกหา...", ORANGE)
+                        self._sleep_unless_stopped(self.aim_running, 0.15)
+                        continue
+                    # หลักบอทลาดตระเวน: แผนที่ว่างนานพอแล้วต้องออกเดินหามอนเอง
+                    # สุ่มทิศเดินทีละช่วง (ไม่ย้อนทางเดิมทันที) เลี่ยงจุดวาร์ปเสมอ
+                    if roam_dir is None or now >= roam_until:
+                        choices = [d for d in ("up", "down", "left", "right")
+                                   if not _portal_ahead(d, portals, cfg["avoid"])
+                                   and (roam_dir is None or d != _OPPOSITE[roam_dir])]
+                        roam_dir = random.choice(choices or ["up", "down", "left", "right"])
+                        # ขายาวหน่อย — เปลี่ยนทิศถี่ๆ จะเดินวนใกล้ที่เดิม หามอนไม่เจอสักที
+                        roam_until = now + random.uniform(3.5, 5.5)
+                    dirs = steer_around_portals({roam_dir}, portals, cfg["avoid"])
+                    if cfg["cal"]:
+                        want = walk_keys_from_cal(cfg["cal"], dirs)
+                    else:
+                        want = dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
+                    hold_keys(want)
+                    # ติดกำแพงระหว่างลาดตระเวน (แผนที่+วงผู้เล่นไม่ขยับ) — สะบัดออกเปลี่ยนทิศ
+                    if roam_gray is None:
+                        roam_gray, roam_pc, roam_t = gray, pdot, now
+                    elif now - roam_t >= 1.1:
+                        rdx, rdy = _minimap_shift(roam_gray, gray)
+                        moved = (rdx * rdx + rdy * rdy) ** 0.5
+                        if roam_pc and pdot:
+                            moved = max(moved, ((pdot[0] - roam_pc[0]) ** 2
+                                                + (pdot[1] - roam_pc[1]) ** 2) ** 0.5)
+                        if moved < 2:
+                            unstick(tuple(held))
+                            roam_dir = None
+                        roam_gray, roam_pc, roam_t = None, None, 0.0
+                    self._set_aim_status(
+                        f"🧭 ไม่เจอมอน — เดินลาดตระเวนหา ({' '.join(sorted(want)).upper()})",
+                        ORANGE)
+                    self._sleep_unless_stopped(self.aim_running,
+                                               0.12 if cfg["cal"] else cfg["step_secs"])
+                    continue
+                if action == "blocked":
+                    release()
+                    prog_gray = None
+                    self._set_aim_status(
+                        f"🚫 มอนที่เห็นอยู่ติดจุดวาร์ปหมด ({len(portals)} วาร์ป) — รอตัวอื่น...", ORANGE)
                     self._sleep_unless_stopped(self.aim_running, 0.6)
                     continue
-                # จุดแดงใกล้กลางแผนที่(ตัวเรา)สุด = มอนใกล้สุด
-                dx = min(dots, key=lambda d: (d[0] - rw / 2) ** 2 + (d[1] - rh / 2) ** 2)
-                ox, oy = dx[0] - rw / 2, dx[1] - rh / 2
-                dist = (ox ** 2 + oy ** 2) ** 0.5
-                if dist <= cfg["reach"]:
+                if action == "attack":
                     release()
+                    prog_gray = None
+                    tgt, _dist = data
+                    if atk_pos and ((tgt[0] - atk_pos[0]) ** 2
+                                    + (tgt[1] - atk_pos[1]) ** 2) <= 15 ** 2:
+                        atk_rounds += 1
+                    else:
+                        atk_pos, atk_rounds = (tgt[0], tgt[1]), 1
+                    if atk_rounds > 3:
+                        # ตีครบ 3 รอบยังไม่ตาย = เอื้อมไม่ถึง/คนละชั้นความสูง — ข้ามไปก่อน
+                        blacklist.append((tgt[0], tgt[1], now + 25))
+                        atk_pos, atk_rounds = None, 0
+                        self._set_aim_status("🙅 มอนตัวนี้ตีไม่เข้า/ไปไม่ถึง — ข้ามไปหาตัวอื่น",
+                                             ORANGE)
+                        continue
                     self._set_aim_status(f"⚔️ ถึงมอนแล้ว — กำลังตี ({len(dots)} ตัวรอบตัว)", GREEN)
-                    self._farm_attack(cfg["keys"], cfg["atk_secs"])
+                    self._farm_attack(cfg)
                     continue
-                # แปลงทิศบนแผนที่ -> ปุ่ม WASD (แผนที่ทิศเหนืออยู่บน: W=บน S=ล่าง A=ซ้าย D=ขวา)
-                th = max(3, rw * 0.03)
-                want = set()
-                if oy < -th:
-                    want.add("s" if cfg["swap_ud"] else "w")
-                elif oy > th:
-                    want.add("w" if cfg["swap_ud"] else "s")
-                if ox > th:
-                    want.add("a" if cfg["swap_lr"] else "d")
-                elif ox < -th:
-                    want.add("d" if cfg["swap_lr"] else "a")
-                # ปล่อยปุ่มที่ไม่ใช้ทิศนี้แล้ว กดปุ่มทิศใหม่ค้างไว้
-                for k in list(held):
-                    if k not in want:
-                        try:
-                            pydirectinput.keyUp(k)
-                        except Exception:
-                            pass
-                        held.remove(k)
-                for k in want:
-                    if k not in held:
-                        try:
-                            pydirectinput.keyDown(k)
-                        except Exception:
-                            pass
-                        held.append(k)
-                self._set_aim_status(
-                    f"🚶 เดินเข้าหามอน ({''.join(sorted(want)).upper()}) ห่าง {dist:.0f}px", GREEN)
-                self._sleep_unless_stopped(self.aim_running, cfg["step_secs"])
+                if action == "flee":
+                    dirs, note = data, "⚠️ ใกล้จุดวาร์ป — ถอยออกก่อน"
+                    prog_gray = None
+                    if cfg["cal"]:
+                        want = walk_keys_from_cal(cfg["cal"], dirs)
+                    else:
+                        want = dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
+                else:   # "walk"
+                    dirs, tgt, dist = data
+                    note = f"🚶 เดินเข้าหามอน ห่าง {dist:.0f}px" + \
+                           (f" (เลี่ยง {len(portals)} วาร์ป)" if portals else "")
+                    # จับติดกำแพง: เดินมา ~1.1 วิแล้วแผนที่แทบไม่ขยับ = ติดสิ่งกีดขวาง
+                    if prog_gray is None:
+                        prog_gray, prog_pc, prog_t = gray, pdot, now
+                    elif now - prog_t >= 1.1:
+                        pdx, pdy = _minimap_shift(prog_gray, gray)
+                        moved = (pdx * pdx + pdy * pdy) ** 0.5
+                        if prog_pc and pdot:
+                            moved = max(moved, ((pdot[0] - prog_pc[0]) ** 2
+                                                + (pdot[1] - prog_pc[1]) ** 2) ** 0.5)
+                        if moved < 2:
+                            stuck_n += 1
+                            self._set_aim_status("🧱 ติดสิ่งกีดขวาง — สะบัดตัวออกแล้วลองใหม่",
+                                                 ORANGE)
+                            unstick(tuple(held))
+                            if stuck_n >= 2:   # ติดซ้ำกับเป้าเดิม — เส้นทางไปไม่ได้จริง
+                                blacklist.append((tgt[0], tgt[1], now + 20))
+                                stuck_n = 0
+                            prog_gray = None
+                            axis_key = axis_gray = None
+                            continue
+                        stuck_n = 0
+                        prog_gray, prog_pc, prog_t = gray, pdot, now
+                    if cfg["cal"]:
+                        # เดินด้วยทิศจริงจากเมทริกซ์จูน (แผนที่หมุนยังไงก็เดินถูก)
+                        # เป้าเฉียงกดสองปุ่มเดินทแยง; ก้าวปุ่มเดียววัดทิศจูนต่อเนื่องด้วย
+                        want = walk_keys_from_cal(cfg["cal"], dirs)
+                        kd = (KEY_TO_DIR.get(next(iter(want)))
+                              if len(want) == 1 else None)
+                        if kd != axis_key:
+                            if (axis_key is not None and axis_gray is not None
+                                    and now - axis_t0 >= 0.35):
+                                self._passive_axis_update(cfg["cal"], axis_key, axis_gray,
+                                                          gray, axis_pc, pdot)
+                            axis_key, axis_gray, axis_pc, axis_t0 = kd, gray, pdot, now
+                        elif now - axis_t0 >= 0.6 and axis_gray is not None:
+                            self._passive_axis_update(cfg["cal"], axis_key, axis_gray,
+                                                      gray, axis_pc, pdot)
+                            axis_gray, axis_pc, axis_t0 = gray, pdot, now
+                    else:
+                        want = dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
+                    if cfg["aim_mode"]:
+                        # เดินไปก็เอาเม้าส์ชี้มอนเป้าหมายตามไปด้วย — ถึงระยะแล้วกดสกิลได้ทันที
+                        px, py = self._aim_screen_point(cfg, center,
+                                                        tgt[0] - pc[0], tgt[1] - pc[1])
+                        self.mouse_ctl.position = (int(px), int(py))
+                        note = "🚶🎯 เดิน+เม้าส์ชี้มอน ห่าง " + f"{dist:.0f}px"
+                hold_keys(want)
+                self._set_aim_status(f"{note} ({' '.join(sorted(want)).upper()})",
+                                     ORANGE if action == "flee" else GREEN)
+                # มีค่าจูนแล้วเดินก้าวถี่ (ตอบสนองไว เม้าส์ชี้ตามลื่น) ไม่งั้นตามจังหวะก้าวเดิม
+                self._sleep_unless_stopped(self.aim_running,
+                                           0.12 if cfg["cal"] else cfg["step_secs"])
         except Exception as e:
             self._set_aim_status(f"⚠️ {str(e) or type(e).__name__}", RED)
         finally:
             release()
+            if cfg["cal"]:   # เก็บค่าจูนล่าสุด (รวมที่ปรับระหว่างเดิน) ไว้ใช้รอบหน้า
+                self.after(0, self._save_config)
+                self.after(0, self._refresh_cal_label)
         self.aim_running.clear()
         self.after(0, self._update_aim_ui)
 
@@ -2125,11 +3592,19 @@ class EasyMacroApp(ctk.CTk):
 
     def _update_source(self, info):
         """โหมดรันจากซอร์ส: ดาวน์โหลดไฟล์ .py ใหม่มาทับ แล้วเปิดโปรแกรมใหม่"""
-        base = info.get("source_base", "").rstrip("/") + "/"
-        files = info.get("source_files", ["main.py"])
+        # แบบใหม่ (Google Drive): ลิงก์รายไฟล์ใน source_urls
+        # แบบเก่า (GitHub): source_base + ชื่อไฟล์ — เผื่อไว้ให้ update.json เก่ายังใช้ได้
+        urls = dict(info.get("source_urls") or {})
+        if not urls:
+            base = info.get("source_base", "").rstrip("/") + "/"
+            urls = {name: base + name
+                    for name in info.get("source_files", ["main.py"])}
         downloaded = []
-        for name in files:
-            data = _http_get(base + name, timeout=120)
+        for name in urls:
+            data = _http_get(urls[name], timeout=120)
+            if name == "main.py" and len(data) < 50000:
+                # กันพลาด: บน Drive มีไฟล์จองที่ไว้ — ถ้ายังไม่ได้อัปตัวจริงห้ามเอามาทับ
+                raise RuntimeError("ไฟล์ main.py จากช่องทางอัพเดทเล็กผิดปกติ — ยกเลิกไว้ก่อน")
             if name.endswith(".py"):
                 # เช็คว่าโค้ดที่โหลดมาไม่พัง ก่อนเอาไปทับของเดิม
                 compile(data.decode("utf-8"), name, "exec")
@@ -2141,7 +3616,7 @@ class EasyMacroApp(ctk.CTk):
         for tmp, dst in downloaded:
             os.replace(tmp, dst)
         # ถ้าเวอร์ชันใหม่ต้องใช้ไลบรารีเพิ่ม ให้ลงจาก requirements.txt ให้ด้วย
-        if "requirements.txt" in files:
+        if "requirements.txt" in urls:
             try:
                 subprocess.run(
                     [sys.executable, "-m", "pip", "install", "-q", "-r",
@@ -2162,6 +3637,9 @@ class EasyMacroApp(ctk.CTk):
         if not url:
             raise RuntimeError("ไม่พบลิงก์ไฟล์โปรแกรมใน update.json")
         data = _http_get(url, timeout=600)
+        if len(data) < 1_000_000:
+            # กันพลาด: ไฟล์จองที่/หน้า error ไม่ใช่โปรแกรมจริง (exe จริงใหญ่หลายสิบ MB)
+            raise RuntimeError("ไฟล์โปรแกรมที่โหลดมาเล็กผิดปกติ — ช่องทางอัพเดทยังไม่พร้อม")
         exe_name = os.path.basename(sys.executable)
         new_name = exe_name + ".new"
         with open(os.path.join(APP_DIR, new_name), "wb") as f:
@@ -2192,6 +3670,7 @@ start "" "{exe_name}"
             for entry, key in ((self.click_interval, "click_interval"),
                                (self.spam_keys, "spam_keys"),
                                (self.spam_interval, "spam_interval"),
+                               (self.buff_gap, "buff_gap"),
                                (self.macro_loops, "macro_loops"),
                                (self.walk_step, "walk_step"),
                                (self.walk_pause, "walk_pause"),
@@ -2201,7 +3680,10 @@ start "" "{exe_name}"
                                (self.attack_keys, "attack_keys"),
                                (self.attack_secs, "attack_secs"),
                                (self.walk_step_secs, "walk_step_secs"),
-                               (self.reach_px, "reach_px")):
+                               (self.reach_px, "reach_px"),
+                               (self.avoid_px, "avoid_px"),
+                               (self.heal_pct, "heal_pct"),
+                               (self.heal_key, "heal_key")):
                 if key in cfg:
                     entry.delete(0, tk.END)
                     entry.insert(0, str(cfg[key]))
@@ -2219,10 +3701,26 @@ start "" "{exe_name}"
                     and all(isinstance(v, int) for v in areg)
                     and areg[2] - areg[0] >= 60 and areg[3] - areg[1] >= 60):
                 self.aim_region = areg
+            if cfg.get("heal_on"):
+                self.heal_on.select()
             if cfg.get("walk_swap_lr"):
                 self.walk_swap_lr.select()
             if cfg.get("walk_swap_ud"):
                 self.walk_swap_ud.select()
+            sens = cfg.get("aim_sens")
+            if isinstance(sens, int) and 1 <= sens <= 5:
+                self.aim_sens.set(sens)
+                self.aim_sens_label.configure(text=f"{sens} ({self.SENS_LABELS[sens]})")
+            if cfg.get("skill_mode") in ("AOE วงกว้าง", "เล็งตัว (เม้าส์ชี้มอน)"):
+                self.skill_mode.set(cfg["skill_mode"])
+            cal = cfg.get("aim_cal")
+            if (isinstance(cal, dict)
+                    and all(isinstance(cal.get(k), (int, float))
+                            for k in ("m00", "m01", "m10", "m11"))
+                    and cal_is_valid(cal)):
+                self._aim_cal = {k: float(v) for k, v in cal.items()
+                                 if isinstance(v, (int, float))}
+                self._refresh_cal_label()
             self.topmost_on = bool(cfg.get("topmost", True))
             mp = cfg.get("mini_pos")
             if isinstance(mp, list) and len(mp) == 2 and all(isinstance(v, int) for v in mp):
@@ -2262,6 +3760,7 @@ start "" "{exe_name}"
             "click_pos": self.click_pos,
             "spam_keys": self.spam_keys.get(),
             "spam_interval": self.spam_interval.get(),
+            "buff_gap": self.buff_gap.get(),
             "macro_loops": self.macro_loops.get(),
             "record_moves": bool(self.record_moves.get()),
             "walk_pattern": self.walk_pattern.get(),
@@ -2275,8 +3774,15 @@ start "" "{exe_name}"
             "attack_secs": self.attack_secs.get(),
             "walk_step_secs": self.walk_step_secs.get(),
             "reach_px": self.reach_px.get(),
+            "avoid_px": self.avoid_px.get(),
+            "heal_on": bool(self.heal_on.get()),
+            "heal_pct": self.heal_pct.get(),
+            "heal_key": self.heal_key.get(),
+            "aim_cal": self._aim_cal,
+            "skill_mode": self.skill_mode.get(),
             "walk_swap_lr": bool(self.walk_swap_lr.get()),
             "walk_swap_ud": bool(self.walk_swap_ud.get()),
+            "aim_sens": int(round(self.aim_sens.get())),
             "topmost": self.topmost_on,
             "mini_pos": self._mini_pos,
             "combo_funcs": [a for a, cb in self.combo_checks.items() if cb.get()],
@@ -2305,6 +3811,7 @@ start "" "{exe_name}"
             json.dump(self.macro_events, f)
 
     def _on_close(self):
+        self.aim_preview_running.clear()
         self._stop_all_actions()
         self._save_config()
         self.destroy()

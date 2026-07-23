@@ -2,6 +2,7 @@
 __pycache__/
 config.json
 macro.json
+anchor.png
 build/
 dist/
 *.spec.bak
