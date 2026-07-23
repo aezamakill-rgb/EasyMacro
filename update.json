@@ -1,6 +1,8 @@
 {
   "version": "1.10.0",
   "notes": "เวอร์ชัน 1.10.0\n- 🌾 ฟาร์มมอนยกเครื่องใหญ่: ตามวงฟ้าตัวผู้เล่นบนแผนที่ (แมพแผนที่นิ่งก็ฟาร์มถูก)\n  เดินทแยง 2 ปุ่มไวขึ้น ~40% + แผนที่ว่างเดินลาดตระเวนหามอนเอง\n- เลี่ยงจุดวาร์ปสีฟ้า ไม่เดินหลุดแมพ + กันจับไอคอน UI บนแผนที่เป็นมอนปลอม\n- รู้ตัวเมื่อหลุดจากเกม/มองไม่เห็นแผนที่ — หยุดกดปุ่มรอ\n- 💚 ฮีลอัตโนมัติ: เฝ้าแถบเลือดมุมซ้ายบน เลือดต่ำหยุดทุกอย่างกดฮีลรัว\n- ย้ายช่องทางอัพเดทมา Google Drive",
+  "source_base": "https://raw.githubusercontent.com/aezamakill-rgb/EasyMacro/main",
+  "source_files": ["main.py", "requirements.txt"],
   "source_urls": {
     "main.py": "https://drive.google.com/uc?export=download&id=1yvtE_dgklCabJ78PGOYDCU-Hnw-pTUNI",
     "requirements.txt": "https://drive.google.com/uc?export=download&id=1JcrxDSSim5V4AkIzxK1hSOId8RlFs7Ov"
