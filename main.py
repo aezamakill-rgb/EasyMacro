@@ -59,7 +59,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.12.0"
+APP_VERSION = "1.13.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -181,7 +181,25 @@ WALK_PATTERNS = {
     # บวก: เดินออกทีละแขน (บน ขวา ล่าง ซ้าย) แล้วเดินกลับจุดกึ่งกลางทุกแขน
     "➕ บวก": [("w",), ("s",), ("d",), ("a",),
               ("s",), ("w",), ("a",), ("d",)],
+    # กรอบสี่เหลี่ยม: เดินตามขอบสี่เหลี่ยมรอบจุดตั้งต้น (จุดที่ยืน = มุมซ้ายล่าง) ครบรอบกลับจุดเดิม
+    "⬛ สี่เหลี่ยม": [("w",), ("d",), ("s",), ("a",)],
+    # ตัวแอล: เดินขึ้นแล้วเลี้ยวขวาเป็นรูป L จากนั้นเดินย้อนเส้นทางเดิมกลับจุดตั้งต้น
+    "📐 ตัวแอล": [("w",), ("d",), ("a",), ("s",)],
+    # สุ่มเดิน: ไม่มีเส้นทางตายตัว — สุ่มทิศใหม่ทุกรอบใน _random_walk_cycle
+    # แต่ทุกรอบเดินย้อนเส้นทางเดิมกลับมาจุดตั้งต้นก่อนเริ่มรอบใหม่เสมอ
+    "🎲 สุ่มเดิน": None,
 }
+
+
+def _random_walk_cycle():
+    """สุ่มเส้นทางเดิน 1 รอบ: ออกเดินแบบไม่มีทิศทาง 3-5 ช่วง (8 ทิศ) แล้วเดินย้อน
+    เส้นทางเดิมทีละช่วงกลับถึงจุดตั้งต้น — ผลรวมการเดิน = ศูนย์ กลับจุดเดิมเสมอ"""
+    dirs = [("w",), ("w", "d"), ("d",), ("s", "d"),
+            ("s",), ("s", "a"), ("a",), ("w", "a")]
+    out = [random.choice(dirs) for _ in range(random.randint(3, 5))]
+    opp = {"w": "s", "s": "w", "a": "d", "d": "a"}
+    back = [tuple(opp[k] for k in keys) for keys in reversed(out)]
+    return out + back
 
 
 def _minimap_shift(ref, cur):
@@ -648,6 +666,35 @@ def find_map_icon(screen_bgr, min_area=150, max_area=2000):
     return best
 
 
+def find_moving_blob(prev_bgr, cur_bgr, org, near, avoid=None, avoid_r=55,
+                     min_area=45, thresh=55):
+    """หา 'ก้อนที่ขยับ' ระหว่างภาพจอ 2 เฟรม -> พิกัดจอ (x, y) หรือ None
+
+    ใช้เล็งเม้าส์ให้แม่น: ตำแหน่งที่ฉายจากแผนที่หยาบ (ซูมจอแกว่งตามมุมกล้อง 3D)
+    แต่มอนบนจอมีอนิเมชันขยับตลอดเวลาส่วนฉากอยู่นิ่ง — เทียบ 2 เฟรมแล้วเลือกก้อน
+    ที่ขยับใกล้จุดเล็ง (near) สุด ก็ได้ตำแหน่งตัวมอนจริง
+    org = พิกัดจอมุมซ้ายบนของภาพ, avoid = จุดห้ามเล็ง (ตัวเรากลางจอขยับตลอดเหมือนกัน)
+    """
+    import cv2
+    import numpy as np
+    d = np.abs(prev_bgr.astype(np.int16) - cur_bgr.astype(np.int16)).sum(axis=2)
+    mask = (d > thresh).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    num, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    best, bestd = None, None
+    for i in range(1, num):
+        if int(stats[i, cv2.CC_STAT_AREA]) < min_area:
+            continue
+        x = org[0] + float(cents[i][0])
+        y = org[1] + float(cents[i][1])
+        if avoid and (x - avoid[0]) ** 2 + (y - avoid[1]) ** 2 < avoid_r ** 2:
+            continue
+        dd = (x - near[0]) ** 2 + (y - near[1]) ** 2
+        if bestd is None or dd < bestd:
+            best, bestd = (x, y), dd
+    return best
+
+
 def _hp_green_mask(bgr):
     """หน้ากากสีเขียวสดของแถบเลือด (วัดจากเกมจริง: เขียวนำแดง/น้ำเงินชัด)"""
     b = bgr[:, :, 0].astype(int)
@@ -1032,8 +1079,12 @@ class EasyMacroApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(f"EasyMacro v{APP_VERSION} — มาโครช่วยเล่นเกม")
-        self.geometry("780x660")
-        self.minsize(700, 620)
+        # จอเล็ก (โน้ตบุ๊ก 1366x768 + ขยายตัวอักษร) หน้าต่างสูงเกินจอ ปุ่มล่างตกขอบ —
+        # เปิดมาให้พอดีพื้นที่จอจริง และเนื้อหาทุกแท็บเลื่อนได้ ย่อเล็กแค่ไหนก็ใช้ครบ
+        w = max(560, min(780, self.winfo_screenwidth() - 60))
+        h = max(420, min(660, self.winfo_screenheight() - 110))
+        self.geometry(f"{w}x{h}")
+        self.minsize(560, 420)
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("green")
 
@@ -1114,25 +1165,30 @@ class EasyMacroApp(ctk.CTk):
                                      fg_color=GREEN, hover_color="#268c60",
                                      command=self._toggle_topmost)
         self.pin_btn.pack(side="right", padx=4)
+        # ปุ่มเช็คอัพเดทอยู่แถบหัวตลอด — จอเล็กแค่ไหนก็หาเจอ ไม่ต้องเลื่อนหา
+        self.header_upd_btn = ctk.CTkButton(header, text=f"🔄 v{APP_VERSION}", width=96,
+                                            height=28, fg_color="#333333",
+                                            hover_color="#444444",
+                                            command=self._check_update_clicked)
+        self.header_upd_btn.pack(side="right", padx=4)
 
         # ===== แท็บหลัก =====
         self.tabs = ctk.CTkTabview(self, corner_radius=10)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(6, 0))
-        tab_click = self.tabs.add("🖱️ ออโต้คลิก")
-        tab_spam = self.tabs.add("⌨️ กดปุ่มรัว")
-        tab_buff = self.tabs.add("⏰ กดบัพ")
-        tab_macro = self.tabs.add("🎬 บันทึกมาโคร")
-        tab_walk = self.tabs.add("🚶 เดินออโต้")
-        tab_anchor = self.tabs.add("📍 จุดยืน")
-        tab_aim = self.tabs.add("🌾 ฟาร์มมอน")
-        tab_heal = self.tabs.add("💚 ฮีลเลือด")
-        tab_hotkey = self.tabs.add("⚙️ ปุ่มลัด")
+        # ชื่อแท็บสั้นๆ — จอเล็ก/หน้าต่างแคบก็เห็นครบทุกแท็บ ไม่ตกขอบ
+        tab_click = self.tabs.add("🖱️ คลิก")
+        tab_spam = self.tabs.add("⌨️ กดรัว")
+        tab_buff = self.tabs.add("⏰ บัพ")
+        tab_macro = self.tabs.add("🎬 มาโคร")
+        tab_walk = self.tabs.add("🚶 เดิน+จุดยืน")   # เดินออโต้กับเฝ้าจุดยืนทำงานคู่กัน — รวมแท็บเดียว
+        tab_aim = self.tabs.add("🌾 ฟาร์ม")
+        tab_heal = self.tabs.add("💚 ฮีล")
+        tab_hotkey = self.tabs.add("⚙️ ตั้งค่า")
         self._build_clicker_tab(tab_click)
         self._build_spammer_tab(tab_spam)
         self._build_buff_tab(tab_buff)
         self._build_macro_tab(tab_macro)
         self._build_walk_tab(tab_walk)
-        self._build_anchor_tab(tab_anchor)
         self._build_aim_tab(tab_aim)
         self._build_heal_tab(tab_heal)
         self._build_hotkey_tab(tab_hotkey)
@@ -1142,13 +1198,20 @@ class EasyMacroApp(ctk.CTk):
         footer.pack(fill="x", side="bottom")
         self._footer = footer
         self.footer_label = ctk.CTkLabel(
-            footer, text="", font=ctk.CTkFont(size=13), text_color="#bbbbbb")
-        self.footer_label.pack(pady=8)
+            footer, text="", font=ctk.CTkFont(size=13), text_color="#bbbbbb",
+            wraplength=530, justify="center")   # จอเล็ก/รายการปุ่มยาว ให้ขึ้นบรรทัดใหม่ ไม่ตกขอบ
+        self.footer_label.pack(pady=6)
+
+    @staticmethod
+    def _tab_box(tab):
+        """กล่องเนื้อหาแท็บแบบเลื่อนขึ้นลงได้ — จอเล็ก/หน้าต่างเตี้ยก็เลื่อนถึงทุกปุ่ม"""
+        box = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=2, pady=0)
+        return box
 
     # ---- แท็บ 1: ออโต้คลิก ----
     def _build_clicker_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
+        box = self._tab_box(tab)
 
         ctk.CTkLabel(box, text="คลิกเม้าส์ซ้ำๆ อัตโนมัติ เช่น ฟาร์มของ / โจมตีรัว",
                      text_color="#aaaaaa").pack(anchor="w", pady=(4, 10))
@@ -1195,8 +1258,7 @@ class EasyMacroApp(ctk.CTk):
 
     # ---- แท็บ 2: กดปุ่มรัว ----
     def _build_spammer_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
+        box = self._tab_box(tab)
 
         ctk.CTkLabel(box, text="กดปุ่มคีย์บอร์ดซ้ำๆ เช่น กดสกิล 1,2,3 วนไปเรื่อยๆ",
                      text_color="#aaaaaa").pack(anchor="w", pady=(4, 10))
@@ -1229,8 +1291,7 @@ class EasyMacroApp(ctk.CTk):
 
     # ---- แท็บ 3: กดบัพ ----
     def _build_buff_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
+        box = self._tab_box(tab)
 
         ctk.CTkLabel(box, text="กดปุ่มบัพให้อัตโนมัติตามเวลา แต่ละปุ่มตั้งวินาทีแยกกันได้\n"
                               "เช่น บัพ F1 ทุก 60 วิ, ยาเพิ่มพลัง 2 ทุก 180 วิ",
@@ -1371,8 +1432,7 @@ class EasyMacroApp(ctk.CTk):
 
     # ---- แท็บ 4: บันทึกมาโคร ----
     def _build_macro_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
+        box = self._tab_box(tab)
 
         ctk.CTkLabel(box, text="อัดการกดปุ่ม+คลิกเม้าส์ของเรา แล้วให้โปรแกรมเล่นซ้ำให้",
                      text_color="#aaaaaa").pack(anchor="w", pady=(4, 10))
@@ -1407,8 +1467,7 @@ class EasyMacroApp(ctk.CTk):
 
     # ---- แท็บ 5: เดินออโต้ ----
     def _build_walk_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
+        box = self._tab_box(tab)
 
         ctk.CTkLabel(box, text="เดินอัตโนมัติด้วยปุ่ม W A S D ตามรูปแบบที่เลือก\n"
                               "จุดที่ยืนตอนกดเริ่ม = จุดกึ่งกลางที่มาร์คไว้ เดินครบรอบจะกลับมาจุดเดิมเสมอ",
@@ -1438,7 +1497,9 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(row3, text="วินาที  (หยุดยืนที่จุดกึ่งกลางก่อนเริ่มรอบใหม่)").pack(side="left", padx=8)
 
         ctk.CTkLabel(box, text="⭕ วงกลม = เดินวนรอบจุดที่ยืน 8 ทิศ   ➖ เส้นตรง = เดินขึ้น-ลงผ่านจุดที่ยืน\n"
-                              "➕ บวก = เดินออกทีละแขน บน/ขวา/ล่าง/ซ้าย แล้วกลับจุดกึ่งกลางทุกครั้ง",
+                              "➕ บวก = เดินออกทีละแขน บน/ขวา/ล่าง/ซ้าย แล้วกลับจุดกึ่งกลางทุกครั้ง\n"
+                              "⬛ สี่เหลี่ยม = เดินตามขอบกรอบรอบจุดที่ยืน   📐 ตัวแอล = เดินรูป L แล้วย้อนกลับ\n"
+                              "🎲 สุ่มเดิน = สุ่มทิศเดินใหม่ทุกรอบแบบไม่ซ้ำ แต่เดินย้อนกลับมาจุดตั้งต้นก่อนเริ่มรอบใหม่เสมอ",
                      text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(4, 0))
 
         self.walk_btn = ctk.CTkButton(
@@ -1447,6 +1508,12 @@ class EasyMacroApp(ctk.CTk):
             fg_color=GREEN, hover_color="#268c60",
             command=self.toggle_walk)
         self.walk_btn.pack(fill="x", pady=(16, 6))
+
+        # ---- ส่วนเฝ้าจุดยืน (รวมมาไว้แท็บเดียวกับเดิน — สองระบบนี้ทำงานคู่กัน) ----
+        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(14, 4))
+        ctk.CTkLabel(box, text="📍 เฝ้าจุดยืน", font=ctk.CTkFont(size=16, weight="bold")
+                     ).pack(anchor="w", padx=8, pady=(4, 0))
+        self._build_anchor_section(box)
 
     def toggle_walk(self):
         if self.walk_running.is_set():
@@ -1469,7 +1536,8 @@ class EasyMacroApp(ctk.CTk):
         held = []
         try:
             while self.walk_running.is_set():
-                for keys in seq:
+                # โหมดสุ่มเดิน (seq=None): จับสลากเส้นทางใหม่ทุกรอบ — ขากลับย้อนทางเดิมเสมอ
+                for keys in (seq if seq is not None else _random_walk_cycle()):
                     # ระบบเฝ้าจุดยืนกำลังใช้ปุ่ม WASD อยู่ — พักเดินจนกว่าจะเสร็จ
                     while self.walk_paused.is_set() and self.walk_running.is_set():
                         time.sleep(0.05)
@@ -1505,10 +1573,7 @@ class EasyMacroApp(ctk.CTk):
         self._refresh_status()
 
     # ---- แท็บ 6: เฝ้าจุดยืน (อิงแผนที่ในเกม) ----
-    def _build_anchor_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
-
+    def _build_anchor_section(self, box):
         ctk.CTkLabel(box, text="มาร์คจุดที่ยืนจากแผนที่มุมขวาบนของเกม (เช่น SpiritVale) แล้วเฝ้าไว้ตลอด\n"
                               "ถ้าตัวละครหลุดจากจุด โปรแกรมจะมองแผนที่แล้วเดิน WASD กลับมายืนจุดกึ่งกลางเดิมให้เอง",
                      text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 8))
@@ -1724,8 +1789,7 @@ class EasyMacroApp(ctk.CTk):
 
     # ---- แท็บ 7: ฟาร์มมอน (อ่าน minimap เดินเข้าหามอน + ตีอัตโนมัติ) ----
     def _build_aim_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
+        box = self._tab_box(tab)
 
         ctk.CTkLabel(box, text="อ่านจุดแดง(มอน)บนแผนที่มุมขวาบน แล้วเดิน WASD เข้าหามอนใกล้สุด พอถึงก็ตีให้อัตโนมัติ\n"
                               "ใช้กับเกมที่ไม่พับหน้าต่าง — เกมต้องเป็นหน้าต่างที่โฟกัสอยู่ (บอทกดคีย์เข้าเกมโดยตรง)",
@@ -2365,6 +2429,7 @@ class EasyMacroApp(ctk.CTk):
     AIM_SEARCH = 34      # ครึ่งกว้างหน้าต่างค้นหารอบเป้าเดิม (แคปจอเล็กลง = เร็วขึ้นมาก)
     AIM_LEAD = 0.09      # วินาทีที่เล็งดักหน้ามอน (ชดเชยเวลาแคปจอ+ขยับเม้าส์)
     AIM_LOST_SECS = 0.5  # เป้าหายนานเกินนี้ = มอนตายแล้ว เลิกตี
+    AIM_REFINE_R = 170   # ครึ่งกว้างหน้าต่างเล็งละเอียดบนจอ (จับก้อนที่ขยับ = ตัวมอนจริง)
 
     def _farm_attack_aimed(self, cfg):
         """โหมดเล็งตัว: ล็อคเป้ามอนตัวเดิม เล็งเม้าส์ตาม ~20 ครั้ง/วิ พร้อมเล็งดักหน้า
@@ -2392,6 +2457,15 @@ class EasyMacroApp(ctk.CTk):
         last_t = None
         lost_since = None
         sm = None             # ตำแหน่งเม้าส์บนจอแบบ smooth แล้ว
+        # เล็งละเอียดชั้นที่สอง (ภาพจอ): ฉายจากแผนที่ได้แค่ตำแหน่งหยาบ เพราะซูมจอ
+        # แกว่งตามมุมกล้อง 3D — จับก้อนที่ขยับบนจอ (มอนมีอนิเมชันตลอด ฉากนิ่ง)
+        # แล้วค่อยๆ ดูดเม้าส์เข้าหาตัวมอนจริง
+        sw = ctypes.windll.user32.GetSystemMetrics(0)
+        sh = ctypes.windll.user32.GetSystemMetrics(1)
+        ref_frame = None      # ภาพรอบจุดเล็งรอบก่อน
+        ref_org = None
+        ref_t = 0.0
+        aim_off = (0.0, 0.0)  # ระยะเยื้อง จุดฉายแผนที่ -> ตัวมอนจริงบนจอ (EMA)
         while self.aim_running.is_set() and time.time() < deadline:
             t0 = time.time()
             # แคปแคบๆ รอบเป้าเดิมถ้ามี (เร็วกว่าแคปทั้งแผนที่หลายเท่า)
@@ -2436,6 +2510,31 @@ class EasyMacroApp(ctk.CTk):
                 ly = max(-6.0, min(6.0, vel[1] * self.AIM_LEAD))
                 ax, ay = tgt[0] + lx - cx, tgt[1] + ly - cy
                 px, py = self._aim_screen_point(cfg, center, ax, ay)
+                # เล็งละเอียด: ทุก ~0.12 วิ เทียบภาพรอบจุดเล็ง 2 เฟรม หา "ก้อนที่ขยับ"
+                # (ตรึงกรอบบนกริด 32px ให้สองเฟรมแคปตำแหน่งเดียวกันเป๊ะ ถึงจะเทียบได้)
+                R = self.AIM_REFINE_R
+                gx = max(0, min(sw - 2 * R, ((int(px) >> 5) << 5) - R))
+                gy = max(0, min(sh - 2 * R, ((int(py) >> 5) << 5) - R))
+                org = (gx, gy)
+                if t0 - ref_t >= 0.12:
+                    hit = None
+                    try:
+                        curf = grab_bgr((gx, gy, gx + 2 * R, gy + 2 * R))
+                        if ref_org == org and ref_frame is not None and t0 - ref_t <= 0.8:
+                            hit = find_moving_blob(ref_frame, curf, org, (px, py),
+                                                   avoid=center)
+                        ref_frame, ref_org, ref_t = curf, org, t0
+                    except Exception:
+                        pass
+                    if hit is not None and ((hit[0] - px) ** 2
+                                            + (hit[1] - py) ** 2) <= (R * 0.95) ** 2:
+                        aim_off = (0.5 * aim_off[0] + 0.5 * (hit[0] - px),
+                                   0.5 * aim_off[1] + 0.5 * (hit[1] - py))
+                    else:
+                        # รอบนี้ไม่เจอก้อนขยับ — ค่อยๆ ถอยกลับหาจุดฉายแผนที่ กันเล็งค้างที่ผิด
+                        aim_off = (aim_off[0] * 0.8, aim_off[1] * 0.8)
+                px += aim_off[0]
+                py += aim_off[1]
                 sm = (px, py) if sm is None else (0.3 * sm[0] + 0.7 * px,
                                                   0.3 * sm[1] + 0.7 * py)
                 self.mouse_ctl.position = (int(round(sm[0])), int(round(sm[1])))
@@ -2768,8 +2867,7 @@ class EasyMacroApp(ctk.CTk):
 
     # ---- แท็บ 8: ฮีลเลือดอัตโนมัติ ----
     def _build_heal_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
+        box = self._tab_box(tab)
 
         ctk.CTkLabel(box, text="เฝ้าแถบเลือดเขียวมุมซ้ายบนของจอเกม (หากรอบเองอัตโนมัติ) เลือดต่ำกว่าเกณฑ์ = กดปุ่มให้ทันที\n"
                               "ตั้งได้หลายเกณฑ์ เช่น ต่ำกว่า 70% จิบยา / ต่ำกว่า 40% กดสกิลฮีลใหญ่ — ใช้ตอนเล่นเองก็ได้ ตอนฟาร์มก็ได้",
@@ -2928,8 +3026,7 @@ class EasyMacroApp(ctk.CTk):
 
     # ---- แท็บ 9: ตั้งค่าปุ่มลัด ----
     def _build_hotkey_tab(self, tab):
-        box = ctk.CTkFrame(tab, fg_color="transparent")
-        box.pack(fill="both", expand=True, padx=8, pady=4)
+        box = self._tab_box(tab)
 
         head = ctk.CTkFrame(box, fg_color="transparent")
         head.pack(fill="x", pady=(4, 10))
@@ -3646,7 +3743,12 @@ class EasyMacroApp(ctk.CTk):
 
     # ปุ่มในแถบย่อ: action -> ไอคอน (เรียงตามที่ใช้บ่อย)
     MINI_ACTIONS = [("clicker", "🖱️"), ("spammer", "⌨️"), ("buff", "⏰"),
-                    ("play", "▶"), ("walk", "🚶"), ("anchor", "📍")]
+                    ("play", "▶"), ("walk", "🚶"), ("anchor", "📍"),
+                    ("aim", "🌾"), ("heal", "💚")]
+    # ชื่อสั้นไว้โชว์สถานะในแถบย่อ ว่าตอนนี้ฟังก์ชันไหนทำงานอยู่
+    MINI_NAMES = {"clicker": "คลิก", "spammer": "กดรัว", "buff": "บัพ",
+                  "play": "มาโคร", "walk": "เดิน", "anchor": "จุดยืน",
+                  "aim": "ฟาร์ม", "heal": "ฮีล"}
 
     def _toggle_mini(self):
         if self._mini:
@@ -3669,7 +3771,7 @@ class EasyMacroApp(ctk.CTk):
         self.overrideredirect(True)
         self.attributes("-topmost", True)   # โหมดย่ออยู่บนสุดเสมอ ไม่งั้นหาไม่เจอ
         self.minsize(1, 1)
-        w, h = 268, 92
+        w, h = 344, 92   # กว้างขึ้นรับ 8 ปุ่ม + ข้อความสถานะชื่อฟังก์ชันที่ทำงานอยู่
         if self._mini_pos:
             x, y = self._mini_pos
         else:   # ครั้งแรก: มุมขวาล่าง เหนือ taskbar
@@ -3690,7 +3792,7 @@ class EasyMacroApp(ctk.CTk):
         # กระตุ้นหน้าต่างใหม่ให้ขอบ/taskbar กลับมาครบ
         self.withdraw()
         self.deiconify()
-        self.minsize(700, 620)
+        self.minsize(560, 420)
         self._header.pack(fill="x")
         self._footer.pack(fill="x", side="bottom")
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(6, 0))
@@ -3720,7 +3822,8 @@ class EasyMacroApp(ctk.CTk):
         row.pack(fill="both", expand=True, padx=8, pady=(3, 7))
         handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
                     "buff": self.toggle_buff, "play": self.toggle_play,
-                    "walk": self.toggle_walk, "anchor": self.toggle_anchor}
+                    "walk": self.toggle_walk, "anchor": self.toggle_anchor,
+                    "aim": self.toggle_aim, "heal": self.toggle_heal}
         labels = dict(HOTKEY_ACTIONS)
         self.mini_btns = {}
         for action, icon in self.MINI_ACTIONS:
@@ -3767,7 +3870,9 @@ class EasyMacroApp(ctk.CTk):
                   "buff": self.buff_running.is_set(),
                   "play": self.macro_playing.is_set(),
                   "walk": self.walk_running.is_set(),
-                  "anchor": self.anchor_running.is_set()}
+                  "anchor": self.anchor_running.is_set(),
+                  "aim": self.aim_running.is_set(),
+                  "heal": self.heal_running.is_set()}
         for action, btn in self.mini_btns.items():
             if states[action]:
                 btn.configure(fg_color=GREEN, hover_color="#268c60")
@@ -3776,14 +3881,17 @@ class EasyMacroApp(ctk.CTk):
         if self.recording:
             self.mini_status.configure(text="●  อัดมาโคร...", text_color=RED)
         elif any(states.values()):
-            icons = " ".join(icon for a, icon in self.MINI_ACTIONS if states[a])
-            self.mini_status.configure(text=f"●  {icons}", text_color=GREEN)
+            # บอกชื่อฟังก์ชันที่ทำงานอยู่ตรงๆ — เห็นแวบเดียวรู้เลยว่าเปิดอะไรค้างไว้
+            names = " + ".join(self.MINI_NAMES[a] for a, _ in self.MINI_ACTIONS
+                               if states[a])
+            self.mini_status.configure(text=f"●  {names}", text_color=GREEN)
         else:
             self.mini_status.configure(text="●  พร้อม", text_color=GRAY)
 
     # ---------------------------------------------- อัพเดทออนไลน์ ----
     def _check_update_clicked(self):
         self.update_btn.configure(state="disabled")
+        self.header_upd_btn.configure(state="disabled", text="🔄 กำลังเช็ค...")
         self.update_status.configure(text="กำลังตรวจสอบ...", text_color=GRAY)
         threading.Thread(target=self._check_update_worker, args=(True,), daemon=True).start()
 
@@ -3799,15 +3907,18 @@ class EasyMacroApp(ctk.CTk):
 
     def _check_update_done(self, info, manual):
         self.update_btn.configure(state="normal")
+        self.header_upd_btn.configure(state="normal", text=f"🔄 v{APP_VERSION}")
         if info == "error":
             # เช็คอัตโนมัติแล้วเน็ตมีปัญหา — เงียบไว้ ไม่ต้องกวนผู้ใช้
             if manual:
                 self.update_status.configure(text="⚠️ เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง",
                                              text_color=ORANGE)
+                self._set_status("เช็คอัพเดทไม่สำเร็จ — เน็ตมีปัญหา ลองใหม่อีกที", ORANGE)
             return
         if info is None:
             if manual:
                 self.update_status.configure(text="✅ เป็นเวอร์ชันล่าสุดแล้ว", text_color=GREEN)
+                self._set_status(f"เป็นเวอร์ชันล่าสุดแล้ว (v{APP_VERSION})", GREEN)
             return
         self.update_status.configure(text=f"🆕 มีเวอร์ชันใหม่ v{info['version']}",
                                      text_color=ORANGE)
@@ -3915,9 +4026,29 @@ class EasyMacroApp(ctk.CTk):
             # กันพลาด: ไฟล์จองที่/หน้า error ไม่ใช่โปรแกรมจริง (exe จริงใหญ่หลายสิบ MB)
             raise RuntimeError("ไฟล์โปรแกรมที่โหลดมาเล็กผิดปกติ — ช่องทางอัพเดทยังไม่พร้อม")
         exe_name = os.path.basename(sys.executable)
-        new_name = exe_name + ".new"
-        with open(os.path.join(APP_DIR, new_name), "wb") as f:
+        new_name = "EasyMacro.update.exe"   # ลงท้าย .exe ให้ทดสอบรันได้ก่อนสลับทับ
+        new_path = os.path.join(APP_DIR, new_name)
+        with open(new_path, "wb") as f:
             f.write(data)
+        # เช็คก่อนเสมอ: ลองรันไฟล์ใหม่แบบทดสอบ (--selftest) บนเครื่องนี้ก่อนค่อยสลับทับ
+        # เครื่องบางเครื่องขาดไลบรารีของ Windows/โดนแอนตี้ไวรัสกวน — รันไม่ผ่านก็คง
+        # เวอร์ชันเดิมไว้ ผู้ใช้ยังใช้งานต่อได้ ไม่กลายเป็นโปรแกรมเปิดไม่ขึ้น
+        try:
+            r = subprocess.run([new_path, "--selftest"], timeout=120,
+                               creationflags=subprocess.CREATE_NO_WINDOW,
+                               capture_output=True)
+            # exe แบบไม่มีคอนโซลอาจพิมพ์ข้อความไม่ออก — ยึด exit code เป็นหลัก
+            # (บูตไม่ผ่านจะได้โค้ดไม่เท่ากับ 0 หรือค้างจน timeout ซึ่งโยน exception เอง)
+            ok = r.returncode == 0
+        except Exception:
+            ok = False
+        if not ok:
+            try:
+                os.remove(new_path)
+            except OSError:
+                pass
+            raise RuntimeError("เวอร์ชันใหม่ทดสอบรันบนเครื่องนี้ไม่ผ่าน — คงเวอร์ชันเดิมไว้ "
+                               "(ลองรันไฟล์ แก้เปิดไม่ขึ้น.bat แล้วอัพเดทใหม่)")
         # สคริปต์รอโปรแกรมปิดก่อน แล้วค่อยเอาไฟล์ใหม่ทับ เสร็จแล้วเปิดโปรแกรมขึ้นมาใหม่
         bat = os.path.join(APP_DIR, "_easymacro_update.bat")
         pid = os.getpid()
@@ -4101,5 +4232,10 @@ start "" "{exe_name}"
 
 
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        # โหมดเช็คตัวเอง — ตัวอัพเดทเรียกทดสอบไฟล์ใหม่ก่อนสลับทับ: บูตมาถึงบรรทัดนี้ได้
+        # แปลว่าไลบรารีทุกตัวโหลดผ่านบนเครื่องนี้จริง (import ทั้งหมดอยู่หัวไฟล์)
+        print("selftest-ok")
+        sys.exit(0)
     app = EasyMacroApp()
     app.mainloop()
