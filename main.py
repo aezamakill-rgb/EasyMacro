@@ -59,7 +59,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.12.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -952,11 +952,15 @@ KEY_DISPLAY = {
     "media_play_pause": "Media เล่น/พัก", "media_next": "Media ถัดไป",
     "media_previous": "Media ก่อนหน้า", "media_volume_up": "เสียง +",
     "media_volume_down": "เสียง -", "media_volume_mute": "ปิดเสียง",
+    # ปุ่ม F13-F20 — เม้าส์เกมมิ่งหลายรุ่นให้ตั้งปุ่มพิเศษยิงเป็นปุ่มพวกนี้ (ไม่ชนปุ่มจริง)
+    **{f"f{i}": f"F{i} (ปุ่มเม้าส์พิเศษ?)" for i in range(13, 21)},
 }
 
 # รหัส vk ของปุ่มที่อ่านชื่อไม่ได้จาก char -> ชื่อที่แสดง
 VK_DISPLAY = {
     **{96 + i: f"Num {i}" for i in range(10)},
+    # F13-F24 (vk 124-135) — ปุ่มพิเศษที่โปรแกรมเม้าส์เกมมิ่งชอบใช้
+    **{124 + i: f"F{13 + i} (ปุ่มเม้าส์พิเศษ?)" for i in range(12)},
     106: "Num *", 107: "Num +", 109: "Num -", 110: "Num .", 111: "Num /",
     186: ";", 187: "=", 188: ",", 189: "-", 190: ".", 191: "/",
     192: "`", 219: "[", 220: "\\", 221: "]", 222: "'",
@@ -965,7 +969,22 @@ VK_DISPLAY = {
 MOUSE_DISPLAY = {
     "middle": "เม้าส์กลาง", "x1": "เม้าส์ข้าง X1", "x2": "เม้าส์ข้าง X2",
     "left": "เม้าส์ซ้าย", "right": "เม้าส์ขวา",
+    "scroll_up": "ล้อเลื่อนขึ้น", "scroll_down": "ล้อเลื่อนลง",
+    "scroll_left": "เอียงล้อซ้าย", "scroll_right": "เอียงล้อขวา",
 }
+
+
+def scroll_to_id(dx, dy):
+    """แปลงทิศการหมุน/เอียงล้อเม้าส์เป็นรหัสปุ่มลัด — ล้อเอียงคือปุ่มพิเศษของเม้าส์หลายรุ่น"""
+    if dy > 0:
+        return "mouse:scroll_up"
+    if dy < 0:
+        return "mouse:scroll_down"
+    if dx < 0:
+        return "mouse:scroll_left"
+    if dx > 0:
+        return "mouse:scroll_right"
+    return None
 
 
 def key_to_id(key):
@@ -2912,9 +2931,14 @@ class EasyMacroApp(ctk.CTk):
         box = ctk.CTkFrame(tab, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=8, pady=4)
 
-        ctk.CTkLabel(box, text="ตั้งปุ่มลัดเปิด/ปิดแต่ละฟังก์ชันเองได้ — กดปุ่มด้านขวาแล้วกดปุ่มที่ต้องการ\n"
-                              "ใช้ได้ทั้งปุ่มคีย์บอร์ด (รวม Numpad, ปุ่ม Media) และปุ่มเม้าส์ (กลาง / ข้าง X1, X2)",
-                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 10))
+        head = ctk.CTkFrame(box, fg_color="transparent")
+        head.pack(fill="x", pady=(4, 10))
+        ctk.CTkLabel(head, text="ตั้งปุ่มลัดเปิด/ปิดแต่ละฟังก์ชันเองได้ — กดปุ่มด้านขวาแล้วกดปุ่มที่ต้องการ\n"
+                               "ใช้ได้ทั้งคีย์บอร์ด (รวม Numpad, Media, F13-F24) และเม้าส์ (กลาง, X1, X2, เอียง/หมุนล้อ)",
+                     text_color="#aaaaaa", justify="left").pack(side="left", anchor="w")
+        ctk.CTkButton(head, text="🖱️ ทดสอบปุ่มเม้าส์", width=140,
+                      fg_color="#444444", hover_color="#555555",
+                      command=self._open_input_tester).pack(side="right", padx=4)
 
         self.hotkey_btns = {}
         for action, label in HOTKEY_ACTIONS:
@@ -2992,6 +3016,68 @@ class EasyMacroApp(ctk.CTk):
         return ("คลิกปุ่มที่ต้องการเปลี่ยน แล้วกดปุ่มคีย์บอร์ดหรือคลิกปุ่มเม้าส์ที่จะใช้\n"
                 "Esc = ยกเลิกการตั้ง  |  ใช้คลิกซ้าย/ขวาเป็นปุ่มลัดไม่ได้ (จะชนกับการเล่นเกม)")
 
+    def _open_input_tester(self):
+        """หน้าต่างทดสอบ: กดปุ่มเม้าส์/คีย์บอร์ดแล้วดูว่าโปรแกรมมองเห็นเป็นปุ่มอะไร
+
+        ไว้ไล่เช็คเม้าส์ที่มีปุ่มพิเศษหลายปุ่ม — ปุ่มไหนขึ้นชื่อ = ผูกปุ่มลัดได้เลย
+        ปุ่มไหนเงียบ = Windows มองไม่เห็น ต้องให้โปรแกรมของเม้าส์แปลงเป็น F13-F24 ก่อน"""
+        if self._capturing:
+            return
+        win = ctk.CTkToplevel(self)
+        win.title("🖱️ ทดสอบปุ่มเม้าส์/คีย์บอร์ด")
+        win.geometry("560x400")
+        win.attributes("-topmost", True)
+        self._capturing = "tester"   # พักปุ่มลัดจริงชั่วคราว กันเผลอสั่งงานระหว่างทดสอบ
+        ctk.CTkLabel(win, text="กดปุ่มเม้าส์ทีละปุ่ม (ไล่ให้ครบทุกปุ่ม) หรือปุ่มคีย์บอร์ด — ชื่อที่ขึ้น = ใช้ตั้งปุ่มลัดได้\n"
+                              "ปุ่มไหนกดแล้วไม่ขึ้นอะไรเลย = Windows มองไม่เห็น ให้เปิดโปรแกรมของเม้าส์\n"
+                              "(Logitech G HUB / Razer Synapse / อื่นๆ) ตั้งปุ่มนั้นให้ยิงเป็น F13-F24 แล้วมาทดสอบใหม่",
+                     justify="left", text_color="#aaaaaa").pack(anchor="w", padx=12, pady=(10, 4))
+        logbox = ctk.CTkTextbox(win, font=ctk.CTkFont(size=14))
+        logbox.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        logbox.configure(state="disabled")
+
+        def log(line):
+            def _do():
+                try:
+                    logbox.configure(state="normal")
+                    logbox.insert("1.0", line + "\n")   # ล่าสุดอยู่บนสุด
+                    logbox.configure(state="disabled")
+                except Exception:
+                    pass
+            self.after(0, _do)
+
+        def on_press(key, injected=False):
+            if injected:
+                return
+            hid = key_to_id(key)
+            if hid:
+                log(f"⌨️ {hotkey_display(hid)}")
+
+        def on_click(x, y, button, pressed, injected=False):
+            if injected or not pressed:
+                return
+            note = "  ← ปุ่มนี้ตั้งเป็นปุ่มลัดไม่ได้" if button in (Button.left, Button.right) else "  ✓ ใช้ได้"
+            log(f"🖱️ {hotkey_display(button_to_id(button))}{note}")
+
+        def on_scroll(x, y, dx, dy, injected=False):
+            if injected:
+                return
+            hid = scroll_to_id(dx, dy)
+            if hid:
+                log(f"🖱️ {hotkey_display(hid)}  ✓ ใช้ได้")
+
+        kl = keyboard.Listener(on_press=on_press)
+        ml = mouse.Listener(on_click=on_click, on_scroll=on_scroll)
+        kl.start()
+        ml.start()
+
+        def on_close():
+            kl.stop()
+            ml.stop()
+            self._capturing = None
+            win.destroy()
+        win.protocol("WM_DELETE_WINDOW", on_close)
+
     def _begin_capture(self, action):
         if self._capturing:
             return
@@ -2999,7 +3085,7 @@ class EasyMacroApp(ctk.CTk):
         self.hotkey_btns[action].configure(text="⌨️ กดปุ่มเลย...", fg_color=ORANGE,
                                            hover_color="#c78a2e")
         self.hotkey_hint.configure(
-            text="👉 กดปุ่มคีย์บอร์ด หรือคลิกปุ่มเม้าส์ (กลาง/X1/X2) ที่ต้องการ  |  Esc = ยกเลิก",
+            text="👉 กดปุ่มคีย์บอร์ด / คลิกปุ่มเม้าส์ (กลาง, X1, X2) / เอียง-หมุนล้อเม้าส์ ที่ต้องการ  |  Esc = ยกเลิก",
             text_color=ORANGE)
 
         def on_press(key, injected=False):
@@ -3024,8 +3110,16 @@ class EasyMacroApp(ctk.CTk):
             self.after(0, self._finish_capture, button_to_id(button))
             return False
 
+        def on_scroll(x, y, dx, dy, injected=False):
+            if injected:
+                return
+            hid = scroll_to_id(dx, dy)
+            if hid:
+                self.after(0, self._finish_capture, hid)
+                return False
+
         kl = keyboard.Listener(on_press=on_press)
-        ml = mouse.Listener(on_click=on_click)
+        ml = mouse.Listener(on_click=on_click, on_scroll=on_scroll)
         kl.start(); ml.start()
         self._capture_listeners = [kl, ml]
 
@@ -3076,7 +3170,8 @@ class EasyMacroApp(ctk.CTk):
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
-                  "anchor": "จุดยืน", "aim": "ฟาร์มมอน", "combo": "ปุ่มรวม"}
+                  "anchor": "จุดยืน", "aim": "ฟาร์มมอน", "heal": "ฮีลเลือด",
+                  "combo": "ปุ่มรวม"}
         # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
             f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS if self.hotkeys.get(a)))
@@ -3514,10 +3609,25 @@ class EasyMacroApp(ctk.CTk):
         else:
             self._held_hotkeys.discard(hid)
 
+    def _on_hotkey_scroll(self, x, y, dx, dy, injected=False):
+        if injected or self._capturing:
+            return
+        hid = scroll_to_id(dx, dy)
+        if hid is None or hid not in self.hotkeys.values():
+            return
+        # หมุนล้อทีเดียวยิงหลาย event ติดกัน — กันเปิดๆ ปิดๆ รัว ให้นับครั้งเดียวใน 0.6 วิ
+        now = time.time()
+        if now - self._last_scroll_hk.get(hid, 0) < 0.6:
+            return
+        self._last_scroll_hk[hid] = now
+        self._dispatch_hotkey(hid)
+
     def _start_hotkey_listener(self):
+        self._last_scroll_hk = {}
         self._hotkeys_kb = keyboard.Listener(on_press=self._on_hotkey_press,
                                              on_release=self._on_hotkey_release)
-        self._hotkeys_ms = mouse.Listener(on_click=self._on_hotkey_click)
+        self._hotkeys_ms = mouse.Listener(on_click=self._on_hotkey_click,
+                                          on_scroll=self._on_hotkey_scroll)
         self._hotkeys_kb.start()
         self._hotkeys_ms.start()
 
