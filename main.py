@@ -14,7 +14,9 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
               กันจับไอคอน UI บนแผนที่เป็นมอนปลอม + แผนที่ว่างจะเดินลาดตระเวนหามอนเอง
               ตามวงฟ้าตัวผู้เล่นบนแผนที่ (แมพแผนที่นิ่ง/หนีบขอบ ตัวเราไม่อยู่กลางกรอบก็ฟาร์มถูก)
               รู้ตัวเมื่อมองไม่เห็นแผนที่ (หลุดจากเกม/แผนที่ถูกปิด) — หยุดกดปุ่มรอจนกว่าจะเห็น
-              💚 ฮีลอัตโนมัติ: เฝ้าแถบเลือดเขียวมุมซ้ายบน เลือดต่ำกว่าเกณฑ์หยุดทุกอย่างกดฮีลรัว
+  💚 ฮีลเลือด = แท็บแยก: เฝ้าแถบเลือดเขียวมุมซ้ายบนตลอดเวลา (เล่นเอง/ฟาร์มก็ได้)
+              ตั้งได้ 3 ชุด (เกณฑ์% + ปุ่ม + คูลดาวน์ ต่อชุด) เลือดต่ำกว่าเกณฑ์ชุดไหนกดปุ่มชุดนั้น
+              ตอนฟาร์ม: เลือดต่ำ = หยุดเดิน/ตี ไปกดฮีลก่อนเสมอ (ใช้ค่าชุดเดียวกัน)
               เริ่มฟาร์ม/เฝ้าจุดยืนแล้วโปรแกรมดึงหน้าต่างเกมขึ้นมาโฟกัสให้เอง
   🎛 ปุ่มรวม = ตั้งปุ่มเองได้ 1 ปุ่ม เริ่ม/หยุดหลายฟังก์ชันที่เลือกไว้พร้อมกัน
   รองรับปุ่มคีย์บอร์ดทุกปุ่ม (รวมปุ่มพิเศษ เช่น Numpad, ปุ่ม Media)
@@ -57,7 +59,7 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.10.0"
+APP_VERSION = "1.11.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -150,16 +152,17 @@ HOTKEY_ACTIONS = [
     ("walk", "🚶 เดินออโต้"),
     ("anchor", "📍 เฝ้าจุดยืน"),
     ("aim", "🌾 ฟาร์มมอน"),
+    ("heal", "💚 ฮีลเลือด"),
     ("combo", "🎛 ปุ่มรวม"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
                    "play": "key:f9", "buff": "key:f10", "walk": "key:f11",
-                   "anchor": "key:f12", "aim": None, "combo": None}
+                   "anchor": "key:f12", "aim": None, "heal": None, "combo": None}
 
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
                  ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน"),
-                 ("aim", "ฟาร์ม")]
+                 ("aim", "ฟาร์ม"), ("heal", "ฮีล")]
 
 MONSTER_FILE_PREFIX = "monster_"   # ชื่อไฟล์ภาพมอนที่บันทึกไว้ข้างๆ โปรแกรม
 
@@ -1024,6 +1027,7 @@ class EasyMacroApp(ctk.CTk):
         self.walk_running = threading.Event()
         self.anchor_running = threading.Event()
         self.aim_running = threading.Event()
+        self.heal_running = threading.Event()          # เฝ้าหลอดเลือด+ฮีลอัตโนมัติ
         self.aim_preview_running = threading.Event()   # หน้าต่างทดสอบการมองเห็น
         self._preview_win = None
         self._pv = {}                                  # ค่าที่หน้าต่างทดสอบใช้ (อ่านจาก UI ฝั่งเธรดหลัก)
@@ -1102,6 +1106,7 @@ class EasyMacroApp(ctk.CTk):
         tab_walk = self.tabs.add("🚶 เดินออโต้")
         tab_anchor = self.tabs.add("📍 จุดยืน")
         tab_aim = self.tabs.add("🌾 ฟาร์มมอน")
+        tab_heal = self.tabs.add("💚 ฮีลเลือด")
         tab_hotkey = self.tabs.add("⚙️ ปุ่มลัด")
         self._build_clicker_tab(tab_click)
         self._build_spammer_tab(tab_spam)
@@ -1110,6 +1115,7 @@ class EasyMacroApp(ctk.CTk):
         self._build_walk_tab(tab_walk)
         self._build_anchor_tab(tab_anchor)
         self._build_aim_tab(tab_aim)
+        self._build_heal_tab(tab_heal)
         self._build_hotkey_tab(tab_hotkey)
 
         # ===== แถบปุ่มลัดด้านล่าง =====
@@ -1785,20 +1791,9 @@ class EasyMacroApp(ctk.CTk):
                                              command=self._toggle_aim_preview)
         self.aim_preview_btn.pack(side="right", padx=(6, 10))
 
-        r6 = ctk.CTkFrame(box)
-        r6.pack(fill="x", pady=4)
-        self.heal_on = ctk.CTkSwitch(r6, text="💚 ฮีลอัตโนมัติ: เลือดต่ำกว่า",
-                                     command=self._save_config)
-        self.heal_on.pack(side="left", padx=(12, 4), pady=8)
-        self.heal_pct = ctk.CTkEntry(r6, width=48, justify="center")
-        self.heal_pct.insert(0, "40")
-        self.heal_pct.pack(side="left")
-        ctk.CTkLabel(r6, text="% หยุดทุกอย่างกดปุ่มฮีลรัว ปุ่ม:").pack(side="left", padx=(4, 6))
-        self.heal_key = ctk.CTkEntry(r6, width=56, justify="center")
-        self.heal_key.insert(0, "9")
-        self.heal_key.pack(side="left")
-        ctk.CTkLabel(r6, text="(อ่านแถบเลือดเขียวมุมซ้ายบนของจอเกมเอง)",
-                     text_color="#888888").pack(side="left", padx=8)
+        ctk.CTkLabel(box, text="💚 เลือดต่ำแล้วให้หยุดฟาร์มไปกดฮีลก่อน — ตั้งค่าที่แท็บ \"💚 ฮีลเลือด\" "
+                              "(ติ๊กเปิดไว้ ระบบฟาร์มใช้ค่าชุดเดียวกันอัตโนมัติ)",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=4, pady=(6, 0))
 
         ctk.CTkLabel(box, text="กด 👁 ทดสอบการมองเห็น ดูภาพสดว่าบอทจับจุดมอน/จุดวาร์ปติดไหม (ยังไม่กดปุ่มลงเกม)\n"
                               "เล็งตัว = เดินหามอน+เม้าส์ชี้ตาม แล้วกดสกิล (ไม่คลิก) | AOE = ถึงระยะแล้วกดสกิลเลย\n"
@@ -2132,17 +2127,11 @@ class EasyMacroApp(ctk.CTk):
             if hwnd:
                 self.aim_status.configure(text="🎯 ดึงหน้าต่างเกมขึ้นมาแล้ว — เริ่มฟาร์ม",
                                           text_color=GREEN)
-            try:
-                heal_pct = min(90, max(5, int(self.heal_pct.get())))
-            except ValueError:
-                heal_pct = 40
-            heal_key = self.heal_key.get().strip().lower()
             cfg = {"keys": keys, "atk_secs": atk_secs, "step_secs": step_secs,
                    "reach": reach, "region": list(self.aim_region),
                    "sens": int(round(self.aim_sens.get())),
                    "avoid": avoid, "hwnd": hwnd,
-                   "heal_on": bool(self.heal_on.get()) and bool(heal_key),
-                   "heal_pct": heal_pct, "heal_key": heal_key,
+                   "heal_rows": self._heal_row_values(),   # ใช้ค่าชุดเดียวกับแท็บฮีล
                    "cal": self._aim_cal,   # ใช้ dict เดียวกัน — จูนต่อเนื่องระหว่างเดินอัปเดตถึงกัน
                    "aim_mode": self.skill_mode.get().startswith("เล็งตัว"),
                    "swap_lr": bool(self.walk_swap_lr.get()),
@@ -2325,20 +2314,29 @@ class EasyMacroApp(ctk.CTk):
             self._sleep_unless_stopped(self.aim_running, 0.22 + random.random() * 0.1)
 
     def _heal_burst(self, cfg, hp_region, hp_peak):
-        """เลือดต่ำ — พักเดิน/ตีทุกอย่าง กดปุ่มฮีลรัวจนเลือดพ้นเขตปลอดภัย (หรือครบ 8 วิ)
+        """เลือดต่ำ — พักเดิน/ตีทุกอย่าง กดปุ่มฮีล (ตามชุดที่ตั้งในแท็บฮีล) จนเลือด
+        พ้นเขตปลอดภัย หรือครบ 8 วิ
 
         เติมเกินเส้นอันตรายพอสมควรค่อยกลับไปฟาร์ม (hysteresis) — ไม่งั้นเลือดแกว่ง
         แถวเส้นพอดี บอทจะสลับฮีล/ตีถี่ยิกไม่เป็นอันทำอะไร"""
-        safe = min(95.0, cfg["heal_pct"] + 25.0)
+        rows = [dict(r, next=0.0) for r in cfg["heal_rows"]]
+        safe = min(95.0, max(r["pct"] for r in rows) + 25.0)
         t0 = time.time()
         while self.aim_running.is_set() and time.time() - t0 < 8:
-            self._press_attack_key(cfg["heal_key"])
             try:
                 pct = hp_green_width(grab_bgr(hp_region)) / hp_peak * 100
             except Exception:
                 break
+            now = time.time()
+            pressed = []
+            for r in rows:
+                if pct < r["pct"] and now >= r["next"]:
+                    self._press_attack_key(r["key"])
+                    r["next"] = now + r["cd"]
+                    pressed.append(r["key"].upper())
             self._set_aim_status(
-                f"💚 เลือด {pct:.0f}% — กดฮีล ({cfg['heal_key'].upper()}) รัว...", ORANGE)
+                f"💚 เลือด {pct:.0f}% — กดฮีล ({' + '.join(pressed) if pressed else 'รอคูลดาวน์'})...",
+                ORANGE)
             if pct >= safe:
                 break
             self._sleep_unless_stopped(self.aim_running, 0.25)
@@ -2549,7 +2547,8 @@ class EasyMacroApp(ctk.CTk):
                     self._sleep_unless_stopped(self.aim_running, 1.0)
                     continue
                 # เฝ้าหลอดเลือดตัวเอง — เลือดต่ำสำคัญกว่าทุกอย่าง สลับไปกดฮีลรัวก่อน
-                if cfg["heal_on"]:
+                # (ถ้าเปิดเฝ้าจากแท็บฮีลค้างไว้ เธรดนั้นกดให้อยู่แล้ว ไม่ต้องกดซ้ำซ้อน)
+                if cfg["heal_rows"] and not self.heal_running.is_set():
                     if hp_region is None and now >= hp_next_find:
                         hp_region = find_hp_bar(window_origin(cfg["hwnd"]))
                         hp_next_find = now + 10   # หาไม่เจอค่อยลองใหม่ ไม่สแกนถี่ให้ช้า
@@ -2559,7 +2558,8 @@ class EasyMacroApp(ctk.CTk):
                     if hp_region is not None:
                         hpw = hp_green_width(grab_bgr(hp_region))
                         hp_peak = max(hp_peak, hpw)
-                        if hp_peak >= 40 and hpw / hp_peak * 100 < cfg["heal_pct"]:
+                        if hp_peak >= 40 and any(hpw / hp_peak * 100 < r["pct"]
+                                                 for r in cfg["heal_rows"]):
                             release()
                             self._heal_burst(cfg, hp_region, hp_peak)
                             prog_gray = None
@@ -2747,7 +2747,167 @@ class EasyMacroApp(ctk.CTk):
             self.aim_btn.configure(text=f"▶  เริ่มฟาร์มมอน{suffix}", fg_color=GREEN, hover_color="#268c60")
         self._refresh_status()
 
-    # ---- แท็บ 8: ตั้งค่าปุ่มลัด ----
+    # ---- แท็บ 8: ฮีลเลือดอัตโนมัติ ----
+    def _build_heal_tab(self, tab):
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+
+        ctk.CTkLabel(box, text="เฝ้าแถบเลือดเขียวมุมซ้ายบนของจอเกม (หากรอบเองอัตโนมัติ) เลือดต่ำกว่าเกณฑ์ = กดปุ่มให้ทันที\n"
+                              "ตั้งได้หลายเกณฑ์ เช่น ต่ำกว่า 70% จิบยา / ต่ำกว่า 40% กดสกิลฮีลใหญ่ — ใช้ตอนเล่นเองก็ได้ ตอนฟาร์มก็ได้",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 8))
+
+        self.heal_rows = []
+        for i, (pct0, key0) in enumerate((("40", "9"), ("70", ""), ("25", ""))):
+            row = ctk.CTkFrame(box)
+            row.pack(fill="x", pady=3)
+            en = ctk.CTkCheckBox(row, text=f"ชุด {i + 1}:", width=70,
+                                 checkbox_width=20, checkbox_height=20,
+                                 command=self._save_config)
+            en.pack(side="left", padx=(10, 2), pady=7)
+            ctk.CTkLabel(row, text="เลือดต่ำกว่า").pack(side="left", padx=(4, 4))
+            pct = ctk.CTkEntry(row, width=48, justify="center")
+            pct.insert(0, pct0)
+            pct.pack(side="left")
+            ctk.CTkLabel(row, text="% กดปุ่ม").pack(side="left", padx=(4, 4))
+            key = ctk.CTkEntry(row, width=64, justify="center")
+            key.insert(0, key0)
+            key.pack(side="left")
+            ctk.CTkLabel(row, text="กดซ้ำทุก").pack(side="left", padx=(10, 4))
+            cd = ctk.CTkEntry(row, width=48, justify="center")
+            cd.insert(0, "0.5")
+            cd.pack(side="left")
+            ctk.CTkLabel(row, text="วิ").pack(side="left", padx=(4, 8))
+            self.heal_rows.append({"enabled": en, "pct": pct, "key": key, "cd": cd})
+
+        self.heal_status = ctk.CTkLabel(box, text="ยังไม่เริ่ม — ติ๊กเลือกชุดที่จะใช้ แล้วกดเริ่ม",
+                                        text_color="#888888", justify="left")
+        self.heal_status.pack(anchor="w", padx=4, pady=(8, 4))
+
+        self.heal_btn = ctk.CTkButton(box, text="▶  เริ่มเฝ้าหลอดเลือด", height=44,
+                                      font=ctk.CTkFont(size=15, weight="bold"),
+                                      fg_color=GREEN, hover_color="#268c60",
+                                      command=self.toggle_heal)
+        self.heal_btn.pack(fill="x", pady=6)
+
+        ctk.CTkLabel(box, text="💡 โหมด 🎯 ส่งปุ่มเข้าเกมโดยตรง (แท็บปุ่มลัด) ใช้กับฮีลได้ — เฝ้าเลือดไป ใช้เครื่องทำอย่างอื่นไป\n"
+                              "ตอนเปิดฟาร์มมอน ระบบฟาร์มจะใช้ค่าชุดเดียวกันนี้: เลือดต่ำ = หยุดเดิน/ตี ไปกดฮีลก่อนเสมอ",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=4)
+
+    def _heal_row_values(self):
+        """อ่านค่าชุดฮีลที่ติ๊กเปิดจาก UI -> [{'pct','key','cd'}] (ข้ามชุดที่กรอกไม่ครบ)"""
+        rows = []
+        for r in self.heal_rows:
+            if not r["enabled"].get():
+                continue
+            key = r["key"].get().strip().lower()
+            if not key:
+                continue
+            try:
+                pct = min(95.0, max(1.0, float(r["pct"].get())))
+            except ValueError:
+                continue
+            try:
+                cd = max(0.15, float(r["cd"].get()))
+            except ValueError:
+                cd = 0.5
+            rows.append({"pct": pct, "key": key, "cd": cd})
+        return rows
+
+    def _update_heal_ui(self):
+        hk = self._hk("heal")
+        suffix = f"  ({hk})" if hk and hk != "ยังไม่ตั้ง" else ""
+        if self.heal_running.is_set():
+            self.heal_btn.configure(text=f"⏹  หยุดเฝ้าหลอดเลือด{suffix}",
+                                    fg_color=RED, hover_color="#c04545")
+        else:
+            self.heal_btn.configure(text=f"▶  เริ่มเฝ้าหลอดเลือด{suffix}",
+                                    fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    def toggle_heal(self):
+        if self.heal_running.is_set():
+            self.heal_running.clear()
+            self._update_heal_ui()
+            return
+        rows = self._heal_row_values()
+        if not rows:
+            self.heal_status.configure(text="⚠️ ยังไม่ได้ติ๊กเปิดชุดฮีล หรือยังไม่ได้ใส่ปุ่ม",
+                                       text_color=ORANGE)
+            return
+        bg_hwnd = None
+        if self.bg_switch.get():
+            bg_hwnd = self._bg_target()
+            if not bg_hwnd:
+                return
+        self.heal_running.set()
+        threading.Thread(target=self._heal_loop, args=(rows, bg_hwnd), daemon=True).start()
+        self._update_heal_ui()
+
+    def _set_heal_status(self, text, color):
+        self.after(0, lambda: self.heal_status.configure(text=text, text_color=color))
+
+    def _heal_loop(self, rows, bg_hwnd):
+        """เฝ้าแถบเลือด: อ่านทุก ~0.15 วิ เลือดต่ำกว่าเกณฑ์ชุดไหนก็กดปุ่มชุดนั้น (มีคูลดาวน์รายชุด)"""
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        origin = window_origin(wins[0][0]) if wins else (0, 0)
+        bar = None
+        peak = 1
+        next_find = 0.0
+        zero_since = None   # แถบหายจากกรอบ (หน้าต่างขยับ/เปลี่ยนฉาก) — ต้องหาใหม่
+        for r in rows:
+            r["next"] = 0.0
+        try:
+            while self.heal_running.is_set():
+                now = time.time()
+                if bar is None:
+                    if now >= next_find:
+                        bar = find_hp_bar(origin)
+                        next_find = now + 5
+                        if bar is None:
+                            self._set_heal_status(
+                                "🔍 หาแถบเลือดเขียวมุมซ้ายบนไม่เจอ — เปิดเกมให้เห็นหลอดเลือด (ลองใหม่ทุก 5 วิ)",
+                                ORANGE)
+                    self._sleep_unless_stopped(self.heal_running, 0.3)
+                    continue
+                w = hp_green_width(grab_bgr(bar))
+                if w == 0:
+                    if zero_since is None:
+                        zero_since = now
+                    elif now - zero_since > 3:
+                        bar, peak, zero_since = None, 1, None   # แถบหาย — เริ่มหาใหม่
+                        continue
+                else:
+                    zero_since = None
+                peak = max(peak, w)
+                if peak < 40:
+                    self._sleep_unless_stopped(self.heal_running, 0.15)
+                    continue
+                pct = w / peak * 100
+                pressed = []
+                for r in rows:
+                    if pct < r["pct"] and now >= r["next"]:
+                        try:
+                            if bg_hwnd:
+                                bg_key_press(bg_hwnd, r["key"])
+                            else:
+                                pydirectinput.press(r["key"])
+                        except Exception:
+                            pass
+                        r["next"] = now + r["cd"]
+                        pressed.append(r["key"].upper())
+                if pressed:
+                    self._set_heal_status(f"💚 เลือด {pct:.0f}% — กด {' + '.join(pressed)}", ORANGE)
+                elif any(pct < r["pct"] for r in rows):
+                    self._set_heal_status(f"💚 เลือด {pct:.0f}% — รอคูลดาวน์...", ORANGE)
+                else:
+                    self._set_heal_status(f"👀 เฝ้าอยู่ — เลือด {pct:.0f}%", GREEN)
+                self._sleep_unless_stopped(self.heal_running, 0.15)
+        except Exception as e:
+            self._set_heal_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+        self.heal_running.clear()
+        self.after(0, self._update_heal_ui)
+
+    # ---- แท็บ 9: ตั้งค่าปุ่มลัด ----
     def _build_hotkey_tab(self, tab):
         box = ctk.CTkFrame(tab, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=8, pady=4)
@@ -2911,6 +3071,7 @@ class EasyMacroApp(ctk.CTk):
         self._update_walk_ui()
         self._update_anchor_ui()
         self._update_aim_ui()
+        self._update_heal_ui()
         self._update_play_ui()
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
@@ -2932,7 +3093,8 @@ class EasyMacroApp(ctk.CTk):
                   ("กดบัพ", self.buff_running),
                   ("เดินออโต้", self.walk_running),
                   ("เฝ้าจุดยืน", self.anchor_running),
-                  ("ฟาร์มมอน", self.aim_running)]
+                  ("ฟาร์มมอน", self.aim_running),
+                  ("ฮีลเลือด", self.heal_running)]
         return [name for name, ev in checks if ev.is_set()]
 
     def _refresh_status(self):
@@ -3144,6 +3306,7 @@ class EasyMacroApp(ctk.CTk):
         self.walk_running.clear()
         self.anchor_running.clear()
         self.aim_running.clear()
+        self.heal_running.clear()
         self.walk_paused.clear()
         self.macro_playing.clear()
         if self.recording:
@@ -3154,6 +3317,7 @@ class EasyMacroApp(ctk.CTk):
         self._update_walk_ui()
         self._update_anchor_ui()
         self._update_aim_ui()
+        self._update_heal_ui()
         self._update_play_ui()
 
     def toggle_play(self):
@@ -3292,11 +3456,11 @@ class EasyMacroApp(ctk.CTk):
         running = {"clicker": self.clicker_running, "spammer": self.spammer_running,
                    "buff": self.buff_running, "play": self.macro_playing,
                    "walk": self.walk_running, "anchor": self.anchor_running,
-                   "aim": self.aim_running}
+                   "aim": self.aim_running, "heal": self.heal_running}
         handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
                     "buff": self.toggle_buff, "play": self.toggle_play,
                     "walk": self.toggle_walk, "anchor": self.toggle_anchor,
-                    "aim": self.toggle_aim}
+                    "aim": self.toggle_aim, "heal": self.toggle_heal}
         if any(running[a].is_set() for a in selected):
             # มีตัวไหนในชุดทำงานอยู่ = กดเพื่อหยุด — หยุดเฉพาะตัวที่กำลังทำงาน
             for a in selected:
@@ -3314,7 +3478,7 @@ class EasyMacroApp(ctk.CTk):
                     "record": self.toggle_record, "play": self.toggle_play,
                     "buff": self.toggle_buff, "walk": self.toggle_walk,
                     "anchor": self.toggle_anchor, "aim": self.toggle_aim,
-                    "combo": self.toggle_combo}
+                    "heal": self.toggle_heal, "combo": self.toggle_combo}
         for action, bound in self.hotkeys.items():
             if bound == hid:
                 self.after(0, handlers[action])
@@ -3681,9 +3845,7 @@ start "" "{exe_name}"
                                (self.attack_secs, "attack_secs"),
                                (self.walk_step_secs, "walk_step_secs"),
                                (self.reach_px, "reach_px"),
-                               (self.avoid_px, "avoid_px"),
-                               (self.heal_pct, "heal_pct"),
-                               (self.heal_key, "heal_key")):
+                               (self.avoid_px, "avoid_px")):
                 if key in cfg:
                     entry.delete(0, tk.END)
                     entry.insert(0, str(cfg[key]))
@@ -3701,8 +3863,19 @@ start "" "{exe_name}"
                     and all(isinstance(v, int) for v in areg)
                     and areg[2] - areg[0] >= 60 and areg[3] - areg[1] >= 60):
                 self.aim_region = areg
-            if cfg.get("heal_on"):
-                self.heal_on.select()
+            saved_heal = cfg.get("heal_rows")
+            if not saved_heal and cfg.get("heal_key"):
+                # ย้ายค่าจากเวอร์ชันเก่า (ฮีลเคยอยู่แท็บฟาร์ม แถวเดียว) มาเป็นชุดแรก
+                saved_heal = [{"enabled": bool(cfg.get("heal_on")),
+                               "pct": cfg.get("heal_pct", "40"),
+                               "key": cfg.get("heal_key", ""), "cd": "0.5"}]
+            for row, saved in zip(self.heal_rows, saved_heal or []):
+                for field in ("pct", "key", "cd"):
+                    if saved.get(field, "") != "":
+                        row[field].delete(0, tk.END)
+                        row[field].insert(0, str(saved[field]))
+                if saved.get("enabled"):
+                    row["enabled"].select()
             if cfg.get("walk_swap_lr"):
                 self.walk_swap_lr.select()
             if cfg.get("walk_swap_ud"):
@@ -3775,9 +3948,9 @@ start "" "{exe_name}"
             "walk_step_secs": self.walk_step_secs.get(),
             "reach_px": self.reach_px.get(),
             "avoid_px": self.avoid_px.get(),
-            "heal_on": bool(self.heal_on.get()),
-            "heal_pct": self.heal_pct.get(),
-            "heal_key": self.heal_key.get(),
+            "heal_rows": [{"enabled": bool(r["enabled"].get()),
+                           "pct": r["pct"].get(), "key": r["key"].get(),
+                           "cd": r["cd"].get()} for r in self.heal_rows],
             "aim_cal": self._aim_cal,
             "skill_mode": self.skill_mode.get(),
             "walk_swap_lr": bool(self.walk_swap_lr.get()),
