@@ -3,6 +3,7 @@
 โหมด: "selftest" (FakePerception + dry) | "shadow" (Perception จริง + dry) | "live" (จริง + จริง)
 perception/testing ถูก import แบบ lazy — selftest ต้องรันได้บนเครื่องที่ไม่มีเกม/ไม่มีจอ
 """
+import json
 import os
 import sys
 import tempfile
@@ -28,6 +29,17 @@ from agents.tasking import TaskAgent
 from agents.world_model import WorldModelAgent
 # PerceptionAgent / FakePerceptionAgent import ใน start() เท่านั้น (lazy)
 
+# กลุ่มปั้นตัวละคร (เฟสใหม่) — อาจยังไม่พร้อมตอน integration แรก
+# import แบบ try เพื่อไม่ให้ import orchestrator พังถ้าโมดูลยังไม่มี
+try:
+    from agents.progression import ProgressionAgent
+except Exception:
+    ProgressionAgent = None
+try:
+    from agents.maintenance import MaintenanceAgent
+except Exception:
+    MaintenanceAgent = None
+
 
 class AgentSystem:
     """สร้าง Context + agent ทุกตัว แล้วคุมวงจร start/stop ทั้งระบบ"""
@@ -50,7 +62,15 @@ class AgentSystem:
                 "notify_url": "",  # เทสห้ามยิง Discord จริง
                 "log_dir": tmp_dir,  # ไม่เขียน log ลงโฟลเดอร์จริงของเครื่อง
                 "warp_macro_file": os.path.join(tmp_dir, "warp_macro.json"),  # ไม่มีไฟล์จริง — คงที่ทุกเครื่อง
+                # เฟสปั้นตัวละคร — hermetic: ไม่พึ่ง OCR/roadmap จริง, ปิดงานดูแล
+                "manual_level": None, "maint_on": False,
+                "roadmap_file": os.path.join(tmp_dir, "roadmap.json"),
             })
+            # เขียนโรดแมปว่าง '[]' ลงไฟล์ temp ก่อนสร้าง Context — ให้ load_roadmap
+            # คืนค่าคุมได้จากไฟล์จริง (ไม่ให้ ProgressionAgent ไปอ่านโรดแมปจริง
+            # ของเครื่องผ่าน default_roadmap ซึ่งทำให้ selftest ไม่ hermetic)
+            with open(cfg["roadmap_file"], "w", encoding="utf-8") as f:
+                json.dump([], f)
         self.ctx = Context(config=cfg, dry_run=(mode != "live"),
                            log_dir=cfg.get("log_dir"))
         self.agents = []
@@ -63,7 +83,13 @@ class AgentSystem:
         ctx.halt.clear()  # restart ใน process เดิม: ล้างธงหยุดเก่า ไม่งั้นระบบเกิดใหม่เป็น zombie
         self.agents = [LearningAgent(ctx), SafetyAgent(ctx), ExecutionAgent(ctx),
                        EconomyAgent(ctx), CombatAgent(ctx), NavigationAgent(ctx),
-                       TaskAgent(ctx), PlanningAgent(ctx), WorldModelAgent(ctx)]
+                       TaskAgent(ctx), PlanningAgent(ctx)]
+        # กลุ่มปั้นตัวละคร — วางหลัง Planning ก่อน WorldModel (เพิ่มถ้าโมดูลพร้อม)
+        if ProgressionAgent is not None:
+            self.agents.append(ProgressionAgent(ctx))
+        if MaintenanceAgent is not None:
+            self.agents.append(MaintenanceAgent(ctx))
+        self.agents.append(WorldModelAgent(ctx))
         if self.mode == "selftest":
             from agents.testing import FakePerceptionAgent  # lazy — ใช้เฉพาะเทส
             self.agents.append(FakePerceptionAgent(ctx, scenario=self.scenario))

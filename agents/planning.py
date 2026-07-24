@@ -20,12 +20,13 @@ FLEE_EXIT_MARGIN = 10.0  # ออกจาก FLEE เมื่อ hp ฟื้�
 
 
 class PlanningAgent(BaseAgent):
-    SUBSCRIPTIONS = (M.T_WORLD_STATE, M.T_SESSION, M.T_SAFETY_STOP)
+    SUBSCRIPTIONS = (M.T_WORLD_STATE, M.T_PROG_STATE, M.T_SESSION, M.T_SAFETY_STOP)
     TICK = 0.5
 
     def __init__(self, ctx, name=None):
         super().__init__(ctx, name)
         self.state = None      # world.state ล่าสุด
+        self._prog = None      # progression.state ล่าสุด (level/band/need_travel/capped)
         self.last_goal = None  # goal ที่ประกาศครั้งก่อน
         self.last_pub = 0.0    # monotonic ตอนประกาศครั้งล่าสุด
         self.roadmap = None    # โรดแมป band ต่อเลเวล (อนาคต)
@@ -48,7 +49,9 @@ class PlanningAgent(BaseAgent):
     def on_event(self, ev):
         if ev.topic == M.T_WORLD_STATE:
             self.state = ev.data
-        # session/safety เปลี่ยน หรือ state ใหม่ → ตัดสินใจทันที ไม่รอ tick
+        elif ev.topic == M.T_PROG_STATE:
+            self._prog = ev.data
+        # session/safety/prog เปลี่ยน หรือ state ใหม่ → ตัดสินใจทันที ไม่รอ tick
         self._evaluate()
 
     def on_tick(self):
@@ -90,6 +93,17 @@ class PlanningAgent(BaseAgent):
                 bdist = math.hypot(bd[0], bd[1])
                 if bdist < float(self.ctx.config.get("boss_avoid_r", 120.0)):
                     return M.GOAL_FLEE, f"เจอบอสใกล้ ({bdist:.0f}px) — ถอยห่าง", {"boss": True}
+        # ปั้นตัวละคร (Progression): ต้องเดินทาง = TRAVEL ก่อน, ตัน = พักบอท (หลัง flee, ก่อน FARM)
+        # ลำดับสำคัญ: เช็ค need_travel ก่อน capped — ไม่งั้น band สุดท้ายที่ต้องวาร์ป (แต่เลเวลถึง cap
+        # แล้ว capped=True) จะโดน IDLE ดักไว้ตั้งแต่ยังไม่ได้เดินทางไปแมพ band นั้นเลย
+        prog = self._prog
+        if prog:
+            if prog.get("need_travel") and screen == "in_game":
+                band = prog.get("band") or {}
+                return M.GOAL_TRAVEL, "เดินทางไปแมพ band", {"macro": band.get("warp_macro")}
+            if prog.get("capped"):
+                # Progression ประกาศ event capped เองแล้ว — Planning แค่พักบอท ไม่ต้องแจ้งซ้ำ
+                return M.GOAL_IDLE, "ตันแล้ว 🎉 (Lv.cap)", {}
         if screen == "in_game":
             cfg = self.ctx.config
             params = {"leash_on": bool(cfg.get("leash_on", True)),

@@ -62,6 +62,20 @@ T_SAFETY_ALERT = "safety.alert"  # {"rule": str, "severity": "warn"|"critical", 
 T_SAFETY_STOP = "safety.stop"    # {"reason": str}   (Safety ตั้ง ctx.halt ก่อนเสมอ แล้วค่อยประกาศ)
 T_SESSION = "session.control"    # {"action": "start"|"stop"}
 
+# ---------------- Progression (ปั้นตัวละคร: อ่านเลเวล -> ไล่ band -> เดินทาง) ----------------
+T_PERC_LEVEL = "perception.level"    # {"level": int|None, "conf": float}  conf 0..1
+T_PROG_STATE = "progression.state"
+# {"level": int|None, "band_index": int, "band": {...}|None, "need_travel": bool,
+#  "traveling": bool, "capped": bool, "target_map": str}
+T_PROG_EVENT = "progression.event"
+# {"kind": "levelup"|"band_change"|"capped"|"traveled", "level": int, "band_index": int, ...}
+
+GOAL_TRAVEL = "TRAVEL"   # เดินทางไปแมพของ band ปัจจุบัน (เล่น warp macro ของ band)
+
+# ---------------- Maintenance (ดูแลตัวละคร: อัพสกิล/สเตต/จัดของ) ----------------
+T_MAINT_REQUEST = "maintenance.request"  # {"task": "skill"|"stat"|"inventory", "reason": str}
+T_MAINT_DONE = "maintenance.done"        # {"task": str, "ok": bool, "detail": str}
+
 # ---------------- Learning / ระบบ ----------------
 T_LEARN_METRIC = "learn.metric"       # {"name": str, "value": float, ...}
 T_LEARN_REPORT = "learn.report"       # {"uptime_sec":.., "deaths":.., "taps":.., ...}

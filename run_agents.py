@@ -44,13 +44,18 @@ def _num(x, d=0.0):
     return x if isinstance(x, (int, float)) else d
 
 
-def _status_line(goal, st, cmds):
-    """บรรทัดสถานะสั้นๆ เช่น  [FARM] hp 82% มอน 5 กอง3 dist_home 12 | cmds 132"""
+def _status_line(goal, st, cmds, prog=None):
+    """บรรทัดสถานะสั้นๆ เช่น  [FARM] hp 82% มอน 5 กอง3 dist_home 12 | cmds 132 | Lv.42 band 1"""
     hp = st.get("hp")
     hp_s = f"{hp * 100:.0f}%" if isinstance(hp, (int, float)) else "?"
-    return (f"[{goal}] hp {hp_s} มอน {st.get('monster_count', 0)} "
+    line = (f"[{goal}] hp {hp_s} มอน {st.get('monster_count', 0)} "
             f"กอง{st.get('cluster_size', 0)} "
             f"dist_home {_num(st.get('dist_home')):.0f} | cmds {cmds}")
+    if prog:  # มีข้อมูลเลเวล/band แล้วค่อยต่อท้าย
+        lvl = prog.get("level")
+        lvl_s = f"Lv.{lvl}" if lvl is not None else "Lv.?"
+        line += f" | {lvl_s} band {prog.get('band_index', 0)}"
+    return line
 
 
 def run_selftest(args):
@@ -84,10 +89,10 @@ def run_system(args, mode):
 
     # สมัครฟังเองไว้ทำบรรทัดสถานะ (ก่อน start จะได้ไม่พลาด)
     sub = system.ctx.bus.subscribe(M.T_WORLD_STATE, M.T_PLAN_GOAL, M.T_EXEC_APPLIED,
-                                   maxsize=2000)
+                                   M.T_PROG_STATE, maxsize=2000)
     system.start()
     deadline = (time.monotonic() + args.minutes * 60.0) if args.minutes > 0 else None
-    state, goal, cmds = {}, "-", 0
+    state, goal, cmds, prog = {}, "-", 0, {}
     last_print = 0.0
     rc = 0
     try:
@@ -99,13 +104,15 @@ def run_system(args, mode):
                     state = ev.data
                 elif ev.topic == M.T_PLAN_GOAL:
                     goal = ev.data.get("goal", "-")
+                elif ev.topic == M.T_PROG_STATE:
+                    prog = ev.data
                 else:  # exec.applied
                     cmds += 1
                 ev = sub.get(timeout=0)
             now = time.monotonic()
             if now - last_print >= 2.0:
                 last_print = now
-                print(_status_line(goal, state, cmds))
+                print(_status_line(goal, state, cmds, prog))
             if system.ctx.halt.is_set():
                 print("ระบบถูกสั่งหยุดฉุกเฉิน (safety/panic) — กำลังปิด")
                 rc = 1
@@ -127,7 +134,11 @@ def run_system(args, mode):
 def main():
     args = parse_args()
     if args.selftest:
-        return run_selftest(args)
+        return run_selftest(args)   # selftest ไม่แตะเกม/อุปกรณ์ — ไม่ต้องใส่ PIN
+    from agent_auth import check_pin_cli
+    if not check_pin_cli():
+        print("รหัสไม่ถูกต้อง — ออก")
+        return 1
     return run_system(args, "live" if args.live else "shadow")
 
 

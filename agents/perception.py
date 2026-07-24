@@ -35,6 +35,10 @@ class PerceptionAgent(BaseAgent):
         # auto-relocate กรอบแผนที่ (กรอบใน config ล้าสมัยเมื่อจอ/หน้าต่างขยับ)
         self._invis = 0               # นับเฟรมที่มองไม่เห็นแผนที่ติดกัน
         self._reloc_at = 0.0          # คูลดาวน์การลองหากรอบใหม่
+        # อ่านเลเวล (OCR ตัวเลข template matching) — level_region + ชุด template
+        # (level_digits_dir/0.png..9.png) มาจากเครื่องมือคาลิเบรต calibrate_level.py
+        self._digits = None           # แคช template ตัวเลข 0-9 (โหลดครั้งเดียว); {} = โหลดแล้วแต่ไม่ครบ
+        self._digits_src = None        # โฟลเดอร์ template ที่โหลดไว้ (path เปลี่ยน = โหลดใหม่)
 
     # ---------------- ชีวิต agent ----------------
     def on_start(self):
@@ -65,6 +69,9 @@ class PerceptionAgent(BaseAgent):
             return
         em = self.em
         self._n += 1
+        # อ่านเลเวลทุก ~5 tick — อิสระจากมินิแมพ (ไม่พึ่ง aim_region) และครอบ try/except เต็ม
+        if self._n % 5 == 0:
+            self._read_level(em)
         region = self.ctx.config.get("aim_region")
         if not region:
             if not self._warned_region:
@@ -290,6 +297,48 @@ class PerceptionAgent(BaseAgent):
         except Exception:
             pass
         return self._hwnd
+
+    # ---------------- เลเวล (OCR ตัวเลข template matching) ----------------
+    def _read_level(self, em):
+        """อ่านเลข "เลเวล" จากกรอบ level_region ด้วยไปป์ไลน์กลาง level_ocr แล้วประกาศ
+        T_PERC_LEVEL {level, conf}
+
+        - ใช้ level_ocr.read_level ตัวเดียวกับเครื่องมือคาลิเบรต (calibrate_level.py) —
+          binarize/segment/match จึงตรงกันเป๊ะ "คาลิเบรตผ่าน = อ่านได้จริง"
+        - import level_ocr แบบ lazy ในเมธอดนี้ (root อยู่ใน sys.path หลัง _ensure_em แล้ว);
+          level_ocr เองไม่แตะ cv2/numpy จนกว่าจะเรียกฟังก์ชัน — โหมด dry/test จึงยัง pure
+        - region ไม่มี / template ไม่ครบ / อ่านพลาด -> publish level=None conf=0.0 (ลูปไม่พัง)
+        """
+        level, conf = None, 0.0
+        try:
+            region = self.ctx.config.get("level_region")
+            if not region:                       # ยังไม่คาลิเบรตกรอบเลเวล
+                self.publish(M.T_PERC_LEVEL, level=None, conf=0.0)
+                return
+            import level_ocr
+            digits = self._ensure_digits(level_ocr)
+            if not digits:                       # template ไม่ครบ 0-9 — อ่านไม่ได้
+                self.publish(M.T_PERC_LEVEL, level=None, conf=0.0)
+                return
+            frame = em.grab_bgr(tuple(region))
+            level, conf = level_ocr.read_level(frame, digits)
+        except Exception:
+            level, conf = None, 0.0              # อ่านพลาด — เงียบ ไม่ให้ลูป perception ล้ม
+        self.publish(M.T_PERC_LEVEL, level=level, conf=float(conf))
+
+    def _ensure_digits(self, level_ocr):
+        """โหลด template ตัวเลข 0-9 ผ่าน level_ocr.load_digit_templates ครั้งเดียว
+        (แคชตามโฟลเดอร์ — path เดิมไม่โหลดซ้ำ)
+
+        ครบ 10 ตัว -> dict{0..9: ภาพ}; ไม่ครบ/ไม่มีโฟลเดอร์ -> {} (ปิดการอ่านเลเวล)"""
+        digdir = self.ctx.config.get("level_digits_dir")
+        if self._digits is not None and self._digits_src == digdir:
+            return self._digits              # แคชแล้ว (path เดิม) — ไม่โหลดซ้ำทุกครั้ง
+        self._digits_src = digdir
+        self._digits = level_ocr.load_digit_templates(digdir)
+        if not self._digits:
+            self.log("template เลเวลไม่ครบ 0-9 — ปิดการอ่านเลเวล")
+        return self._digits
 
     # ---------------- สถิติ ----------------
     def _maybe_metric(self):

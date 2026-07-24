@@ -16,12 +16,13 @@ from .base import BaseAgent
 _SECTOR_KEYS = ({"d"}, {"s", "d"}, {"s"}, {"s", "a"},
                 {"a"}, {"w", "a"}, {"w"}, {"w", "d"})
 
-_MODES = ("seek_cluster", "retreat", "revive", "idle")
+_MODES = ("seek_cluster", "retreat", "revive", "travel", "idle")
 
 GIVEUP_SEC = 2.5       # ติด (สไลด์แล้วไม่หลุด) นานเกินนี้ = เลิกไล่เป้านี้
 BLACKLIST_SEC = 6.0    # ข้ามกลุ่มมอนที่เข้าไม่ถึงนานเท่านี้ แล้วค่อยลองใหม่
 BLACKLIST_R = 45.0     # รัศมีถือว่าเป็นกลุ่มเดียวกัน (px บนมินิแมพ)
 BACKOFF_SEC = 1.0      # ถอยออกจากกำแพงก่อนไปหากลุ่มใหม่
+TRAVEL_TIMEOUT = 130.0  # travel: ยิงมาโครแล้วเงียบเกินนี้ (มาโครเพดาน 120s) = ถือว่าล้มเหลว กันแขวน
 
 
 def vec_to_keys(dx, dy):
@@ -73,7 +74,7 @@ def vec_to_keys_cal(dx, dy, cal, second=0.45):
 class NavigationAgent(BaseAgent):
     """เดินตามงานจาก TaskAgent — ส่ง HOLD_MOVE เฉพาะตอนชุดปุ่มเปลี่ยน (dedupe)"""
 
-    SUBSCRIPTIONS = (M.T_TASK_ASSIGN, M.T_WORLD_STATE)
+    SUBSCRIPTIONS = (M.T_TASK_ASSIGN, M.T_WORLD_STATE, M.T_EXEC_APPLIED)
     TICK = 0.15
 
     def __init__(self, ctx, name=None):
@@ -95,6 +96,9 @@ class NavigationAgent(BaseAgent):
         self._retreat_keys = None
         self._retreat_pause_until = 0.0  # เว้นช่วงระหว่างรอบถอย (FLEE ต่อเนื่อง)
         self._last_click = 0.0
+        self._travel_macro = None  # path มาโครวาร์ปของ band ปัจจุบัน (travel — ยิงครั้งเดียว)
+        self._travel_fired = False    # travel: ยิงมาโครวาร์ปแล้ว (ธงกัน publish ซ้ำ + เริ่มรอ exec.applied)
+        self._travel_fired_ts = 0.0   # travel: เวลายิงมาโคร (ไว้ตัดสิน timeout กันแขวน)
 
     # ---------------- รับ event ----------------
     def on_event(self, ev):
@@ -107,6 +111,16 @@ class NavigationAgent(BaseAgent):
                 self._finish_revive()
         elif ev.topic == M.T_TASK_ASSIGN and ev.data.get("agent") == "navigation":
             self._assign(ev.data)
+        elif ev.topic == M.T_EXEC_APPLIED:
+            # travel: รอยืนยันผลมาโครวาร์ปก่อนจบงาน — ไม่งั้นวาร์ปล้มจะถูกนับว่าสำเร็จ
+            # จับเฉพาะตอนอยู่โหมด travel + ยิงมาโครไปแล้ว + ยังไม่จบ (โหมดอื่นไม่แตะ)
+            if (self._mode == "travel" and not self._done and self._travel_fired
+                    and ev.data.get("cmd") == M.CMD_PLAY_MACRO):
+                self._done = True
+                if ev.data.get("done"):
+                    self._status("done", "travel")
+                else:
+                    self._status("failed", "travel")   # คงสถานะ — progression ยัง need_travel
 
     def _assign(self, d):
         """รับงานใหม่ — ตัวใหม่ทับตัวเก่าเสมอ"""
@@ -131,6 +145,14 @@ class NavigationAgent(BaseAgent):
         self._retreat_keys = None
         self._retreat_pause_until = 0.0
         self._last_click = 0.0
+        # travel: เก็บ path มาโครวาร์ป (จาก params ของ band ก่อน ไม่มีค่อย fallback config)
+        self._travel_macro = None
+        self._travel_fired = False    # งานใหม่ = เริ่มยิงมาโครใหม่ได้ (ธง once รีเซ็ต)
+        self._travel_fired_ts = 0.0
+        if task == "travel":
+            params = d.get("params") or {}
+            self._travel_macro = str(params.get("macro")
+                                     or self.ctx.config.get("warp_macro_file") or "")
         self._status("started", task)
 
     def _status(self, status, detail=""):
@@ -182,6 +204,8 @@ class NavigationAgent(BaseAgent):
             self._tick_retreat(now)
         elif self._mode == "revive":
             self._tick_revive(now)
+        elif self._mode == "travel":
+            self._tick_travel(now)
         # idle: STOP_MOVE ไปแล้วตอนรับงาน — เงียบ
 
     # ---------------- seek_cluster ----------------
@@ -310,6 +334,30 @@ class NavigationAgent(BaseAgent):
             # FLEE ยังต่อเนื่อง (mode ยังเป็น retreat) → เว้น ~1.5s แล้วถอยรอบใหม่
             self._retreat_keys = None
             self._retreat_pause_until = now + 1.5
+
+    # ---------------- travel ----------------
+    def _tick_travel(self, now):
+        """travel: ยิงมาโครวาร์ปของ band แล้ว "รอยืนยัน" exec.applied ก่อนค่อยจบ
+        (on_tick กันไว้แล้วเมื่อ halt/session หลุด; _done กันทำซ้ำหลังจบ)
+        - ไม่มีไฟล์มาโครจริง → ไม่มีอะไรต้องวาร์ป จบ done ทันที
+        - มีไฟล์ → ยิง play_macro ครั้งเดียว (ธง _travel_fired) แล้วรอผลใน on_event:
+          done=True→done, done=False→failed (คงสถานะ ให้ progression ยัง need_travel)
+        - ยิงแล้วเงียบเกิน TRAVEL_TIMEOUT → failed กันแขวน"""
+        if self._done:
+            return
+        path = self._travel_macro or ""
+        if not (path and os.path.isfile(path)):
+            self._done = True                  # ไม่มีมาโครให้เล่น = ไม่ต้องวาร์ป
+            self._status("done", "travel")
+            return
+        if not self._travel_fired:             # ยิงมาโครครั้งเดียว แล้วรอ exec.applied มายืนยัน
+            self._travel_fired = True
+            self._travel_fired_ts = now
+            self.publish(M.T_EXEC_CMD, cmd=M.CMD_PLAY_MACRO, file=path)
+            return
+        if now - self._travel_fired_ts >= TRAVEL_TIMEOUT:   # รอผลนานเกิน = ถือว่าล้มเหลว
+            self._done = True
+            self._status("failed", "travel")
 
     # ---------------- revive ----------------
     def _finish_revive(self):

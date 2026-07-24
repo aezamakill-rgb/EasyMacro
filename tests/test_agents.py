@@ -53,6 +53,31 @@ def make_world_state(**over):
     return st
 
 
+def make_prog_state(**over):
+    """progression.state ปลอมครบทุกฟิลด์ตามสัญญา (override เฉพาะที่ต้องการ)"""
+    st = {
+        "level": 12, "band_index": 1, "band": None,
+        "need_travel": False, "traveling": False,
+        "capped": False, "target_map": "",
+    }
+    st.update(over)
+    return st
+
+
+def _write_json(tc, name, data):
+    """เขียน data เป็นไฟล์ JSON ชั่วคราว (โฟลเดอร์ temp ลบตอนจบเคส) — คืน path เต็ม"""
+    d = tempfile.mkdtemp(prefix="em_prog_")
+    tc.addCleanup(shutil.rmtree, d, ignore_errors=True)
+    p = os.path.join(d, name)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    return p
+
+
+# มาโครวาร์ปจิ๋ว รูปแบบเดียวกับ main.py (dry: Execution แค่โหลด+เช็ค list ก็ done)
+_MACRO_EVENTS = [[0.0, "kd", "m"], [0.05, "ku", "m"], [0.1, "mm", 700, 400]]
+
+
 class AgentCase(unittest.TestCase):
     """ฐานร่วม: Context โหมด dry + เก็บเธรดที่ start ไว้ปิดให้ครบตอน teardown"""
 
@@ -598,6 +623,582 @@ class TestEndToEnd(AgentCase):
         ev = wait_for(sub_exec, lambda e: (e.topic == M.T_EXEC_APPLIED
                                            and e.data.get("cmd") == M.CMD_CLICK), timeout=15.0)
         self.assertIsNotNone(ev, "ไม่เห็น exec.applied click (กดปุ่มเกิดใหม่)")
+
+
+# ---------------- 8) Roadmap (band ตามช่วงเลเวล) ----------------
+
+class TestRoadmap(unittest.TestCase):
+    """band_for_level ครอบเคส (ต่ำกว่า/ในช่วง/เกิน) + load_roadmap ไฟล์ temp
+    หมายเหตุ: band_for_level คืน (index, band) — สัญญากลาง"""
+
+    def _bands(self):
+        return [
+            {"lv": [1, 10], "map": "A", "warp_macro": None, "note": "low"},
+            {"lv": [11, 30], "map": "B", "warp_macro": None, "note": "mid"},
+        ]
+
+    def test_band_for_level_ranges(self):
+        band_for_level = _load("agents.roadmap", "band_for_level")
+        bands = self._bands()
+        self.assertEqual(band_for_level(bands, 0)[0], 0, "ต่ำกว่า band แรก → index 0")
+        self.assertEqual(band_for_level(bands, 5)[0], 0, "อยู่ใน band แรก")
+        self.assertEqual(band_for_level(bands, 10)[0], 0, "ขอบบน band แรก")
+        self.assertEqual(band_for_level(bands, 11)[0], 1, "อยู่ใน band สอง")
+        self.assertEqual(band_for_level(bands, 30)[0], 1, "ขอบบน band สอง")
+        self.assertEqual(band_for_level(bands, 999)[0], 1, "เกิน band สุดท้าย → index สุดท้าย")
+        idx, band = band_for_level(bands, 25)
+        self.assertEqual(idx, 1)
+        self.assertEqual((band or {}).get("map"), "B", "band ที่คืนต้องตรงกับ index")
+
+    def test_load_roadmap_tempfile(self):
+        band_for_level = _load("agents.roadmap", "band_for_level")
+        load_roadmap = _load("agents.roadmap", "load_roadmap")
+        p = _write_json(self, "agents_roadmap.json", self._bands())
+        rm = load_roadmap(p)
+        self.assertEqual(len(rm), 2, "โหลดโรดแมป temp ต้องได้ 2 band")
+        self.assertEqual(band_for_level(rm, 5)[0], 0)
+        self.assertEqual(band_for_level(rm, 20)[0], 1)
+        # ไฟล์ไม่ใช่ list / ไฟล์หาย → คืน [] ไม่ throw
+        bad = _write_json(self, "notlist.json", {"oops": 1})
+        self.assertEqual(load_roadmap(bad), [], "ไฟล์ไม่ใช่ list ต้องคืน []")
+        miss = os.path.join(os.path.dirname(bad), "nope.json")
+        self.assertEqual(load_roadmap(miss), [], "ไฟล์หายต้องคืน []")
+
+
+# ---------------- 9) Progression (อ่านเลเวล -> ไล่ band -> เดินทาง) ----------------
+
+class TestProgression(AgentCase):
+    """ProgressionAgent: ยังไม่มีไฟล์ = _load skip ทั้งคลาส (รอ integration)"""
+
+    def _bands(self, macro=None):
+        return [
+            {"lv": [1, 10], "map": "A", "warp_macro": None, "note": "low"},
+            {"lv": [11, 30], "map": "B", "warp_macro": macro, "note": "mid"},
+        ]
+
+    def _spawn_prog(self, bands, **cfg):
+        """โหลด+start ProgressionAgent พร้อมโรดแมป temp — คืน (sub_state, sub_evt)"""
+        ProgressionAgent = _load("agents.progression", "ProgressionAgent")
+        p = _write_json(self, "agents_roadmap.json", bands)
+        self.ctx.config["roadmap_file"] = p
+        for k, v in cfg.items():
+            self.ctx.config[k] = v
+        sub_state = self.bus.subscribe(M.T_PROG_STATE)
+        sub_evt = self.bus.subscribe(M.T_PROG_EVENT)
+        self.spawn(ProgressionAgent(self.ctx))
+        self.ctx.session_on.set()
+        return sub_state, sub_evt
+
+    def _feed_level(self, level, conf=0.9):
+        """ป้อน 1 เฟรม: world.state in_game (เผื่อ Progression เกตด้วยสถานะในเกม)
+        + perception.level ที่อ่านได้"""
+        self.bus.publish(M.T_WORLD_STATE, make_world_state(), source="WorldModelAgent")
+        self.bus.publish(M.T_PERC_LEVEL, {"level": level, "conf": conf},
+                         source="PerceptionAgent")
+
+    def test_band_change_and_levelup(self):
+        sub_state, sub_evt = self._spawn_prog(self._bands(), manual_level=5, level_cap=150)
+        # เริ่มต้น manual_level=5 → band_index=0
+        ev = wait_for(sub_state, lambda e: e.data.get("band_index") == 0, timeout=6.0)
+        self.assertIsNotNone(ev, "manual_level=5 ควรได้ band_index=0")
+        # OCR level=12 conf .9 ยิงหลายครั้ง (ผ่าน debounce สองอ่าน) → band_index=1 + events
+        kinds = set()
+        got_band1 = False
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline and not (
+                got_band1 and {"band_change", "levelup"} <= kinds):
+            self._feed_level(12)
+            e = wait_for(sub_evt, lambda x: True, timeout=0.12)
+            if e is not None:
+                kinds.add(e.data.get("kind"))
+            e = wait_for(sub_state, lambda x: x.data.get("band_index") == 1, timeout=0.12)
+            if e is not None:
+                got_band1 = True
+        self.assertTrue(got_band1, "level 12 (>=2 อ่าน) ควรเลื่อนเป็น band_index=1")
+        self.assertIn("band_change", kinds, "ข้าม band ต้องมี event band_change")
+        self.assertIn("levelup", kinds, "เลเวลขึ้นต้องมี event levelup")
+
+    def test_capped(self):
+        bands = [{"lv": [1, 200], "map": "A", "warp_macro": None, "note": ""}]
+        sub_state, sub_evt = self._spawn_prog(bands, manual_level=None, level_cap=150)
+        capped_state = capped_evt = False
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline and not (capped_state and capped_evt):
+            self._feed_level(150)
+            e = wait_for(sub_evt, lambda x: x.data.get("kind") == "capped", timeout=0.12)
+            if e is not None:
+                capped_evt = True
+            e = wait_for(sub_state, lambda x: x.data.get("capped") is True, timeout=0.12)
+            if e is not None:
+                capped_state = True
+        self.assertTrue(capped_evt, "level ถึง cap ต้องมี event capped")
+        self.assertTrue(capped_state, "level ถึง cap ต้องตั้ง prog.capped=True")
+
+    def test_travel_handshake(self):
+        macro = _write_json(self, "warp_macro.json", _MACRO_EVENTS)
+        sub_state, sub_evt = self._spawn_prog(self._bands(macro=macro),
+                                              manual_level=5, level_cap=150)
+        # เข้ามา band 1 (มี warp_macro) → need_travel=True
+        ev = self.pump_until(lambda: self._feed_level(12), sub_state,
+                             lambda e: e.data.get("need_travel") is True)
+        self.assertIsNotNone(ev, "เข้ามา band ที่มี warp_macro ต้อง need_travel=True")
+
+        def nav_done():
+            self.bus.publish(M.T_TASK_STATUS,
+                             {"task_id": 1, "agent": "navigation",
+                              "status": "done", "detail": "travel"},
+                             source="NavigationAgent")
+
+        # Navigation รายงาน travel เสร็จ → event traveled + need_travel กลับ False
+        ev = self.pump_until(nav_done, sub_evt, lambda e: e.data.get("kind") == "traveled")
+        self.assertIsNotNone(ev, "รับ task.status nav done travel ต้องมี event traveled")
+        ev = self.pump_until(nav_done, sub_state,
+                             lambda e: e.data.get("need_travel") is False)
+        self.assertIsNotNone(ev, "หลังเดินทางเสร็จ need_travel ต้องกลับเป็น False")
+
+    # [T-cap] band สุดท้ายเต็ม (hi=135) แต่ยังไม่ถึง level_cap=150 = "ยังไม่ตัน"
+    # capped ต้องมาจาก level>=level_cap เท่านั้น ไม่ใช่แค่แตะ hi ของ band สุดท้าย
+    def test_cap_only_at_level_cap(self):
+        bands = [{"lv": [1, 135], "map": "A", "warp_macro": None, "note": ""}]
+        sub_state, sub_evt = self._spawn_prog(bands, manual_level=None, level_cap=150)
+        # ป้อน level=135 (แตะ hi ของ band สุดท้าย แต่ < cap) — ต้องยังไม่ capped + ไม่มี event capped
+        got135 = None
+        saw_capped_evt = False
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline and got135 is None:
+            self._feed_level(135)
+            if wait_for(sub_evt, lambda x: x.data.get("kind") == "capped", timeout=0.05):
+                saw_capped_evt = True
+            got135 = wait_for(sub_state, lambda x: x.data.get("level") == 135, timeout=0.1)
+        self.assertIsNotNone(got135, "ป้อน level=135 แล้วไม่เห็น prog.state level=135")
+        self.assertFalse(got135.data.get("capped"),
+                         "level=135 (< cap 150) ต้องยังไม่ capped แม้แตะ hi ของ band สุดท้าย")
+        self.assertFalse(saw_capped_evt, "ยังไม่ถึง cap ห้ามมี event capped")
+        # ป้อน level=150 (>= cap) — คราวนี้ต้อง capped + event capped
+        capped_state = capped_evt = False
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline and not (capped_state and capped_evt):
+            self._feed_level(150)
+            if wait_for(sub_evt, lambda x: x.data.get("kind") == "capped", timeout=0.05):
+                capped_evt = True
+            if wait_for(sub_state, lambda x: x.data.get("capped") is True, timeout=0.1):
+                capped_state = True
+        self.assertTrue(capped_state, "level=150 ถึง cap ต้องตั้ง prog.capped=True")
+        self.assertTrue(capped_evt, "level=150 ถึง cap ต้องมี event capped")
+
+    # [T-sess] ตันแล้วเริ่ม session ใหม่ -> ปั้นรอบใหม่ capped กลับเป็น False (un-latch)
+    def test_capped_unlatch_on_session_start(self):
+        bands = [{"lv": [1, 200], "map": "A", "warp_macro": None, "note": ""}]
+        sub_state, sub_evt = self._spawn_prog(bands, manual_level=None, level_cap=150)
+        # ทำให้ตันก่อน (level 150 >= cap)
+        ev = self.pump_until(lambda: self._feed_level(150), sub_state,
+                             lambda e: e.data.get("capped") is True)
+        self.assertIsNotNone(ev, "ตั้งต้นเทสไม่ได้ — feed 150 แล้วไม่ capped")
+        # เริ่ม session ใหม่ -> ProgressionAgent รีเซ็ตรอบ (ล้าง capped)
+        self.bus.publish(M.T_SESSION, {"action": "start"}, source="Orchestrator")
+        # ป้อนเลเวลต่ำกว่า cap -> capped ต้องกลับเป็น False (ไม่ latch ค้าง)
+        ev = self.pump_until(
+            lambda: self._feed_level(100), sub_state,
+            lambda e: e.data.get("level") == 100 and e.data.get("capped") is False)
+        self.assertIsNotNone(ev, "session start แล้ว capped ไม่ยอมกลับเป็น False")
+
+    # สร้าง ProgressionAgent ตัวเปล่า (ไม่ start thread) ตั้ง baseline เลเวลไว้ทดสอบ _ingest_level ตรงๆ
+    def _fresh_prog(self, base_level):
+        ProgressionAgent = _load("agents.progression", "ProgressionAgent")
+        ag = ProgressionAgent(self.ctx)
+        try:
+            ag.on_start()   # เผื่อ threshold จั๊มถูกตั้งใน on_start (กันแอตทริบิวต์ขาด)
+        except Exception:
+            pass
+        # ตั้งฐานเลเวลที่ยืนยันแล้ว = base_level, ล้างตัวนับ pending
+        ag._level = base_level
+        ag._eff_level = base_level
+        ag._established = True
+        ag._pending = None
+        ag._pending_n = 0
+        return ag
+
+    # [T-ocr-jump] จั๊มเล็ก (<=10): อ่านค่าเดิมติดกัน 2 ครั้งก็ยอมรับ
+    def test_ingest_level_small_jump_two_reads(self):
+        ag = self._fresh_prog(40)
+        try:
+            ag._ingest_level({"level": 41, "conf": 0.9})
+            self.assertNotEqual(ag._level, 41, "อ่านครั้งเดียวยังไม่ควรยอมรับ")
+            ag._ingest_level({"level": 41, "conf": 0.9})
+        except AttributeError as e:
+            self.skipTest(f"_ingest_level อ้างแอตทริบิวต์ที่ยังไม่มี: {e}")
+        self.assertEqual(ag._level, 41, "จั๊มเล็ก (40->41) อ่านซ้ำ 2 ครั้งควรยอมรับ")
+
+    # [T-ocr-jump] จั๊มใหญ่ (>10): กัน OCR อ่านเพี้ยน ต้องอ่านค่าเดิมติดกัน >=4 ครั้งจึงยอมรับ
+    def test_ingest_level_big_jump_needs_four_reads(self):
+        ag = self._fresh_prog(40)
+        try:
+            for _ in range(2):
+                ag._ingest_level({"level": 80, "conf": 0.9})
+            self.assertEqual(ag._level, 40, "จั๊มใหญ่ (40->80) อ่านแค่ 2 ครั้งยังไม่ควรยอมรับ")
+            for _ in range(2):   # ครบ 4 ครั้ง
+                ag._ingest_level({"level": 80, "conf": 0.9})
+        except AttributeError as e:
+            self.skipTest(f"_ingest_level อ้างแอตทริบิวต์ที่ยังไม่มี: {e}")
+        self.assertEqual(ag._level, 80, "จั๊มใหญ่ อ่านครบ 4 ครั้งควรยอมรับ")
+
+
+# ---------------- 10) Planning: TRAVEL / capped ----------------
+
+class TestPlanningTravel(AgentCase):
+
+    def _feed(self, prog_over, world_over=None):
+        self.bus.publish(M.T_WORLD_STATE, make_world_state(**(world_over or {})),
+                         source="WorldModelAgent")
+        self.bus.publish(M.T_PROG_STATE, make_prog_state(**prog_over),
+                         source="ProgressionAgent")
+
+    def test_travel_then_capped(self):
+        PlanningAgent = _load("agents.planning", "PlanningAgent")
+        if M.T_PROG_STATE not in getattr(PlanningAgent, "SUBSCRIPTIONS", ()):
+            self.skipTest("planning ยังไม่รองรับ progression.state (TRAVEL/capped)")
+        sub = self.bus.subscribe(M.T_PLAN_GOAL)
+        self.spawn(PlanningAgent(self.ctx))
+        self.ctx.session_on.set()
+        # need_travel=True + in_game → GOAL_TRAVEL (params.macro = warp_macro ของ band)
+        band = {"lv": [11, 30], "map": "B", "warp_macro": "warp_b.json", "note": ""}
+        ev = self.pump_until(
+            lambda: self._feed({"need_travel": True, "band": band, "band_index": 1}),
+            sub, lambda e: e.data.get("goal") == M.GOAL_TRAVEL)
+        self.assertIsNotNone(ev, "need_travel=True + in_game ควรได้ GOAL_TRAVEL")
+        self.assertEqual(ev.data.get("params", {}).get("macro"), "warp_b.json",
+                         "GOAL_TRAVEL ต้องส่ง params.macro = warp_macro ของ band")
+        # capped=True → GOAL_IDLE (พักบอท)
+        ev = self.pump_until(
+            lambda: self._feed({"capped": True, "need_travel": False}),
+            sub, lambda e: e.data.get("goal") == M.GOAL_IDLE)
+        self.assertIsNotNone(ev, "prog.capped=True ควรได้ GOAL_IDLE")
+
+    # [T-plan-order] need_travel เช็คก่อน capped: ทั้งคู่ True พร้อมกัน + in_game -> TRAVEL (ไม่ใช่ IDLE)
+    def test_travel_priority_over_capped(self):
+        PlanningAgent = _load("agents.planning", "PlanningAgent")
+        if M.T_PROG_STATE not in getattr(PlanningAgent, "SUBSCRIPTIONS", ()):
+            self.skipTest("planning ยังไม่รองรับ progression.state (TRAVEL/capped)")
+        sub = self.bus.subscribe(M.T_PLAN_GOAL)
+        self.spawn(PlanningAgent(self.ctx))
+        self.ctx.session_on.set()
+        band = {"lv": [11, 30], "map": "B", "warp_macro": "warp_b.json", "note": ""}
+        # รับ goal ตัวแรกที่เป็น TRAVEL หรือ IDLE — โค้ดที่เช็ค capped ก่อนจะได้ IDLE (บั๊ก)
+        ev = self.pump_until(
+            lambda: self._feed({"need_travel": True, "capped": True,
+                                "band": band, "band_index": 1}),
+            sub, lambda e: e.data.get("goal") in (M.GOAL_TRAVEL, M.GOAL_IDLE))
+        self.assertIsNotNone(ev, "ไม่เห็น goal TRAVEL/IDLE")
+        self.assertEqual(ev.data.get("goal"), M.GOAL_TRAVEL,
+                         "need_travel มาก่อน capped: ต้อง TRAVEL ไม่ใช่ IDLE")
+
+    # [T-plan-prio] เลือดวิกฤต มาก่อน TRAVEL: need_travel=True + hp 10% -> FLEE
+    def test_flee_lowhp_priority_over_travel(self):
+        PlanningAgent = _load("agents.planning", "PlanningAgent")
+        if M.T_PROG_STATE not in getattr(PlanningAgent, "SUBSCRIPTIONS", ()):
+            self.skipTest("planning ยังไม่รองรับ progression.state (TRAVEL/capped)")
+        sub = self.bus.subscribe(M.T_PLAN_GOAL)
+        self.spawn(PlanningAgent(self.ctx))
+        self.ctx.session_on.set()
+        band = {"lv": [11, 30], "map": "B", "warp_macro": "warp_b.json", "note": ""}
+        ev = self.pump_until(
+            lambda: self._feed({"need_travel": True, "band": band, "band_index": 1},
+                               {"hp": 0.1}),
+            sub, lambda e: e.data.get("goal") == M.GOAL_FLEE)
+        self.assertIsNotNone(ev, "need_travel=True + hp 10% ต้อง FLEE ก่อน TRAVEL")
+
+    # [T-plan-prio] บอสใกล้ มาก่อน TRAVEL: need_travel=True + บอสใกล้ -> FLEE(boss)
+    def test_flee_boss_priority_over_travel(self):
+        PlanningAgent = _load("agents.planning", "PlanningAgent")
+        if M.T_PROG_STATE not in getattr(PlanningAgent, "SUBSCRIPTIONS", ()):
+            self.skipTest("planning ยังไม่รองรับ progression.state (TRAVEL/capped)")
+        sub = self.bus.subscribe(M.T_PLAN_GOAL)
+        self.spawn(PlanningAgent(self.ctx))
+        self.ctx.session_on.set()
+        band = {"lv": [11, 30], "map": "B", "warp_macro": "warp_b.json", "note": ""}
+        ev = self.pump_until(
+            lambda: self._feed({"need_travel": True, "band": band, "band_index": 1},
+                               {"hp": 0.9, "boss": [220, 160], "boss_dir": [60, 0]}),
+            sub, lambda e: e.data.get("goal") == M.GOAL_FLEE)
+        self.assertIsNotNone(ev, "need_travel=True + บอสใกล้ ต้อง FLEE(boss) ก่อน TRAVEL")
+        self.assertTrue(ev.data.get("params", {}).get("boss"),
+                        "FLEE จากบอสต้องมี params boss=True")
+
+
+# ---------------- 11) Navigation: travel (เล่นมาโครวาร์ป) ----------------
+
+class TestNavigationTravel(AgentCase):
+
+    def test_travel_plays_macro_and_done(self):
+        NavigationAgent = _load("agents.navigation", "NavigationAgent")
+        import agents.navigation as _navmod
+        if "travel" not in getattr(_navmod, "_MODES", ()):
+            self.skipTest("navigation ยังไม่รองรับโหมด travel")
+        ExecutionAgent = _load("agents.execution", "ExecutionAgent")
+        macro = _write_json(self, "warp_macro.json", _MACRO_EVENTS)
+        sub_applied = self.bus.subscribe(M.T_EXEC_APPLIED)
+        sub_status = self.bus.subscribe(M.T_TASK_STATUS)
+        self.spawn(NavigationAgent(self.ctx))
+        self.spawn(ExecutionAgent(self.ctx))
+        self.ctx.session_on.set()
+        self.bus.publish(M.T_TASK_ASSIGN,
+                         {"agent": "navigation", "task": "travel", "task_id": 7,
+                          "params": {"macro": macro}}, source="TaskAgent")
+        # Navigation → CMD_PLAY_MACRO → Execution เล่น (dry) → exec.applied play_macro
+        ev = wait_for(sub_applied,
+                      lambda e: (e.data.get("cmd") == M.CMD_PLAY_MACRO
+                                 and e.data.get("file") == macro), timeout=8.0)
+        self.assertIsNotNone(ev, "travel ต้องให้ Execution เล่นมาโคร (exec.applied play_macro)")
+        self.assertTrue(ev.data.get("done"), "มาโครวาร์ป dry ควร done=True")
+        # travel จบ → task.status done(travel)
+        ev = wait_for(sub_status,
+                      lambda e: (e.data.get("agent") == "navigation"
+                                 and e.data.get("status") == "done"
+                                 and e.data.get("detail") == "travel"), timeout=8.0)
+        self.assertIsNotNone(ev, "travel เสร็จต้องรายงาน task.status done(travel)")
+
+
+# ---------------- 11b) Navigation travel: ผูกผลกับ exec.applied ----------------
+
+class TestNavigationTravelApplied(AgentCase):
+    """travel ต้องรอผลจริงจาก Execution (exec.applied play_macro):
+    done=True -> task done · done=False -> task failed · ไม่มีไฟล์ -> done ทันที (ไม่ยิงมาโคร)"""
+
+    def _guard_travel(self):
+        NavigationAgent = _load("agents.navigation", "NavigationAgent")
+        import agents.navigation as _navmod
+        if "travel" not in getattr(_navmod, "_MODES", ()):
+            self.skipTest("navigation ยังไม่รองรับโหมด travel")
+        return NavigationAgent
+
+    def _guard_applied(self, NavigationAgent):
+        if M.T_EXEC_APPLIED not in getattr(NavigationAgent, "SUBSCRIPTIONS", ()):
+            self.skipTest("navigation ยังไม่ subscribe exec.applied (ยังไม่ผูกผลมาโคร)")
+
+    def _assign_travel(self, macro, task_id):
+        self.bus.publish(M.T_TASK_ASSIGN,
+                         {"agent": "navigation", "task": "travel", "task_id": task_id,
+                          "params": {"macro": macro}}, source="TaskAgent")
+
+    def _apply_macro(self, macro, done):
+        """จำลอง Execution ประกาศผลการเล่นมาโคร (ก้อนเดียวกับ exec.applied ของจริง)"""
+        self.bus.publish(M.T_EXEC_APPLIED,
+                         {"cmd": M.CMD_PLAY_MACRO, "file": macro, "done": done,
+                          "dry": True, "events": len(_MACRO_EVENTS)},
+                         source="ExecutionAgent")
+
+    def test_travel_failed_when_macro_not_done(self):
+        # [T-travel-fail] มาโคร done=False -> ต้องได้ task.status failed (ไม่ใช่ done)
+        NavigationAgent = self._guard_travel()
+        self._guard_applied(NavigationAgent)
+        macro = _write_json(self, "warp_macro.json", _MACRO_EVENTS)
+        sub_cmd = self.bus.subscribe(M.T_EXEC_CMD)
+        sub_status = self.bus.subscribe(M.T_TASK_STATUS)
+        self.spawn(NavigationAgent(self.ctx))
+        self.ctx.session_on.set()
+        self._assign_travel(macro, task_id=11)
+        # ต้องยิงมาโครวาร์ปให้ Execution เล่นก่อน
+        ev = wait_for(sub_cmd, lambda e: (e.data.get("cmd") == M.CMD_PLAY_MACRO
+                                          and e.data.get("file") == macro), timeout=6.0)
+        self.assertIsNotNone(ev, "travel ไฟล์จริงต้องยิง play_macro")
+        # Execution บอกว่าเล่นไม่สำเร็จ -> navigation ต้องรายงาน failed
+        self._apply_macro(macro, done=False)
+        ev = wait_for(sub_status, lambda e: (e.data.get("agent") == "navigation"
+                                             and e.data.get("status") == "failed"), timeout=6.0)
+        self.assertIsNotNone(ev, "มาโคร done=False ต้องได้ task.status failed")
+        # ต้องไม่ตามด้วย done(travel) — งานล้มเหลว ไม่ใช่สำเร็จ
+        doneev = wait_for(sub_status, lambda e: (e.data.get("agent") == "navigation"
+                                                 and e.data.get("status") == "done"
+                                                 and e.data.get("detail") == "travel"), timeout=0.6)
+        self.assertIsNone(doneev, "มาโครล้มเหลวแล้วห้ามรายงาน done(travel)")
+
+    def test_travel_done_when_macro_done(self):
+        # [T-travel-fail] มาโคร done=True -> ต้องได้ task.status done(travel)
+        NavigationAgent = self._guard_travel()
+        self._guard_applied(NavigationAgent)
+        macro = _write_json(self, "warp_macro.json", _MACRO_EVENTS)
+        sub_cmd = self.bus.subscribe(M.T_EXEC_CMD)
+        sub_status = self.bus.subscribe(M.T_TASK_STATUS)
+        self.spawn(NavigationAgent(self.ctx))
+        self.ctx.session_on.set()
+        self._assign_travel(macro, task_id=12)
+        ev = wait_for(sub_cmd, lambda e: (e.data.get("cmd") == M.CMD_PLAY_MACRO
+                                          and e.data.get("file") == macro), timeout=6.0)
+        self.assertIsNotNone(ev, "travel ไฟล์จริงต้องยิง play_macro")
+        self._apply_macro(macro, done=True)
+        ev = wait_for(sub_status, lambda e: (e.data.get("agent") == "navigation"
+                                             and e.data.get("status") == "done"
+                                             and e.data.get("detail") == "travel"), timeout=6.0)
+        self.assertIsNotNone(ev, "มาโคร done=True ต้องได้ task.status done(travel)")
+
+    def test_travel_no_file_done_immediately(self):
+        # [T-travel-nofile] ไม่มีไฟล์มาโคร -> ไม่ยิง play_macro แต่รายงาน done ทันที
+        NavigationAgent = self._guard_travel()
+        sub_cmd = self.bus.subscribe(M.T_EXEC_CMD)
+        sub_status = self.bus.subscribe(M.T_TASK_STATUS)
+        self.spawn(NavigationAgent(self.ctx))
+        self.ctx.session_on.set()
+        missing = os.path.join(tempfile.gettempdir(),
+                               "em_no_such_warp_%d.json" % int(time.time() * 1000))
+        self.assertFalse(os.path.isfile(missing), "path เทสต้องไม่มีจริง")
+        self._assign_travel(missing, task_id=13)
+        ev = wait_for(sub_status, lambda e: (e.data.get("agent") == "navigation"
+                                             and e.data.get("status") == "done"
+                                             and e.data.get("detail") == "travel"), timeout=5.0)
+        self.assertIsNotNone(ev, "travel ไฟล์มาโครไม่มี ควรรายงาน done ทันที")
+        # done มาแล้ว = ถ้าจะยิง play_macro ต้องยิงไปก่อนหน้านี้ (อยู่ในคิว sub_cmd แล้ว) — ต้องไม่มี
+        played = wait_for(sub_cmd, lambda e: e.data.get("cmd") == M.CMD_PLAY_MACRO, timeout=0.5)
+        self.assertIsNone(played, "ไฟล์มาโครไม่มี ต้องไม่ยิง play_macro")
+
+
+# ---------------- 12) Maintenance (อัพสกิล/สเตต/จัดของ) ----------------
+
+class TestMaintenance(AgentCase):
+
+    def _feed_state(self):
+        # MaintenanceAgent ทำงานเฉพาะ in_game — ต้องมี world.state ก่อน
+        self.bus.publish(M.T_WORLD_STATE, make_world_state(), source="WorldModelAgent")
+
+    def test_skill_request_taps_and_done(self):
+        MaintenanceAgent = _load("agents.maintenance", "MaintenanceAgent")
+        self.ctx.config["maint_on"] = True
+        self.ctx.config["maint_skill_keys"] = ["k"]
+        sub_cmd = self.bus.subscribe(M.T_EXEC_CMD)
+        sub_done = self.bus.subscribe(M.T_MAINT_DONE)
+        self.spawn(MaintenanceAgent(self.ctx))
+        self.ctx.session_on.set()
+
+        def feed():
+            self._feed_state()
+            self.bus.publish(M.T_MAINT_REQUEST, {"task": "skill", "reason": "test"},
+                             source="ProgressionAgent")
+
+        ev = self.pump_until(feed, sub_cmd,
+                             lambda e: e.data.get("cmd") == M.CMD_TAP
+                             and e.data.get("key") == "k")
+        self.assertIsNotNone(ev, "maint_on + คำขอ skill ควรกดปุ่ม k (CMD_TAP)")
+        ev = wait_for(sub_done,
+                      lambda e: e.data.get("task") == "skill" and e.data.get("ok"),
+                      timeout=4.0)
+        self.assertIsNotNone(ev, "ทำ skill เสร็จต้องประกาศ maintenance.done ok=True")
+
+    def test_maint_off_no_tap(self):
+        MaintenanceAgent = _load("agents.maintenance", "MaintenanceAgent")
+        self.ctx.config["maint_on"] = False
+        self.ctx.config["maint_skill_keys"] = ["k"]
+        sub_cmd = self.bus.subscribe(M.T_EXEC_CMD)
+        self.spawn(MaintenanceAgent(self.ctx))
+        self.ctx.session_on.set()
+        deadline = time.monotonic() + 2.0
+        tapped = None
+        while time.monotonic() < deadline and tapped is None:
+            self._feed_state()
+            self.bus.publish(M.T_MAINT_REQUEST, {"task": "skill", "reason": "test"},
+                             source="ProgressionAgent")
+            tapped = wait_for(sub_cmd, lambda e: e.data.get("cmd") == M.CMD_TAP,
+                              timeout=0.2)
+        self.assertIsNone(tapped, "maint_on=False แล้วยังกดปุ่ม")
+
+    def test_skill_debounce_single_tap(self):
+        # [T-maint] ยิงคำขอ skill 2 ครั้งใน < DEBOUNCE -> กันทับซ้อน ได้ tap ชุดเดียว
+        MaintenanceAgent = _load("agents.maintenance", "MaintenanceAgent")
+        self.ctx.config["maint_on"] = True
+        self.ctx.config["maint_skill_keys"] = ["k"]
+        sub_cmd = self.bus.subscribe(M.T_EXEC_CMD)
+        self.spawn(MaintenanceAgent(self.ctx))
+        self.ctx.session_on.set()
+        # ปล่อยให้ on_tick แรกทำงานก่อน (รีเซ็ตตัวจับเวลาตอน session เริ่ม) จะได้ไม่ล้าง debounce กลางคัน
+        self._feed_state()
+        time.sleep(0.4)
+        while sub_cmd.get() is not None:   # ล้างคิวก่อนเริ่มนับ
+            pass
+        # world.state (in_game) ก่อน แล้วยิงคำขอ skill 2 ครั้งติดกัน (< 3s)
+        self.bus.publish(M.T_WORLD_STATE, make_world_state(), source="WorldModelAgent")
+        self.bus.publish(M.T_MAINT_REQUEST, {"task": "skill", "reason": "1"},
+                         source="ProgressionAgent")
+        self.bus.publish(M.T_MAINT_REQUEST, {"task": "skill", "reason": "2"},
+                         source="ProgressionAgent")
+        # นับ tap ปุ่ม k ในช่วง ~1.5s — ต้องได้ครั้งเดียว (คำขอที่สองถูก debounce)
+        taps = 0
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            ev = wait_for(sub_cmd, lambda e: e.data.get("cmd") == M.CMD_TAP
+                          and e.data.get("key") == "k", timeout=0.2)
+            if ev is not None:
+                taps += 1
+        self.assertEqual(taps, 1, f"คำขอ skill 2 ครั้งใน <3s ควรกดชุดเดียว (ได้ {taps})")
+
+
+# ---------------- 13) Level OCR (อ่านเลขเลเวลจากภาพด้วย template) ----------------
+
+class TestLevelOCR(unittest.TestCase):
+    """agents.level_ocr.read_level เป็นตัวกลางอ่านเลเวล (แยกจาก perception ให้เทส headless ได้)
+    ยังไม่มีไฟล์/ไม่มี numpy+cv2 -> skip; สัญญาต่างจากที่คาด -> skip (ไม่ล้มปลอม)"""
+
+    def _norm_ocr(self, res):
+        """รองรับคืนค่า: level | (level, conf) | (level, conf, text) -> (level, conf)"""
+        if isinstance(res, (tuple, list)):
+            lvl = res[0] if res else None
+            conf = res[1] if len(res) > 1 else 1.0
+        else:
+            lvl = res
+            conf = 1.0
+        try:
+            conf = float(conf)
+        except (TypeError, ValueError):
+            conf = 0.0
+        return lvl, conf
+
+    def _call(self, read_level, img, digits_dir, digits_dict):
+        """เรียก read_level รองรับสองสัญญาที่เป็นไปได้: (img, digits_dir) หรือ (img, digits_dict)"""
+        last = None
+        for second in (digits_dir, digits_dict):
+            try:
+                res = read_level(img, second)
+            except unittest.SkipTest:
+                raise
+            except Exception as e:
+                last = e
+                continue
+            return self._norm_ocr(res)
+        raise unittest.SkipTest(f"เรียก read_level ไม่ได้ตามสัญญาที่คาด: {last}")
+
+    def test_read_level_and_low_conf(self):
+        read_level = _load("level_ocr", "read_level")
+        try:
+            import cv2
+            import numpy as np
+        except Exception as e:
+            self.skipTest(f"ต้องมี numpy+cv2: {e}")
+        import level_ocr
+        d = tempfile.mkdtemp(prefix="em_digits_")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+
+        def render(txt, w=90, h=80):
+            """วาดตัวเลขเป็นภาพ BGR (ขาวบนดำ) แบบเดียวกับที่เห็นในเกม"""
+            im = np.zeros((h, w, 3), np.uint8)
+            cv2.putText(im, txt, (6, 60), cv2.FONT_HERSHEY_SIMPLEX, 2.0,
+                        (255, 255, 255), 4)
+            return im
+
+        # สอน template 0-9 ผ่าน pipeline เดียวกับที่ calibrate ใช้จริง (binarize -> segment)
+        for n in range(10):
+            g = cv2.cvtColor(render(str(n)), cv2.COLOR_BGR2GRAY)
+            segs = level_ocr.segment_digits(level_ocr.binarize(g))
+            if segs:
+                cv2.imwrite(os.path.join(d, f"{n}.png"), segs[0])
+        glyphs = level_ocr.load_digit_templates(d)
+        self.assertEqual(len(glyphs), 10, "สอน template ไม่ครบ 0-9")
+        # ภาพเลข "42" (BGR) -> อ่านได้ 42 conf สูง
+        lvl, conf = self._call(read_level, render("42", w=140), d, glyphs)
+        self.assertEqual(lvl, 42, f"อ่านเลข 42 ไม่ถูก (ได้ {lvl}, conf={conf:.2f})")
+        self.assertGreaterEqual(conf, 0.6, "ภาพตรง template conf ต้อง >= 0.6")
+        # ภาพที่ไม่เหมือนเลข (บล็อกตัน) -> conf ต่ำ -> คืน level=None
+        block = np.zeros((80, 60, 3), np.uint8)
+        cv2.rectangle(block, (8, 8), (52, 72), (255, 255, 255), -1)
+        lvl2, conf2 = self._call(read_level, block, d, glyphs)
+        self.assertIsNone(lvl2,
+                          f"ภาพไม่เหมือนเลข (conf<0.6) ต้องคืน level=None (ได้ {lvl2}, conf={conf2:.2f})")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from .base import BaseAgent
 GOAL_TASKS = {
     M.GOAL_FARM:   {"navigation": "seek_cluster", "combat": "engage", "economy": "monitor"},
     M.GOAL_FLEE:   {"navigation": "retreat",      "combat": "hold",   "economy": "monitor"},
+    M.GOAL_TRAVEL: {"navigation": "travel",       "combat": "hold",   "economy": "monitor"},
     M.GOAL_REVIVE: {"navigation": "revive",       "combat": "hold",   "economy": "pause"},
     M.GOAL_IDLE:   {"navigation": "idle",         "combat": "hold",   "economy": "pause"},
     M.GOAL_STOP:   {"navigation": "idle",         "combat": "hold",   "economy": "pause"},

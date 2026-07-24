@@ -70,12 +70,23 @@ def scn_empty(t):
     return _frame([], 0.85, 0.7)
 
 
+def scn_farm_level(t):
+    """เหมือน farm แต่แนบ perception.level (เลเวล 10 conf .9) ต่อท้ายทุกเฟรม
+
+    ใช้เทส E2E เฟสปั้นตัว: Perception ปลอมป้อนเลเวลให้ Progression เห็น
+    (scn_farm คืน list ใหม่ทุกครั้ง จึง append ได้ ไม่กระทบสถานการณ์เดิม)"""
+    evs = scn_farm(t)
+    evs.append((M.T_PERC_LEVEL, {"level": 10, "conf": 0.9}))
+    return evs
+
+
 SCENARIOS = {
     "farm": scn_farm,
     "farm_then_death": scn_farm_then_death,
     "low_hp": scn_low_hp,
     "low_hp_recover": scn_low_hp_recover,
     "empty": scn_empty,
+    "farm_level": scn_farm_level,
 }
 
 

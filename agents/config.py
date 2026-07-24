@@ -47,6 +47,18 @@ DEFAULTS = {
     # learning
     "log_dir": os.path.join(APP_DIR, "agents_logs"),
     "report_every_sec": 60,
+    # progression (ปั้นตัวละคร: อ่านเลเวล -> ไล่ band -> เดินทาง)
+    "level_region": None,             # [x1,y1,x2,y2] กรอบเลขเลเวลบนจอ (ตั้งจาก calibrate_level.py)
+    "level_digits_dir": os.path.join(APP_DIR, "level_digits"),  # ต้นแบบ 0.png..9.png
+    "level_cap": 150,                 # เลเวลสูงสุด — ถึงแล้ว = capped (IDLE)
+    "manual_level": None,             # เลเวลกรอกมือ ใช้แทน OCR ตอนยังไม่คาลิเบรต
+    "roadmap_file": os.path.join(APP_DIR, "agents_roadmap.json"),  # ตาราง band ตามช่วงเลเวล
+    # maintenance (ดูแลตัวละคร: อัพสกิล/สเตต/จัดของ)
+    "maint_on": False,
+    "maint_skill_keys": [],           # ปุ่มอัพสกิลตามลำดับ
+    "maint_stat_keys": [],            # ปุ่มอัพสเตตตามลำดับ
+    "maint_inv_keys": [],             # ปุ่มจัดของ/เก็บของ
+    "maint_inv_every_sec": 300,       # จัดของทุกกี่วินาที
 }
 
 

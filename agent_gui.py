@@ -39,7 +39,8 @@ class AgentGUI(ctk.CTk):
         self.sub = None         # subscription ไว้อ่าน event มาโชว์
         self._stopping = False
         self._stat = {"goal": "-", "hp": None, "mp": None, "mon": 0, "clu": 0,
-                      "dist": 0.0, "cmds": 0, "deaths": 0, "t0": 0.0}
+                      "dist": 0.0, "cmds": 0, "deaths": 0, "t0": 0.0,
+                      "level": None, "band": None, "target_map": ""}
 
         # ---- หัว ----
         head = ctk.CTkFrame(self, corner_radius=0)
@@ -80,6 +81,7 @@ class AgentGUI(ctk.CTk):
         panel.pack(fill="x", padx=12, pady=4)
         self.lbl = {}
         rows = [("goal", "🎯 กำลังทำ"), ("hpmp", "💚 เลือด/มานา"),
+                ("level", "🎚 เลเวล"), ("band", "🗺 แมพ (band)"),
                 ("mon", "👹 มอนที่เห็น"), ("dist", "📍 ห่างจุดเริ่ม"),
                 ("cmds", "🎮 คำสั่งที่ทำ"), ("deaths", "☠️ ตาย"), ("up", "⏱ เวลารัน")]
         for i, (key, label) in enumerate(rows):
@@ -124,7 +126,8 @@ class AgentGUI(ctk.CTk):
             messagebox.showerror("เริ่มไม่ได้", str(e))
             return
         self._stat.update({"goal": "-", "hp": None, "mp": None, "mon": 0, "clu": 0,
-                           "dist": 0.0, "cmds": 0, "deaths": 0, "t0": time.time()})
+                           "dist": 0.0, "cmds": 0, "deaths": 0, "t0": time.time(),
+                           "level": None, "band": None, "target_map": ""})
         name = "ดูเฉยๆ (shadow)" if mode == "shadow" else "เล่นจริง (LIVE)"
         color = "#3a6ea5" if mode == "shadow" else GREEN
         self.dot.configure(text=f"●  กำลังทำงาน — {name}", text_color=color)
@@ -187,10 +190,25 @@ class AgentGUI(ctk.CTk):
                         s["goal"] = g
                         names = {"FARM": "🌾 ฟาร์มมอน", "FLEE": "🏃 ถอยหนี (เลือดต่ำ)",
                                  "REVIVE": "☠️ เกิดใหม่", "IDLE": "😴 รอ (ยังไม่เห็นเกม)",
-                                 "STOP": "หยุด"}
+                                 "STOP": "หยุด", "TRAVEL": "✈️ กำลังเดินทาง"}
                         self._log(f"🎯 {names.get(g, g)} — {d.get('reason', '')}")
                 elif ev.topic == M.T_EXEC_APPLIED:
                     s["cmds"] += 1
+                elif ev.topic == M.T_PROG_STATE:
+                    s["level"] = d.get("level")
+                    s["band"] = d.get("band_index", 0)
+                    s["target_map"] = d.get("target_map", "")
+                elif ev.topic == M.T_PROG_EVENT:
+                    k = d.get("kind")
+                    lvl = d.get("level")
+                    if k == "levelup":
+                        self._log(f"⬆️ เลเวลอัพ! Lv.{lvl}")
+                    elif k == "band_change":
+                        self._log(f"🗺 เปลี่ยนโซนฟาร์ม band {d.get('band_index', 0)}")
+                    elif k == "capped":
+                        self._log(f"🎉 ตันแล้ว Lv.{lvl}")
+                    elif k == "traveled":
+                        self._log("✈️ เดินทางถึงแล้ว")
                 elif ev.topic == M.T_WORLD_EVENT:
                     k = d.get("kind")
                     if k == "death":
@@ -213,7 +231,18 @@ class AgentGUI(ctk.CTk):
         # วาดค่า
         self.lbl["goal"].configure(text={"FARM": "🌾 ฟาร์มมอน", "FLEE": "🏃 ถอยหนี",
                                          "REVIVE": "☠️ เกิดใหม่", "IDLE": "😴 รอ",
+                                         "TRAVEL": "✈️ กำลังเดินทาง",
                                          "-": "-"}.get(s["goal"], s["goal"]))
+        # เลเวล/band — band=None คือยังไม่ได้ข่าว progression; level=None คือยังไม่คาลิเบรต OCR
+        band = s.get("band")
+        lvl = s.get("level")
+        self.lbl["level"].configure(
+            text=(f"Lv.{lvl}" if lvl is not None else ("?" if band is not None else "-")))
+        if band is None:
+            self.lbl["band"].configure(text="-")
+        else:
+            tm = s.get("target_map") or ""
+            self.lbl["band"].configure(text=f"band {band}" + (f" · {tm}" if tm else ""))
         hp = f"{s['hp']*100:.0f}%" if s["hp"] is not None else "?"
         mp = f"{s['mp']*100:.0f}%" if s["mp"] is not None else "?"
         self.lbl["hpmp"].configure(text=f"{hp} / {mp}")
@@ -237,5 +266,9 @@ class AgentGUI(ctk.CTk):
 
 
 if __name__ == "__main__":
+    # ด่านรหัส PIN ก่อนเข้าใช้บอท
+    from agent_auth import check_pin_gui
+    if not check_pin_gui():
+        sys.exit(0)
     app = AgentGUI()
     app.mainloop()
