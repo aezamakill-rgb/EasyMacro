@@ -68,7 +68,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.17.4"
+APP_VERSION = "1.17.5"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -4372,6 +4372,10 @@ class EasyMacroApp(ctk.CTk):
                                         fg_color="#444444", hover_color="#555555",
                                         command=self._check_update_clicked)
         self.update_btn.pack(side="right", padx=10, pady=6)
+        # 🎲 ปุ่มมุกวันนี้ — ฟีเจอร์ขำๆ ไว้เช็คว่าอัพเดทเวอร์ชันใหม่ลงจริง
+        ctk.CTkButton(upd, text="🎲 มุกวันนี้", width=90,
+                      fg_color="#3a6ea5", hover_color="#4a7eb5",
+                      command=self._tell_joke).pack(side="right", padx=2, pady=6)
 
         # ---- โหมดส่งปุ่มเข้าเกมโดยตรง (อยู่เหนือแถวอัพเดท) ----
         bgf = ctk.CTkFrame(box)
@@ -5190,6 +5194,26 @@ class EasyMacroApp(ctk.CTk):
             self.mini_status.configure(text=f"●  {names}", text_color=GREEN)
         else:
             self.mini_status.configure(text="●  พร้อม", text_color=GRAY)
+
+    # ---------------------------------------------- มุกวันนี้ (ขำๆ) ----
+    def _tell_joke(self):
+        jokes = [
+            "ตีมอนไปเรื่อยๆ เดี๋ยวมอนก็เหนื่อยเอง 🗡️",
+            "บอทฟาร์มแทน เราฟาร์มความสุข 😎",
+            "เลเวลไม่ขึ้น แต่ค่าไฟขึ้น 💸",
+            "มอนหนีเข้ากำแพง = มอนก็กลัวเราเหมือนกัน 🧱",
+            "HP น้อยไม่กลัว กลัวเน็ตหลุด 📶",
+            "วันนี้ดวงดี ดรอปของหายาก... หายไปเลย 🎁",
+            "กดสกิลรัวจนคีย์บอร์ดขอลาออก ⌨️",
+            "ตายแล้วเกิดใหม่ ชีวิตจริงทำไม่ได้แบบนี้ ☠️",
+            "บอสมา — เดินหนีอย่างมีเกียรติ 🏃",
+            "เล่นเกมเก่งไม่เท่าปล่อยบอทเก่ง 🤖",
+        ]
+        try:
+            from tkinter import messagebox
+            messagebox.showinfo("🎲 มุกวันนี้", random.choice(jokes))
+        except Exception:
+            pass
 
     # ---------------------------------------------- อัพเดทออนไลน์ ----
     def _check_update_clicked(self):
