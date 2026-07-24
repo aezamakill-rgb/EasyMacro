@@ -23,6 +23,7 @@ class PerceptionAgent(BaseAgent):
         self._warned_region = False
         self._n = 0                   # ตัวนับ tick — คุมคาบ vitals (~2) / screen (~3)
         self._ref_gray = None         # เฟรมมินิแมพขาวดำก่อนหน้า ไว้เทียบ shift
+        self._boss_trk = None         # BossTracker (สร้าง lazy) กันควัน/เอฟเฟกต์ขาวหลอกเป็นบอส
         self._hwnd = None             # หน้าต่างเกม (แคช หาใหม่ทุก ~5 วิ)
         self._hwnd_until = 0.0
         # แถบเลือด/มานา — แนวเดียวกับ _read_heal_pcts ใน main.py
@@ -179,9 +180,11 @@ class PerceptionAgent(BaseAgent):
                         for x, y, _a in em.find_red_dots(masked, sensitivity=sens)]
             except Exception:
                 dots = []
-            try:   # บอส — find_boss คืน (x,y,area)|None
+            try:   # บอส — find_boss คืน (x,y,area)|None ผ่าน BossTracker กันควัน/เอฟเฟกต์ขาว
                 c = (player[0], player[1]) if player else (w / 2.0, h / 2.0)
-                b = em.find_boss(masked, c)
+                if self._boss_trk is None:
+                    self._boss_trk = em.BossTracker()
+                b = self._boss_trk.update(em.find_boss(masked, c), time.time())
                 boss = [float(b[0]), float(b[1])] if b else None
             except Exception:
                 boss = None

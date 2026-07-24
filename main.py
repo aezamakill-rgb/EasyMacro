@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.19.0"
+APP_VERSION = "1.19.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -715,6 +715,45 @@ def find_boss(minimap_bgr, center, min_area=60, max_area=800):
         if bestd is None or d < bestd:
             best, bestd = (x, y, a), d
     return best
+
+
+class BossTracker:
+    """ยืนยัน 'บอสจริง' ด้วยความนิ่งของตำแหน่ง — กันควัน/เอฟเฟกต์สกิลขาวที่ find_boss จับผิด
+
+    เจอจากเกมจริง (nightgarden 2026-07-25): แผนที่ควันเยอะ + สาย Wizard ร่ายสกิลขาว
+    ทำให้ find_boss เจอ 'กะโหลก' ทุกเฟรมแต่ตำแหน่งกระโดดมั่ว/ขนาดแกว่ง (ควัน ไม่ใช่บอส)
+    กะโหลกบอสจริงเป็นมาร์คบนแผนที่ อยู่ตำแหน่งเดิม (ขยับช้า) — ยืนยันเมื่อเห็นใกล้เดิม
+    ต่อเนื่อง need เฟรม จึงเชื่อว่าเป็นบอสจริง
+    """
+
+    def __init__(self, need=6, tol=16.0, ttl=1.5):
+        self.need = need     # เห็นตำแหน่งใกล้เดิมกี่เฟรมติดกันถึงยืนยัน
+        self.tol = tol       # รัศมีถือว่า "ตำแหน่งเดิม" (px)
+        self.ttl = ttl       # ไม่เห็นบอสเกินกี่วิ = รีเซ็ตการสะสม
+        self._ref = None
+        self._area = 0.0     # ขนาดเฉลี่ยของก้อนที่กำลังสะสม
+        self._n = 0
+        self._last = 0.0
+
+    def update(self, boss, now):
+        """boss = (x, y, area)|None -> คืน (x, y)|None เฉพาะบอสที่ยืนยันแล้ว"""
+        if boss is None:
+            if now - self._last > self.ttl:
+                self._ref, self._n = None, 0
+            return self._ref if self._n >= self.need else None
+        x, y = float(boss[0]), float(boss[1])
+        area = float(boss[2]) if len(boss) > 2 else self._area or 100.0
+        self._last = now
+        near = (self._ref and (x - self._ref[0]) ** 2 + (y - self._ref[1]) ** 2 <= self.tol ** 2)
+        # ขนาดต้องคงที่ด้วย (บอสจริงขนาดนิ่ง; ควันขนาดแกว่งหนัก) — ต่างเกิน 1.7 เท่า = คนละก้อน
+        size_ok = self._area and (0.6 <= area / self._area <= 1.7)
+        if near and size_ok:
+            self._n += 1
+            self._ref = ((self._ref[0] * 3 + x) / 4, (self._ref[1] * 3 + y) / 4)  # เฉลี่ยให้นิ่ง
+            self._area = self._area * 0.7 + area * 0.3
+        else:
+            self._ref, self._area, self._n = (x, y), area, 1   # เริ่มนับใหม่ (ควันรีเซ็ตตลอด)
+        return self._ref if self._n >= self.need else None
 
 
 def find_blue_dots(minimap_bgr, min_area=2, max_area=100, center_ignore=0):
@@ -3239,6 +3278,7 @@ class EasyMacroApp(ctk.CTk):
 
         wall_side = [None]   # ทิศที่เลียบกำแพงล่าสุด — ติดซ้ำให้สลับอีกฝั่ง
         tuner = FarmTuner(cfg.get("leash_r", 70))   # ปรับพารามิเตอร์เอง + เขียน log
+        boss_trk = BossTracker()   # ยืนยันบอสจริง กันควัน/เอฟเฟกต์ขาวหลอกให้หนีเปล่า
 
         def unstick(cur_keys):
             """ติดสิ่งกีดขวาง: ถอยนิด + 'เลียบกำแพง' (เดินตั้งฉากทิศที่จะไป) ให้อ้อมสิ่งกีดขวาง
@@ -3434,8 +3474,9 @@ class EasyMacroApp(ctk.CTk):
                            for x, y, _a in find_blue_dots(scan)
                            if (x - pc[0]) ** 2 + (y - pc[1]) ** 2 > 16 ** 2]
                 # หาบอสแมพ (กะโหลกขาว) — เจอใกล้ตัวให้หนีออกห่างก่อนเรื่องอื่น (บอสอันตราย)
+                # ผ่าน BossTracker ก่อน: ยืนยันว่านิ่งจริงหลายเฟรม กันควัน/เอฟเฟกต์สกิลขาว
                 if cfg["avoid_boss"]:
-                    boss = find_boss(frame, pc)
+                    boss = boss_trk.update(find_boss(frame, pc), now)
                     if boss is not None:
                         bx, by = boss[0] - pc[0], boss[1] - pc[1]
                         if (bx * bx + by * by) ** 0.5 < cfg["avoid"] * 2.2:
