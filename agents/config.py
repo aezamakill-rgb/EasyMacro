@@ -77,7 +77,9 @@ def load_config():
         if app.get("bg_title"):
             cfg["window_title"] = str(app["bg_title"]).strip() or cfg["window_title"]
         cfg["reach_px"] = _f(app.get("reach_px"), cfg["reach_px"])
-        cfg["leash_on"] = bool(app.get("leash_on", cfg["leash_on"]))
+        # หมายเหตุ: บอทตัวใหม่ "ปักหลักจุดเริ่ม" (leash) เป็นค่าเริ่มต้นเสมอ —
+        # ไม่สืบทอดสวิตช์ leash_on ที่ปิดไว้ในแอปหลัก (ปิดเพราะ leash รุ่นเก่าบั๊ก)
+        # ปิด/ปรับได้ที่ agents_config.json (leash_on / leash_r)
         cfg["leash_r"] = _f(app.get("leash_r"), cfg["leash_r"])
         # ธงเปิด/ปิดหนีเลือดต่ำของแอปหลัก — ปิดอยู่ = ไม่หนี (ตั้ง pct เป็น 0)
         if app.get("flee_hp_on", True):

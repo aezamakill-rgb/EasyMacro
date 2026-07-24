@@ -18,6 +18,11 @@ _SECTOR_KEYS = ({"d"}, {"s", "d"}, {"s"}, {"s", "a"},
 
 _MODES = ("seek_cluster", "retreat", "revive", "idle")
 
+GIVEUP_SEC = 2.5       # ติด (สไลด์แล้วไม่หลุด) นานเกินนี้ = เลิกไล่เป้านี้
+BLACKLIST_SEC = 6.0    # ข้ามกลุ่มมอนที่เข้าไม่ถึงนานเท่านี้ แล้วค่อยลองใหม่
+BLACKLIST_R = 45.0     # รัศมีถือว่าเป็นกลุ่มเดียวกัน (px บนมินิแมพ)
+BACKOFF_SEC = 1.0      # ถอยออกจากกำแพงก่อนไปหากลุ่มใหม่
+
 
 def vec_to_keys(dx, dy):
     """เวกเตอร์ (แกน y ลง) -> ชุดปุ่ม WASD 8 ทิศ  เช่น (0,-1)->{"w"}, (1,-1)->{"w","d"}"""
@@ -82,6 +87,10 @@ class NavigationAgent(BaseAgent):
         self._going_home = False   # ธง leash: กำลังเดินกลับบ้าน
         self._slide_left = False   # สลับข้างสไลด์หลบทุกรอบใหม่ที่ยังติด
         self._slide_until = 0.0
+        self._stuck_since = 0.0    # monotonic เมื่อเริ่มติด (0 = ไม่ติด)
+        self._blacklist = []       # [(x, y, until)] กลุ่มมอนที่เข้าไม่ถึง ข้ามชั่วคราว
+        self._backoff_until = 0.0  # กำลังถอยออกจากที่ติดก่อนไปหากลุ่มใหม่
+        self._backoff_keys = None
         self._retreat_until = 0.0
         self._retreat_keys = None
         self._retreat_pause_until = 0.0  # เว้นช่วงระหว่างรอบถอย (FLEE ต่อเนื่อง)
@@ -114,6 +123,10 @@ class NavigationAgent(BaseAgent):
         self._done = False
         self._going_home = False
         self._slide_until = 0.0
+        self._stuck_since = 0.0
+        self._backoff_until = 0.0
+        self._backoff_keys = None
+        self._blacklist = []
         self._retreat_until = 0.0
         self._retreat_keys = None
         self._retreat_pause_until = 0.0
@@ -178,22 +191,51 @@ class NavigationAgent(BaseAgent):
             self._stop()
             return
         cfg = self.ctx.config
+        # ถอยออกจากที่เพิ่งติด (เดินสวนสักครู่ให้หลุด) ก่อนไปหากลุ่มใหม่
+        if now < self._backoff_until:
+            if self._backoff_keys:
+                self._hold(self._backoff_keys)
+            return
         v = self._leash_vector(st, cfg)         # 1) leash: เกินรัศมี → กลับบ้านก่อน
+        going_home = v is not None
         if v is None:
-            v = self._target_vector(st, cfg)    # 2) ปกติ: เดินหา cluster/มอนใกล้สุด
-            if v is None:                       # ไม่มีมอน หรือถึงระยะแล้ว
+            v = self._target_vector(st, cfg, now)   # 2) เดินหากลุ่มมอนที่ "เข้าถึงได้"
+            if v is None:                           # ไม่มีมอน/ถูกแบล็คลิสต์หมด/ถึงระยะแล้ว
                 self._stop()
+                self._stuck_since = 0.0
                 return
-        # 3) ติดสิ่งกีดขวาง → สไลด์ตั้งฉากกับทิศเป้า 0.6 วิ — re-trigger ได้ตลอดที่ยังติด
-        #    (สลับซ้าย/ขวาทุกรอบใหม่ กันดันกำแพงเดิมซ้ำหลังสไลด์รอบแรกไม่หลุด)
-        stuck = bool(st.get("stuck"))
-        if stuck and now >= self._slide_until:
-            self._slide_left = not self._slide_left
-            self._slide_until = now + 0.6
-        if now < self._slide_until:
+        # 3) ติดกำแพง: สไลด์หลบก่อน ถ้ายังไม่หลุดใน GIVEUP_SEC = ยอมแพ้กลุ่มนี้ ไปหากลุ่มอื่น
+        if bool(st.get("stuck")):
+            if self._stuck_since == 0.0:
+                self._stuck_since = now
+            if now - self._stuck_since >= GIVEUP_SEC and not going_home:
+                self._blacklist_target(st, now)     # จำว่ากลุ่มนี้เข้าไม่ถึง (ข้าม 6 วิ)
+                self._backoff_keys = self._keys_for(-v[0], -v[1]) or {"s"}
+                self._backoff_until = now + BACKOFF_SEC
+                self._stuck_since = 0.0
+                self._slide_until = 0.0
+                self._hold(self._backoff_keys)      # ถอยออกทันที
+                return
+            if now >= self._slide_until:            # สไลด์ตั้งฉาก สลับข้างทุกรอบ
+                self._slide_left = not self._slide_left
+                self._slide_until = now + 0.6
             dx, dy = v
             v = (dy, -dx) if self._slide_left else (-dy, dx)   # หมุน 90°
+        else:
+            self._stuck_since = 0.0
         self._hold(self._keys_for(v[0], v[1]))
+
+    def _blacklist_target(self, st, now):
+        """จำจุดกลุ่มมอนที่เข้าไม่ถึง (หลังกำแพง) ไว้ข้ามชั่วคราว — เลือกกลุ่มอื่นแทน"""
+        c = st.get("minimap_center") or [0.0, 0.0]
+        tgt = st.get("cluster")
+        if not tgt:
+            ms = st.get("monsters") or []
+            if ms:
+                tgt = min(ms, key=lambda m: math.hypot(m[0] - c[0], m[1] - c[1]))
+        if tgt:
+            self._blacklist.append((float(tgt[0]), float(tgt[1]), now + BLACKLIST_SEC))
+            self._status("blocked", "ข้ามกลุ่มมอนที่เข้าไม่ถึง")
 
     def _leash_vector(self, st, cfg):
         """เวกเตอร์เดินกลับบ้านถ้า leash ทำงานอยู่ — None = ไม่ติด leash"""
@@ -213,19 +255,29 @@ class NavigationAgent(BaseAgent):
         # ทิศพื้นหลังเลื่อนสะสม (pos - home) = ทิศเดินกลับบ้านพอดี (ตรรกะ anchor เดิม)
         return (pos[0] - home[0], pos[1] - home[1])
 
-    def _target_vector(self, st, cfg):
-        """เวกเตอร์จากตัวเรา (minimap_center) ไปเป้าหมายมอน — None = ไม่มีเป้า/ถึงแล้ว"""
+    def _target_vector(self, st, cfg, now):
+        """เวกเตอร์จากตัวเรา (minimap_center) ไปกลุ่มมอนที่เข้าถึงได้ — None = ไม่มี/ถึงแล้ว
+        ข้ามกลุ่มที่อยู่ในแบล็คลิสต์ (เข้าไม่ถึง เพิ่งยอมแพ้ไป)"""
         c = st.get("minimap_center") or [0.0, 0.0]
-        target = st.get("cluster")
-        if not target:                          # ไม่มี cluster → เล็งมอนตัวใกล้สุดแทน
+        self._blacklist = [b for b in self._blacklist if b[2] > now]   # ล้างที่หมดอายุ
+
+        def blocked(px, py):
+            return any((px - bx) ** 2 + (py - by) ** 2 <= BLACKLIST_R * BLACKLIST_R
+                       for bx, by, _ in self._blacklist)
+
+        cluster = st.get("cluster")
+        target = cluster if (cluster and not blocked(cluster[0], cluster[1])) else None
+        if target is None:                      # cluster ถูกแบล็คลิสต์/ไม่มี → มอนใกล้สุดที่ไม่ถูกแบน
             best, bd = None, None
             for m in st.get("monsters") or []:
+                if blocked(m[0], m[1]):
+                    continue
                 d = math.hypot(m[0] - c[0], m[1] - c[1])
                 if bd is None or d < bd:
                     best, bd = m, d
             target = best
         if not target:
-            return None
+            return None                         # มอนถูกแบล็คลิสต์หมด → ยืนรอ (blacklist หมดอายุค่อยลองใหม่)
         dx, dy = target[0] - c[0], target[1] - c[1]
         if math.hypot(dx, dy) < float(cfg.get("reach_px", 12) or 12):
             return None                         # ถึงระยะแล้ว — หยุดให้ combat จัดการ

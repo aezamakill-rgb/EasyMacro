@@ -9,8 +9,8 @@ from . import messages as M
 from .base import BaseAgent
 
 CLUSTER_R = 45.0   # รัศมีจับกลุ่มมอนบนมินิแมพ (px)
-MOVE_EPS = 1.0     # |shift| เกินนี้ = กำลังเคลื่อนที่
-STUCK_EPS = 3.0    # ระหว่างถูกสั่งเดิน pos ขยับน้อยกว่านี้ = นิ่ง (เข้าเงื่อนไข stuck)
+MOVE_EPS = 1.0     # |shift| เกินนี้ = แผนที่เลื่อนจริง (กำลังเคลื่อนที่)
+MAX_SHIFT = 45.0   # |shift| เกินนี้ = สไปก์จากแผนที่หมุน — จำกัดไว้กัน pos/dist_home เพี้ยน
 SCREEN_CONFIRM = 2      # เห็นค่า screen ใหม่ติดกันครบกี่ event ถึงยอมรับ (กันจอกระพริบ)
 DEATH_COOLDOWN = 10.0   # วินาที — ห้ามนับ death ใหม่เร็วกว่านี้ (กันนับซ้ำรัว)
 
@@ -75,8 +75,7 @@ class WorldModelAgent(BaseAgent):
         self._sess_start = 0.0
         # ---- stuck ----
         self._move_cmd = False       # กำลังถูกสั่งเดิน (เห็น hold_move keys ไม่ว่าง)
-        self._move_ref = None        # ตำแหน่งอ้างอิงไว้วัดว่าขยับจริงไหม
-        self._move_ref_ts = 0.0
+        self._move_progress_ts = 0.0 # monotonic ของ "แผนที่เลื่อนจริง" ครั้งล่าสุดระหว่างสั่งเดิน
         self._stuck = False
 
     # ---------------- รับ event ----------------
@@ -108,9 +107,20 @@ class WorldModelAgent(BaseAgent):
     def _on_minimap(self, d):
         shift = d.get("shift")
         self._last_shift = shift
-        if shift is not None:  # สะสมตำแหน่งจากการเลื่อนของพื้นหลัง
-            self._pos[0] += shift[0]
-            self._pos[1] += shift[1]
+        mag = math.hypot(shift[0], shift[1]) if shift is not None else 0.0
+        if shift is not None:
+            # สะสม pos สำหรับ leash — จำกัดสไปก์จากแผนที่หมุนไม่ให้ dist_home กระโดด
+            if mag <= MAX_SHIFT:
+                self._pos[0] += shift[0]
+                self._pos[1] += shift[1]
+            else:
+                s = MAX_SHIFT / mag
+                self._pos[0] += shift[0] * s
+                self._pos[1] += shift[1] * s
+        # stuck จาก "แผนที่เลื่อนจริง": ถูกสั่งเดินแล้วแผนที่เลื่อน = ยังเดินได้ (ไม่ติด)
+        if self._move_cmd and mag > MOVE_EPS:
+            self._move_progress_ts = time.monotonic()
+            self._set_stuck(False)
         self._dots = [list(p) for p in (d.get("dots") or [])]
         player = d.get("player")     # ตำแหน่งตัวเราจริง (None = perception หาไม่เจอ)
         self._player = list(player) if player is not None else None
@@ -168,16 +178,14 @@ class WorldModelAgent(BaseAgent):
     def _on_exec(self, d):
         cmd = d.get("cmd")
         if cmd == M.CMD_HOLD_MOVE and d.get("keys"):
-            if not self._move_cmd:  # เริ่มสั่งเดิน — จำเวลา+จุดอ้างอิงไว้จับ stuck
+            if not self._move_cmd:  # เริ่มสั่งเดิน — เริ่มนับเวลาจับ stuck ใหม่
                 self._move_cmd = True
-                self._move_ref = [self._pos[0], self._pos[1]]
-                self._move_ref_ts = time.monotonic()
+                self._move_progress_ts = time.monotonic()
         elif cmd in (M.CMD_HOLD_MOVE, M.CMD_STOP_MOVE, M.CMD_RELEASE_ALL):
             self._end_move_cmd()  # keys ว่าง / stop_move / release_all = หยุดสั่งเดิน
 
     def _end_move_cmd(self):
         self._move_cmd = False
-        self._move_ref = None
         self._set_stuck(False)
 
     def _set_stuck(self, flag):
@@ -234,14 +242,9 @@ class WorldModelAgent(BaseAgent):
         self._sess_prev = on
 
     def _tick_stuck(self):
-        if not self._move_cmd or self._move_ref is None:
+        # ถูกสั่งเดินแต่แผนที่ไม่เลื่อนเลยนานเกิน stuck_secs = ชนกำแพง/สิ่งกีดขวาง
+        if not self._move_cmd:
             return
-        moved = math.hypot(self._pos[0] - self._move_ref[0],
-                           self._pos[1] - self._move_ref[1])
-        now = time.monotonic()
-        if moved >= STUCK_EPS:  # ขยับจริง — เลื่อนจุดอ้างอิง + เคลียร์ stuck
-            self._move_ref = [self._pos[0], self._pos[1]]
-            self._move_ref_ts = now
-            self._set_stuck(False)
-        elif now - self._move_ref_ts > float(self.ctx.config.get("stuck_secs", 2.5)):
+        if time.monotonic() - self._move_progress_ts > float(
+                self.ctx.config.get("stuck_secs", 2.5)):
             self._set_stuck(True)
