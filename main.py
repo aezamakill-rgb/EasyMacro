@@ -69,7 +69,9 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.18.2"
+APP_VERSION = "1.18.3"
+# เครดิตผู้พัฒนา (นามปากกา)
+DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -1472,8 +1474,12 @@ class EasyMacroApp(ctk.CTk):
         header = ctk.CTkFrame(self, corner_radius=0, fg_color="#1a1a1a")
         header.pack(fill="x")
         self._header = header
-        ctk.CTkLabel(header, text="🎮 EasyMacro",
-                     font=ctk.CTkFont(size=24, weight="bold")).pack(side="left", padx=16, pady=10)
+        title_box = ctk.CTkFrame(header, fg_color="transparent")
+        title_box.pack(side="left", padx=16, pady=6)
+        ctk.CTkLabel(title_box, text="🎮 EasyMacro",
+                     font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(title_box, text=DEV_CREDIT, font=ctk.CTkFont(size=10),
+                     text_color=GRAY).pack(anchor="w")
         self.status_label = ctk.CTkLabel(header, text="●  พร้อมใช้งาน",
                                          font=ctk.CTkFont(size=15, weight="bold"),
                                          text_color=GRAY)
@@ -4801,6 +4807,9 @@ class EasyMacroApp(ctk.CTk):
                                         fg_color="#444444", hover_color="#555555",
                                         command=self._check_update_clicked)
         self.update_btn.pack(side="right", padx=10, pady=6)
+        # เครดิตผู้พัฒนา (นามปากกา)
+        ctk.CTkLabel(box, text=f"✍️ {DEV_CREDIT}", font=ctk.CTkFont(size=11),
+                     text_color="#888888").pack(side="bottom", pady=(6, 2))
         # 🎲 ปุ่มมุกวันนี้ — ฟีเจอร์ขำๆ ไว้เช็คว่าอัพเดทเวอร์ชันใหม่ลงจริง
         ctk.CTkButton(upd, text="🎲 มุกวันนี้", width=90,
                       fg_color="#3a6ea5", hover_color="#4a7eb5",
