@@ -76,6 +76,14 @@ class AgentGUI(ctk.CTk):
         ctk.CTkLabel(self, text="เริ่ม 'ดูเฉยๆ' ก่อนเสมอ — เห็นว่าบอทคิดถูกค่อยกด 'เล่นจริง'   |   ปุ่ม END = หยุดฉุกเฉิน",
                      text_color=GRAY, font=ctk.CTkFont(size=11)).pack(pady=(0, 4))
 
+        # ---- เครื่องมือ ----
+        tools = ctk.CTkFrame(self, fg_color="transparent")
+        tools.pack(fill="x", padx=12, pady=(0, 2))
+        ctk.CTkButton(tools, text="🎚 สอนอ่านเลเวล (สำหรับไล่เลเวลอัตโนมัติ)", height=30,
+                      fg_color="#444444", hover_color="#555555",
+                      font=ctk.CTkFont(size=12),
+                      command=self._open_calibrator).pack(side="left")
+
         # ---- แผงสถานะ ----
         panel = ctk.CTkFrame(self)
         panel.pack(fill="x", padx=12, pady=4)
@@ -161,6 +169,18 @@ class AgentGUI(ctk.CTk):
         self.btn_live.configure(state="normal")
         self.btn_stop.configure(state="disabled", text="⏹ หยุด")
         self._log("หยุดเรียบร้อย — ปุ่มถูกปล่อยครบ")
+
+    def _open_calibrator(self):
+        """เปิดเครื่องมือสอนอ่านเลเวลเป็นโปรเซสแยก (มี CTk root ของตัวเอง)"""
+        import subprocess
+        try:
+            if getattr(sys, "frozen", False):
+                subprocess.Popen([sys.executable, "--calibrate"])
+            else:
+                subprocess.Popen([sys.executable, os.path.abspath(__file__), "--calibrate"])
+            self._log("🎚 เปิดหน้าต่างสอนอ่านเลเวล (ลากกรอบครอบเลข Lv. + พิมพ์เลเวล)")
+        except Exception as e:
+            messagebox.showerror("เปิดไม่ได้", str(e))
 
     def _on_close(self):
         if self.system is not None:
@@ -266,6 +286,17 @@ class AgentGUI(ctk.CTk):
 
 
 if __name__ == "__main__":
+    # ตรวจ build แบบ headless (ไม่เปิด GUI/ไม่ถาม PIN) — ใช้ยืนยันว่า exe ประกอบครบ
+    if "--selftest" in sys.argv:
+        from agents.orchestrator import AgentSystem
+        passed, _report = AgentSystem(mode="selftest").run_selftest()
+        print("agent-gui selftest:", "ok" if passed else "fail")
+        sys.exit(0 if passed else 1)
+    # โหมดเครื่องมือสอนอ่านเลเวล (เปิดจากปุ่มในตัว GUI ที่ผ่าน PIN แล้ว)
+    if "--calibrate" in sys.argv:
+        import calibrate_level
+        calibrate_level.main()
+        sys.exit(0)
     # ด่านรหัส PIN ก่อนเข้าใช้บอท
     from agent_auth import check_pin_gui
     if not check_pin_gui():
