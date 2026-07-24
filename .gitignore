@@ -2,6 +2,8 @@
 __pycache__/
 config.json
 macro.json
+warp_macro.json
+channel_macro.json
 anchor.png
 build/
 dist/
