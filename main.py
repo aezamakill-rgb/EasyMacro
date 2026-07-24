@@ -68,7 +68,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.17.0"
+APP_VERSION = "1.17.1"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -2988,13 +2988,21 @@ class EasyMacroApp(ctk.CTk):
         stat_ui_t = 0.0
         break_next = time.time() + random.uniform(900, 1500)  # สุ่มพักครั้งแรก 15-25 นาที
 
+        wall_side = [None]   # ทิศที่เลียบกำแพงล่าสุด — ติดซ้ำให้สลับอีกฝั่ง
+
         def unstick(cur_keys):
-            """ติดสิ่งกีดขวาง: ถอยสวนทางเดิม + สไลด์ข้างแบบสุ่ม ให้หลุดจากมุมอับ"""
+            """ติดสิ่งกีดขวาง: ถอยนิด + 'เลียบกำแพง' (เดินตั้งฉากทิศที่จะไป) ให้อ้อมสิ่งกีดขวาง
+
+            เดินเลียบตั้งฉากอ้อมกำแพงได้ดีกว่าสะบัดสุ่ม — ติดซ้ำสลับเลียบอีกฝั่ง
+            (เลียบทางเดียวไม่หลุดก็ลองอีกทาง = wall-following แบบง่าย)"""
             release()
-            back = {"w": "s", "s": "w", "a": "d", "d": "a"}.get(
-                next(iter(cur_keys), ""), "s")
-            side = random.choice(("a", "d") if back in ("w", "s") else ("w", "s"))
-            for k, dur in ((back, 0.35), (side, 0.55)):
+            moving = next(iter(cur_keys), "s")
+            back = {"w": "s", "s": "w", "a": "d", "d": "a"}.get(moving, "s")
+            perp = ("a", "d") if moving in ("w", "s") else ("w", "s")
+            side = perp[1] if wall_side[0] == perp[0] else perp[0]   # สลับฝั่งถ้าติดซ้ำ
+            wall_side[0] = side
+            # ถอยหลุดจากกำแพงสั้นๆ แล้วเดินเลียบตั้งฉากยาวขึ้น (อ้อมสิ่งกีดขวาง)
+            for k, dur in ((back, 0.2), (side, 0.75)):
                 if not self.aim_running.is_set():
                     return
                 try:
@@ -3271,10 +3279,11 @@ class EasyMacroApp(ctk.CTk):
                     dirs, tgt, dist = data
                     note = f"🚶 เดินเข้าหามอน ห่าง {dist:.0f}px" + \
                            (f" (เลี่ยง {len(portals)} วาร์ป)" if portals else "")
-                    # จับติดกำแพง: เดินมา ~1.1 วิแล้วแผนที่แทบไม่ขยับ = ติดสิ่งกีดขวาง
+                    # จับติดกำแพง: เดินมา ~0.7 วิแล้วแผนที่แทบไม่ขยับ = ติดสิ่งกีดขวาง
+                    # (ตรวจไวขึ้นจาก 1.1 → 0.7 วิ ไม่ยืนดันกำแพงนาน)
                     if prog_gray is None:
                         prog_gray, prog_pc, prog_t = gray, pdot, now
-                    elif now - prog_t >= 1.1:
+                    elif now - prog_t >= 0.7:
                         pdx, pdy = _minimap_shift(prog_gray, gray)
                         moved = (pdx * pdx + pdy * pdy) ** 0.5
                         if prog_pc and pdot:
@@ -3282,16 +3291,23 @@ class EasyMacroApp(ctk.CTk):
                                                 + (pdot[1] - prog_pc[1]) ** 2) ** 0.5)
                         if moved < 2:
                             stuck_n += 1
-                            self._set_aim_status("🧱 ติดสิ่งกีดขวาง — สะบัดตัวออกแล้วลองใหม่",
-                                                 ORANGE)
-                            unstick(tuple(held))
-                            if stuck_n >= 2:   # ติดซ้ำกับเป้าเดิม — เส้นทางไปไม่ได้จริง
-                                blacklist.append((tgt[0], tgt[1], now + 20))
+                            unstick(tuple(held))   # ครั้งแรกเลียบฝั่งหนึ่ง ครั้งสองสลับอีกฝั่ง
+                            # เลียบอ้อมทั้งสองฝั่งแล้วยังไม่หลุด = มอนอยู่หลังกำแพง/ในป้อม
+                            # เดินไปไม่ถึงจริง — ข้ามไปหาตัวอื่นเลย (ผู้ใช้ต้องการให้ข้ามเร็ว)
+                            if stuck_n >= 2:
+                                blacklist.append((tgt[0], tgt[1], now + 25))
                                 stuck_n = 0
+                                wall_side[0] = None
+                                self._set_aim_status(
+                                    "🚧 มอนตัวนี้อยู่หลังกำแพง/ในป้อม เดินไปไม่ถึง — ข้ามไปหาตัวอื่น",
+                                    ORANGE)
+                            else:
+                                self._set_aim_status("🧱 ติดกำแพง — เลียบอ้อม", ORANGE)
                             prog_gray = None
                             axis_key = axis_gray = None
                             continue
                         stuck_n = 0
+                        wall_side[0] = None   # ขยับได้แล้ว — รีเซ็ตทิศเลียบ
                         prog_gray, prog_pc, prog_t = gray, pdot, now
                     if cfg["cal"]:
                         # เดินด้วยทิศจริงจากเมทริกซ์จูน (แผนที่หมุนยังไงก็เดินถูก)
