@@ -32,6 +32,9 @@ class PerceptionAgent(BaseAgent):
         # สถิติอ่านเฟรม (learn.metric ทุก ~50 เฟรม)
         self._ok = 0
         self._fail = 0
+        # auto-relocate กรอบแผนที่ (กรอบใน config ล้าสมัยเมื่อจอ/หน้าต่างขยับ)
+        self._invis = 0               # นับเฟรมที่มองไม่เห็นแผนที่ติดกัน
+        self._reloc_at = 0.0          # คูลดาวน์การลองหากรอบใหม่
 
     # ---------------- ชีวิต agent ----------------
     def on_start(self):
@@ -80,11 +83,67 @@ class PerceptionAgent(BaseAgent):
         if frame is None:
             return                     # เฟรมนี้พลาด — รอเฟรมหน้า
         visible = self._read_minimap(em, frame)
+        # กรอบล้าสมัย (จอ/หน้าต่างขยับ) — มองไม่เห็นแผนที่ติดกันหลายเฟรม = ลองหากรอบใหม่
+        if visible:
+            self._invis = 0
+        else:
+            self._invis += 1
+            if self._invis >= 8:
+                self._maybe_relocate(em)
         # 2) HP/MP ทุก ~2 tick / จอตาย ทุก ~3 tick
         if self._n % 2 == 0:
             self._read_vitals(em)
         if self._n % 3 == 0:
             self._check_screen(em, visible)
+
+    def _maybe_relocate(self, em):
+        """หากรอบแผนที่ใหม่แบบเดียวกับแอปหลัก: สแกนหาไอคอนแผนที่แล้วคำนวณกรอบ
+        เจอ+ยืนยันเห็นแผนที่จริง -> อัปเดต config กลาง + บันทึก agents_config.json"""
+        now = time.time()
+        if now < self._reloc_at:
+            return
+        self._reloc_at = now + 12.0   # คูลดาวน์ กันสแกนเต็มจอถี่เกิน
+        try:
+            import ctypes
+            sw = ctypes.windll.user32.GetSystemMetrics(0)
+            sh = ctypes.windll.user32.GetSystemMetrics(1)
+            full = em.grab_bgr((0, 0, sw, sh))
+            half = full.shape[1] // 2
+            hit = em.find_map_icon(full[:, half:])   # แผนที่ปกติอยู่ครึ่งขวา
+            off = half
+            if hit is None:
+                hit = em.find_map_icon(full)         # เผื่อผู้ใช้ย้ายหน้าต่างไปครึ่งซ้าย
+                off = 0
+            if hit is None:
+                return
+            ox, oy, w, h = 244, 292, 320, 320        # MAP_ICON_TO_REGION ของแอปหลัก
+            x1 = max(0, min(int(hit[0] + off) - ox, sw - w))
+            y1 = max(0, min(int(hit[1]) - oy, sh - h))
+            region = [x1, y1, x1 + w, y1 + h]
+            if not em.minimap_visible(em.grab_bgr(tuple(region))):
+                return                                # กรอบใหม่ก็ไม่เห็นแผนที่ — ไม่ใช้
+            self.ctx.config["aim_region"] = region
+            self._ref_gray = None
+            self._invis = 0
+            self.log(f"หากรอบแผนที่ใหม่สำเร็จ: {region}")
+            try:                                      # จำไว้ใช้รอบหน้า (override เฉพาะ agent)
+                import json as _json
+                p = os.path.join(os.path.dirname(os.path.dirname(
+                    os.path.abspath(__file__))), "agents_config.json")
+                try:
+                    with open(p, encoding="utf-8") as f:
+                        over = _json.load(f)
+                    if not isinstance(over, dict):
+                        over = {}
+                except Exception:
+                    over = {}
+                over["aim_region"] = region
+                with open(p, "w", encoding="utf-8") as f:
+                    _json.dump(over, f, ensure_ascii=False)
+            except Exception:
+                pass
+        except Exception:
+            pass
 
     # ---------------- มินิแมพ ----------------
     def _read_minimap(self, em, frame):
@@ -108,7 +167,9 @@ class PerceptionAgent(BaseAgent):
             except Exception:
                 player = None
             try:   # จุดมอน — find_red_dots คืน [(x,y,area),...] ตัด area ทิ้งตามสัญญา
-                dots = [[float(x), float(y)] for x, y, _a in em.find_red_dots(masked)]
+                sens = int(self.ctx.config.get("aim_sens") or 3)   # ความไวที่ผู้ใช้จูนไว้
+                dots = [[float(x), float(y)]
+                        for x, y, _a in em.find_red_dots(masked, sensitivity=sens)]
             except Exception:
                 dots = []
             try:   # บอส — find_boss คืน (x,y,area)|None
@@ -181,8 +242,17 @@ class PerceptionAgent(BaseAgent):
                     respawn = [int(org[0] + btn[0]), int(org[1] + btn[1])]
                 elif minimap_ok:
                     screen = "in_game"
-            elif minimap_ok:
-                screen = "in_game"    # แคปหน้าต่างไม่ได้แต่เห็นแผนที่ = ยังอยู่ในเกม
+            else:
+                # แคปหน้าต่างไม่ได้ (hwnd หาย) — สแกนเต็มจอก่อนสรุป กันพลาดจอตาย
+                import ctypes
+                sw = ctypes.windll.user32.GetSystemMetrics(0)
+                sh = ctypes.windll.user32.GetSystemMetrics(1)
+                full = em.grab_bgr((0, 0, sw, sh))
+                btn = em.find_respawn_button(full)
+                if btn is not None:
+                    screen, respawn = "dead", [int(btn[0]), int(btn[1])]
+                elif minimap_ok:
+                    screen = "in_game"
         except Exception:
             screen = "in_game" if minimap_ok else "unknown"
         self.publish(M.T_PERC_SCREEN, screen=screen, respawn_xy=respawn)
