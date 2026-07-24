@@ -7,6 +7,7 @@
 pure python — ไม่แตะไลบรารีเกม
 """
 import json
+import math
 import os
 import time
 
@@ -82,6 +83,13 @@ class PlanningAgent(BaseAgent):
         if self._fleeing:
             hp_txt = f"{hp * 100:.0f}%" if hp is not None else "ไม่ทราบ"
             return M.GOAL_FLEE, f"hp {hp_txt} (หนีที่ <{flee:.0f}% ออกที่ >={flee + FLEE_EXIT_MARGIN:.0f}%)", {}
+        # หนีบอส: เจอกระโหลกบอสในระยะใกล้ = ถอยห่าง (ไอดีเทสเลเวลน้อยสู้บอสไม่ไหว)
+        if self.ctx.config.get("avoid_boss", True):
+            bd = st.get("boss_dir")
+            if bd is not None:
+                bdist = math.hypot(bd[0], bd[1])
+                if bdist < float(self.ctx.config.get("boss_avoid_r", 120.0)):
+                    return M.GOAL_FLEE, f"เจอบอสใกล้ ({bdist:.0f}px) — ถอยห่าง", {"boss": True}
         if screen == "in_game":
             cfg = self.ctx.config
             params = {"leash_on": bool(cfg.get("leash_on", True)),

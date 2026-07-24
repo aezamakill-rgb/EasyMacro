@@ -32,6 +32,8 @@ DEFAULTS = {
     "heal": [],                   # [{"bar":"hp","pct":40,"key":"9","cd":1.0}, ...]
     # planning
     "flee_hp_pct": 20.0,
+    "avoid_boss": True,          # เจอบอสในแมพให้ถอยห่าง (พอร์ตจากแอปหลัก)
+    "boss_avoid_r": 120.0,       # บอสใกล้กว่านี้ (px บนมินิแมพ) = หนี
     # safety
     "panic_key": "end",           # ปุ่มหยุดฉุกเฉิน (กด = หยุดทั้งระบบ)
     "no_panic_listener": False,   # True = ไม่ตั้ง global hotkey (ใช้ตอนเทส)
@@ -86,6 +88,7 @@ def load_config():
             cfg["flee_hp_pct"] = _f(app.get("flee_hp_pct"), cfg["flee_hp_pct"])
         else:
             cfg["flee_hp_pct"] = 0.0
+        cfg["avoid_boss"] = bool(app.get("avoid_boss", True))
         cal = app.get("aim_cal")
         if isinstance(cal, dict) and all(k in cal for k in ("m00", "m01", "m10", "m11")):
             cfg["aim_cal"] = cal

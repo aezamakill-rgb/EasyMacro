@@ -287,13 +287,17 @@ class NavigationAgent(BaseAgent):
     def _tick_retreat(self, now):
         if now < self._retreat_pause_until:     # เว้นช่วงระหว่างรอบถอย
             return
-        if self._retreat_keys is None:          # เริ่มรอบถอย: ล็อกทิศตาม cluster_dir ล่าสุด
-            cd = (self._state or {}).get("cluster_dir")
-            if cd and (cd[0] or cd[1]):
+        if self._retreat_keys is None:          # เริ่มรอบถอย: ถอยห่างจากภัยคุกคาม
+            st = self._state or {}
+            bd = st.get("boss_dir")             # มีบอส = ถอยห่างบอสก่อน (ภัยหลัก)
+            cd = st.get("cluster_dir")
+            if bd and (bd[0] or bd[1]):
+                v = (-bd[0], -bd[1])            # สวนทางบอส
+            elif cd and (cd[0] or cd[1]):
                 v = (-cd[0], -cd[1])            # สวนทางกลุ่มมอน
             else:
                 a = random.uniform(0.0, 2.0 * math.pi)
-                v = (math.cos(a), math.sin(a))  # ไม่รู้ทิศมอน → สุ่มทิศ
+                v = (math.cos(a), math.sin(a))  # ไม่รู้ทิศ → สุ่มทิศ
             self._retreat_keys = self._keys_for(v[0], v[1]) or {"s"}
             self._retreat_until = now + 1.2
         if now < self._retreat_until:

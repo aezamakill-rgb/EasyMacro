@@ -229,6 +229,8 @@ class WorldModelAgent(BaseAgent):
             cluster_size=self._cluster_size,
             cluster_dir=([cluster[0] - cx, cluster[1] - cy] if cluster else None),
             boss=list(self._boss) if self._boss is not None else None,
+            boss_dir=([self._boss[0] - cx, self._boss[1] - cy]
+                      if self._boss is not None else None),
             respawn_xy=list(self._respawn_xy) if self._respawn_xy is not None else None,
             deaths=self._deaths,
             session_sec=(now - self._sess_start) if (sess and self._sess_start) else 0.0,

@@ -46,7 +46,8 @@ def make_world_state(**over):
         "minimap_center": [160, 160],
         "monsters": [], "monster_count": 0,
         "cluster": None, "cluster_size": 0, "cluster_dir": None,
-        "boss": None, "respawn_xy": None, "deaths": 0, "session_sec": 1.0,
+        "boss": None, "boss_dir": None,
+        "respawn_xy": None, "deaths": 0, "session_sec": 1.0,
     }
     st.update(over)
     return st
@@ -246,6 +247,24 @@ class TestPlanning(AgentCase):
         ev = self.pump_until(lambda: self._state(),
                              sub, lambda e: e.data.get("goal") == M.GOAL_FARM)
         self.assertIsNotNone(ev, "in_game ปกติแล้วไม่ได้ goal FARM")
+
+    def test_boss_avoidance(self):
+        PlanningAgent = _load("agents.planning", "PlanningAgent")
+        sub = self.bus.subscribe(M.T_PLAN_GOAL)
+        self.spawn(PlanningAgent(self.ctx))
+        self.ctx.session_on.set()
+        # บอสใกล้ (60px < 120) เลือดเต็ม -> FLEE (หนีบอส)
+        ev = self.pump_until(
+            lambda: self._state(hp=1.0, boss=[220, 160], boss_dir=[60, 0]),
+            sub, lambda e: e.data.get("goal") == M.GOAL_FLEE)
+        self.assertIsNotNone(ev, "บอสใกล้แล้วไม่ได้ goal FLEE")
+        self.assertTrue(ev.data.get("params", {}).get("boss"),
+                        "FLEE จากบอสต้องมี params boss=True")
+        # บอสไกล (280px > 120) -> FARM ต่อ
+        ev = self.pump_until(
+            lambda: self._state(hp=1.0, boss=[440, 160], boss_dir=[280, 0]),
+            sub, lambda e: e.data.get("goal") == M.GOAL_FARM)
+        self.assertIsNotNone(ev, "บอสไกลแล้วควรกลับไป FARM")
 
 
 # ---------------- 5) Tasking ----------------
