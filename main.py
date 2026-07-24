@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.18.1"
+APP_VERSION = "1.18.2"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -123,6 +123,7 @@ def fetch_update_info():
 # ดึงสดจากเว็บ spiritvale.info แล้วแสดงในโปรแกรม (ไม่ต้องเปิดหน้าเว็บ)
 # วิธีดึงที่ทนสุด: อ่านค่า data-page ที่ฝังใน HTML (Inertia SSR) แล้วแกะ JSON
 # — ไม่ต้องพึ่ง X-Inertia-Version ที่เปลี่ยนทุกครั้งที่เว็บรีดีพลอย
+SHOW_DATA_TAB = False   # ซ่อนแท็บ Data ไว้ก่อน (หน่วง+ข้อมูลยังไม่ดีพอ) เปิดกลับ = True
 SPIRITVALE_BASE = "https://spiritvale.info"
 
 # (คีย์, ป้ายไทย, path, prop key ใน JSON, ชนิดรูป)
@@ -1505,7 +1506,9 @@ class EasyMacroApp(ctk.CTk):
         tab_point = self.tabs.add("🎯 เล็งมอน")
         tab_revive = self.tabs.add("☠️ เกิดใหม่")
         tab_heal = self.tabs.add("💚 ฮีล")
-        tab_data = self.tabs.add("📚 Data")
+        # แท็บ Data ซ่อนไว้ก่อน — เข้าแล้วหน่วง+ข้อมูลยังไม่ดีพอ ค่อยปรับปรุงทีหลัง
+        # (เปิดกลับ: ตั้ง SHOW_DATA_TAB = True)
+        tab_data = self.tabs.add("📚 Data") if SHOW_DATA_TAB else None
         tab_hotkey = self.tabs.add("⚙️ ตั้งค่า")
         self._build_clicker_tab(tab_click)
         self._build_spammer_tab(tab_spam)
@@ -1516,7 +1519,8 @@ class EasyMacroApp(ctk.CTk):
         self._build_point_tab(tab_point)
         self._build_revive_tab(tab_revive)
         self._build_heal_tab(tab_heal)
-        self._build_data_tab(tab_data)
+        if tab_data is not None:
+            self._build_data_tab(tab_data)
         self._build_hotkey_tab(tab_hotkey)
 
         # ===== แถบปุ่มลัดด้านล่าง =====
