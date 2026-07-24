@@ -14,6 +14,10 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
               กันจับไอคอน UI บนแผนที่เป็นมอนปลอม + แผนที่ว่างจะเดินลาดตระเวนหามอนเอง
               ตามวงฟ้าตัวผู้เล่นบนแผนที่ (แมพแผนที่นิ่ง/หนีบขอบ ตัวเราไม่อยู่กลางกรอบก็ฟาร์มถูก)
               รู้ตัวเมื่อมองไม่เห็นแผนที่ (หลุดจากเกม/แผนที่ถูกปิด) — หยุดกดปุ่มรอจนกว่าจะเห็น
+  ☠️ ตายเกิดใหม่ = แท็บแยก: เฝ้าตาย กดเกิดใหม่ในเมือง แล้วกลับจุดฟาร์ม
+              เกิดใหม่คนละแมพ = อัดมาโครวาร์ปไว้ (เปิดแผนที่→คลิกโซน→วาร์ป) ระบบเล่นซ้ำให้
+              เกิดใหม่จุดเดิม = เดินกลับจุดฟาร์มที่มาร์คไว้ (เทียบวงฟ้าบนแผนที่)
+              ทำงานคู่กับฟาร์มได้ (คนละระบบ) — มีกันลูปตายซ้ำถี่เกิน 5 ครั้ง/นาที
   🎯 เล็งมอน = แท็บแยก: เม้าส์เล็งชี้มอนอย่างเดียว (เรากดสกิลเอง) เล็ง 2 ชั้นแม่นและไว
   📍 เฝ้าจุดยืน = จำตำแหน่งวงฟ้าตัวเราบนแผนที่ขวาบน (ซูมแผนที่ใกล้สุดยิ่งแม่น)
               หลุดจุดเดินกลับอัตโนมัติ — แมพแผนที่นิ่ง/เลื่อนตามตัว รองรับทั้งคู่
@@ -60,9 +64,10 @@ else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
+WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโครวาร์ปกลับจุดฟาร์ม
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.15.0"
+APP_VERSION = "1.16.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -156,18 +161,20 @@ HOTKEY_ACTIONS = [
     ("anchor", "📍 เฝ้าจุดยืน"),
     ("aim", "🌾 ฟาร์มมอน"),
     ("point", "🎯 เล็งมอน"),
+    ("revive", "☠️ ตายเกิดใหม่"),
     ("heal", "💚 ฮีลเลือด"),
     ("combo", "🎛 ปุ่มรวม"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
                    "play": "key:f9", "buff": "key:f10", "walk": "key:f11",
-                   "anchor": "key:f12", "aim": None, "point": None, "heal": None,
-                   "combo": None}
+                   "anchor": "key:f12", "aim": None, "point": None, "revive": None,
+                   "heal": None, "combo": None}
 
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
                  ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน"),
-                 ("aim", "ฟาร์ม"), ("point", "เล็ง"), ("heal", "ฮีล")]
+                 ("aim", "ฟาร์ม"), ("point", "เล็ง"), ("revive", "เกิดใหม่"),
+                 ("heal", "ฮีล")]
 
 MONSTER_FILE_PREFIX = "monster_"   # ชื่อไฟล์ภาพมอนที่บันทึกไว้ข้างๆ โปรแกรม
 
@@ -515,19 +522,23 @@ def find_monsters(frame_bgr, templates, threshold):
 def find_red_dots(minimap_bgr, min_area=2, center_ignore=10, sensitivity=3):
     """หาจุดสีแดง-ส้ม (มอน) บนภาพแผนที่ย่อ -> [(x, y, area), ...] (พิกัดในภาพแผนที่)
 
-    จุดมอนบน minimap เป็นแดง-ส้ม (R เด่นกว่า G,B ชัด) — วัดจากเกมจริง แยกด้วย RGB
-    แม่นกว่า HSV เพราะสีแดง-ส้มคร่อมช่วง Hue. กลางแผนที่ = ตัวเรา (เว้นวงกลางกันจับไอคอนเอง)
-    sensitivity 1-5: ยิ่งมากยิ่งจับสีแดงจางๆ ได้ (แต่ละแมพ/เกมสีจุดมอนไม่เท่ากัน)
+    จุดมอนบน minimap เป็น**แดงบริสุทธิ์** (วัดจริง BGR [0,0,180] — R เด่น, เขียว/น้ำเงิน
+    เกือบ 0 สนิท) ต่างจากฉากป้อม/ซากในเกมที่เป็นน้ำตาล-แดง (เขียว/น้ำเงินสูง) — เกณฑ์
+    ต้องเช็คเขียว/น้ำเงิน**ต่ำสัมบูรณ์**ด้วย ไม่งั้นจับฉากปนมอนเพียบ (เจอจริง 2026-07-24)
+    กลางแผนที่อาจเป็นตัวเรา (เว้นวงกลางกันจับไอคอนเอง)
+    sensitivity 1-5: ยิ่งมากยิ่งยอมให้แดงไม่บริสุทธิ์/จางลงผ่าน (เผื่อแต่ละแมพสีต่างกัน)
     3 = ค่ากลางที่วัดจากเกมจริง
     """
     import cv2
     import numpy as np
     s = max(1, min(5, int(sensitivity)))
-    r_min, rg_min, rb_min = 165 - 15 * s, 85 - 10 * s, 105 - 10 * s
+    r_min = 165 - 15 * s        # sens สูง = จับแดงจางลง
+    gb_max = 30 + 12 * s        # sens สูง = ยอมให้เขียว/น้ำเงินสูงขึ้น (แดงไม่บริสุทธิ์)
     b = minimap_bgr[:, :, 0].astype(int)
     g = minimap_bgr[:, :, 1].astype(int)
     r = minimap_bgr[:, :, 2].astype(int)
-    mask = ((r > r_min) & (r - g > rg_min) & (r - b > rb_min)).astype(np.uint8) * 255
+    mask = ((r > r_min) & (g < gb_max) & (b < gb_max)
+            & (r - g > 55) & (r - b > 55)).astype(np.uint8) * 255
     h, w = mask.shape
     cy, cx = h // 2, w // 2
     if center_ignore > 0:
@@ -540,6 +551,37 @@ def find_red_dots(minimap_bgr, min_area=2, center_ignore=10, sensitivity=3):
             mx, my = centroids[i]
             dots.append((float(mx), float(my), int(stats[i, cv2.CC_STAT_AREA])))
     return dots
+
+
+def find_boss(minimap_bgr, center, min_area=60, max_area=800):
+    """หาบอสแมพ (สัญลักษณ์กะโหลกสีขาว) บนแผนที่เรดาร์ -> (x, y, area) ตัวใกล้ตัวเราสุด หรือ None
+
+    วัดจากเกมจริง 2026-07-24: บอสแมพเป็นกะโหลกขาว — ผู้ใช้ต้องการให้บอทเดินหนีออกห่าง
+    (บอสอันตราย ไม่สู้). กะโหลกขาวเป็นก้อนขาวใหญ่กว่าธงตัวเรา และไม่อยู่กลางเป๊ะ
+    (ตัวเรา=ธงกลาง) — เว้นก้อนใกล้กลาง (ตัวเรา) แล้วเอาก้อนขาวที่เหลือใกล้ตัวสุด
+    """
+    import cv2
+    import numpy as np
+    b = minimap_bgr[:, :, 0].astype(int)
+    g = minimap_bgr[:, :, 1].astype(int)
+    r = minimap_bgr[:, :, 2].astype(int)
+    mn = np.minimum(np.minimum(b, g), r)
+    mx = np.maximum(np.maximum(b, g), r)
+    white = ((mn > 175) & (mx - mn < 35)).astype(np.uint8) * 255   # ขาวสว่างจัด (กะโหลก)
+    num, _, stats, cents = cv2.connectedComponentsWithStats(white, connectivity=8)
+    cx, cy = center
+    best, bestd = None, None
+    for i in range(1, num):
+        a = int(stats[i, cv2.CC_STAT_AREA])
+        if not (min_area <= a <= max_area):
+            continue
+        x, y = float(cents[i][0]), float(cents[i][1])
+        if (x - cx) ** 2 + (y - cy) ** 2 < 18 ** 2:   # ใกล้กลาง = ธงตัวเรา ข้าม
+            continue
+        d = (x - cx) ** 2 + (y - cy) ** 2
+        if bestd is None or d < bestd:
+            best, bestd = (x, y, a), d
+    return best
 
 
 def find_blue_dots(minimap_bgr, min_area=2, max_area=100, center_ignore=0):
@@ -569,11 +611,13 @@ def find_blue_dots(minimap_bgr, min_area=2, max_area=100, center_ignore=0):
     return dots
 
 
-def find_respawn_button(screen_bgr, min_area=6000):
+def find_respawn_button(screen_bgr, min_area=10000):
     """หาปุ่ม 'เกิดใหม่ในเมือง' สีฟ้าสว่างกลางจอตอนตาย -> (x, y) กลางปุ่ม หรือ None
 
     วัดจากเกมจริง: ตอนตายมีป๊อปอัพ 'คุณตายแล้ว' + ปุ่มฟ้าสว่าง (BGR ~255,198,118)
-    เป็นแท่งนอนกว้าง อยู่กลางจอแนวนอนค่อนล่าง — เจอปุ่มนี้ = ตัวละครตายอยู่
+    เป็นแท่งนอนกว้าง อยู่กลางจอแนวนอนเป๊ะ ค่อนล่างของจอ (y ~0.73 ของจอ)
+    เกณฑ์ตำแหน่งเข้มมาก เพราะเอฟเฟกต์สกิล/มอนสีฟ้าหลอกได้ (เจอจากจอจริง: สกิล
+    Wizard สีฟ้ากลางจอค่อนบนเคยถูกจับผิด) — ปุ่มจริงต้องกลางจอสุดและอยู่ครึ่งล่าง
     """
     import cv2
     h, w = screen_bgr.shape[:2]
@@ -585,9 +629,10 @@ def find_respawn_button(screen_bgr, min_area=6000):
     for i in range(1, num):
         bw, bh, a = (int(stats[i, cv2.CC_STAT_WIDTH]),
                      int(stats[i, cv2.CC_STAT_HEIGHT]), int(stats[i, cv2.CC_STAT_AREA]))
-        if (a >= min_area and bw > bh * 2.5
-                and abs(cents[i][0] - w / 2) < w * 0.15     # กลางจอแนวนอน
-                and 0.25 * h < cents[i][1] < 0.92 * h):     # ครึ่งล่างค่อนกลาง
+        if (a >= min_area and bw > bh * 3.5             # แท่งนอนยาว (ปุ่มจริง ~6.8:1)
+                and a / (bw * bh) >= 0.7                # ตัน (ปุ่มทึบ ไม่ใช่เอฟเฟกต์โปร่ง)
+                and abs(cents[i][0] - w / 2) < w * 0.05   # กลางจอแนวนอนเป๊ะ (ปุ่ม popup)
+                and 0.6 * h < cents[i][1] < 0.9 * h):     # ครึ่งล่างของจอ
             return (float(cents[i][0]), float(cents[i][1]))
     return None
 
@@ -620,24 +665,37 @@ def _blob_is_player(area, w, h):
 
 
 def find_player_dot(minimap_bgr):
-    """หา 'วงตัวผู้เล่น' บนแผนที่ย่อ -> (x, y) หรือ None
+    """หาตำแหน่งตัวเราบนแผนที่เรดาร์ (มุมกล้อง top-down) -> (x, y)
 
-    วัดจากเกมจริง: แผนที่บางแมพไม่เลื่อนตามตัวเรา (แผนที่นิ่ง/หนีบขอบจอ) ตัวเรา
-    เป็นวงกลมสีฟ้าเลื่อนไปมาบนแผนที่แทน — สมมติ 'ตัวเรา = กลางกรอบ' แล้วทิศ/ระยะ
-    เพี้ยนหมด ต้องหาวงนี้ทุกเฟรม วงผู้เล่นสีโทนเดียวกับไอคอนปุ่มแผนที่เป๊ะ
-    แยกกันได้ที่รูปทรง: วงผู้เล่นเป็นวงกลมตันเต็มก้อน
+    วัดจากเกมจริง 2026-07-24: มุม top-down เรดาร์ centered ที่ตัวละคร ตัวเราจึงอยู่
+    'ใกล้กลางกรอบเสมอ' — สัญลักษณ์ธง**สีขาว-เทา** (ปกติ) หรือ**สีฟ้า** (เมื่อเข้าปาร์ตี้).
+    หาก้อนขาว/ฟ้าที่ใกล้กลางสุดในรัศมีใกล้ๆ (กันจับกะโหลกบอส/ผู้เล่นอื่นที่อยู่ห่างกลาง)
+    เจอ=คืนตำแหน่งธง ไม่เจอ=คืนกลางกรอบ (ตัวเรากลางเสมอในมุมนี้ ใช้กลางแทนได้)
     """
     import cv2
-    mask = _map_icon_color_mask(minimap_bgr)
+    import numpy as np
+    h, w = minimap_bgr.shape[:2]
+    cx0, cy0 = w / 2.0, h / 2.0
+    b = minimap_bgr[:, :, 0].astype(int)
+    g = minimap_bgr[:, :, 1].astype(int)
+    r = minimap_bgr[:, :, 2].astype(int)
+    mn = np.minimum(np.minimum(b, g), r)
+    mx = np.maximum(np.maximum(b, g), r)
+    white = (mn > 150) & (mx - mn < 55)                       # ธงขาว-เทา (ปกติ)
+    blue = (b > 140) & (b - r > 45) & (b - g > 12)            # ธงฟ้า (เข้าปาร์ตี้)
+    mask = (white | blue).astype(np.uint8) * 255
     num, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    best = None
+    rad2 = (min(w, h) * 0.25) ** 2   # หาธงในรัศมีใกล้กลางเท่านั้น (กันจับบอส/ผู้เล่นอื่น)
+    best, bestd = None, rad2
     for i in range(1, num):
         a = int(stats[i, cv2.CC_STAT_AREA])
-        w = int(stats[i, cv2.CC_STAT_WIDTH])
-        h = int(stats[i, cv2.CC_STAT_HEIGHT])
-        if _blob_is_player(a, w, h) and (best is None or a > best[2]):
-            best = (float(cents[i][0]), float(cents[i][1]), a)
-    return (best[0], best[1]) if best else None
+        bh = int(stats[i, cv2.CC_STAT_HEIGHT])
+        if not (25 <= a <= 500 and bh >= 7):
+            continue
+        d = (cents[i][0] - cx0) ** 2 + (cents[i][1] - cy0) ** 2
+        if d < bestd:
+            best, bestd = (float(cents[i][0]), float(cents[i][1])), d
+    return best if best else (cx0, cy0)
 
 
 def mask_ui_icons(minimap_bgr, pad=10, min_area=100):
@@ -670,13 +728,13 @@ def mask_ui_icons(minimap_bgr, pad=10, min_area=100):
     return out
 
 
-def find_map_icon(screen_bgr, min_area=150, max_area=2000):
+def find_map_icon(screen_bgr, min_area=250, max_area=800):
     """หาไอคอนปุ่มแผนที่ (สีฟ้าอมเขียวสด อยู่ชิดมุมขวาล่างของแผนที่ย่อในเกม)
     บนภาพหน้าจอ -> (x, y) จุดกึ่งกลางไอคอน หรือ None
 
     ใช้เป็นหมุดอ้างอิงให้ปุ่ม 'หาแผนที่อัตโนมัติ' — สีวัดจากเกมจริง (B~192 G~140 R~11)
-    UI อื่นในเกมก็มีสีนี้ (ไอคอนบัพ แถบสกิล) เลยเลือกก้อนที่ "ใกล้มุมขวาบนของจอสุด"
-    เพราะแผนที่ย่ออยู่มุมขวาบนเสมอ — วัดจากจอจริงแล้วแยกถูกตัวชัดเจน
+    UI/ฉาก 3D อื่นในเกมก็มีสีคล้าย เลยกรองด้วย**ขนาดไอคอนจริง** (~35×25 px, area 250-700)
+    ก่อน แล้วเลือกก้อนที่ "ใกล้มุมขวาบนของจอสุด" — วัดจากจอจริงแยกถูกตัวชัดเจน เสถียรขึ้น
     """
     import cv2
     mask = _map_icon_color_mask(screen_bgr)
@@ -685,7 +743,10 @@ def find_map_icon(screen_bgr, min_area=150, max_area=2000):
     best, best_d = None, None
     for i in range(1, num):
         area = int(stats[i, cv2.CC_STAT_AREA])
-        if not (min_area <= area <= max_area):
+        bw = int(stats[i, cv2.CC_STAT_WIDTH])
+        bh = int(stats[i, cv2.CC_STAT_HEIGHT])
+        # ไอคอนปุ่มแผนที่ = แท่งเล็กแนวนอน (กว้างกว่าสูงเล็กน้อย) ขนาดเฉพาะ — กันจับฉาก/UI อื่น
+        if not (min_area <= area <= max_area and 22 <= bw <= 55 and 14 <= bh <= 40):
             continue
         cx, cy = float(centroids[i][0]), float(centroids[i][1])
         d = (w - cx) ** 2 + cy ** 2   # ระยะถึงมุมขวาบน
@@ -1126,6 +1187,11 @@ class EasyMacroApp(ctk.CTk):
         self.anchor_running = threading.Event()
         self.aim_running = threading.Event()
         self.point_running = threading.Event()         # เล็งเม้าส์ชี้มอนอย่างเดียว
+        self.revive_running = threading.Event()        # เฝ้าตาย+เกิดใหม่+เดินกลับจุดฟาร์ม
+        self._revive_home = None                       # ตำแหน่งวงฟ้าจุดฟาร์มที่มาร์คไว้
+        self._warp_macro = []                          # มาโครวาร์ปกลับจุดฟาร์ม (เล่นหลังเกิดใหม่)
+        self._warp_recording = False
+        self._warp_rec_listeners = []
         self.heal_running = threading.Event()          # เฝ้าหลอดเลือด+ฮีลอัตโนมัติ
         self.aim_preview_running = threading.Event()   # หน้าต่างทดสอบการมองเห็น
         self._preview_win = None
@@ -1166,6 +1232,7 @@ class EasyMacroApp(ctk.CTk):
         self._build_ui()
         self._load_config()
         self._load_macro_file()
+        self._load_warp_macro()
         self._load_monsters()
         self._refresh_anchor_region_label()
         self._refresh_hotkey_ui()
@@ -1213,6 +1280,7 @@ class EasyMacroApp(ctk.CTk):
         tab_walk = self.tabs.add("🚶 เดิน+จุดยืน")   # เดินออโต้กับเฝ้าจุดยืนทำงานคู่กัน — รวมแท็บเดียว
         tab_aim = self.tabs.add("🌾 ฟาร์ม")
         tab_point = self.tabs.add("🎯 เล็งมอน")
+        tab_revive = self.tabs.add("☠️ เกิดใหม่")
         tab_heal = self.tabs.add("💚 ฮีล")
         tab_hotkey = self.tabs.add("⚙️ ตั้งค่า")
         self._build_clicker_tab(tab_click)
@@ -1222,6 +1290,7 @@ class EasyMacroApp(ctk.CTk):
         self._build_walk_tab(tab_walk)
         self._build_aim_tab(tab_aim)
         self._build_point_tab(tab_point)
+        self._build_revive_tab(tab_revive)
         self._build_heal_tab(tab_heal)
         self._build_hotkey_tab(tab_hotkey)
 
@@ -1719,15 +1788,11 @@ class EasyMacroApp(ctk.CTk):
     def _anchor_offset(self):
         """ระยะที่หลุดจากจุดยืน — ค่าที่คืน = ทิศที่ต้องเดินกลับ (แบบแผนเดียวกับ _minimap_shift)
 
-        วิธีหลัก: เทียบตำแหน่งวงฟ้าตัวเราบนแผนที่ (แมพแผนที่นิ่ง/หนีบขอบก็วัดได้ตรงๆ)
-        วิธีสำรอง: เทียบภาพแผนที่ทั้งใบแบบเดิม (แมพแบบเลื่อนตามตัว)"""
+        มุม top-down: เรดาร์ centered ที่ตัวเรา (ตัวเรานิ่งกลาง พื้นหลังแผนที่เลื่อนตอนเดิน)
+        จึงเทียบ 'พื้นหลังแผนที่' ที่เลื่อน = การเดินจริง (จุดอ้างอิงชัดในมุมนี้) — แม่นกว่า
+        การหาตัวเรา(ที่นิ่งกลางเสมอ) เยอะ"""
         from PIL import Image
         bgr = grab_bgr(self.anchor_region)
-        if self._anchor_dot is not None:
-            dot = find_player_dot(bgr)
-            if dot is not None:
-                return (round(self._anchor_dot[0] - dot[0]),
-                        round(self._anchor_dot[1] - dot[1]))
         cur = Image.fromarray(bgr[:, :, ::-1]).convert("L")
         return _minimap_shift(self._anchor_img, cur)
 
@@ -1908,14 +1973,12 @@ class EasyMacroApp(ctk.CTk):
         self.reach_px.pack(side="left")
         ctk.CTkLabel(r3, text="px").pack(side="left", padx=4)
 
-        r_rev = ctk.CTkFrame(box)
-        r_rev.pack(fill="x", pady=4)
-        self.revive_on = ctk.CTkSwitch(
-            r_rev, text="☠️ ตายแล้วเกิดใหม่อัตโนมัติ + เดินกลับจุดฟาร์มเดิม",
+        r_boss = ctk.CTkFrame(box)
+        r_boss.pack(fill="x", pady=4)
+        self.avoid_boss = ctk.CTkSwitch(
+            r_boss, text="💀 เจอบอสแมพ (กะโหลกขาว) ให้เดินหนีออกห่างอัตโนมัติ",
             font=ctk.CTkFont(size=14), command=self._save_config)
-        self.revive_on.pack(side="left", padx=(12, 4), pady=6)
-        ctk.CTkLabel(r_rev, text="(กดปุ่ม 'เกิดใหม่ในเมือง' เอง แล้วเดินกลับที่เดิม)",
-                     text_color="#888888").pack(side="left", padx=4)
+        self.avoid_boss.pack(side="left", padx=(12, 4), pady=6)
 
         r4 = ctk.CTkFrame(box)
         r4.pack(fill="x", pady=4)
@@ -2062,7 +2125,8 @@ class EasyMacroApp(ctk.CTk):
                     cx, cy = pdot
                 dots = find_red_dots(scan, sensitivity=p["sens"])
                 dots = self._pv_tracker.update(dots, cx, cy, time.time())
-                blues = find_blue_dots(scan)
+                blues = [(x, y, a) for x, y, a in find_blue_dots(scan)
+                         if (x - cx) ** 2 + (y - cy) ** 2 > 16 ** 2]   # เว้นตัวเรา(ฟ้าปาร์ตี้)
                 portals = [(x - cx, y - cy) for x, y, _a in blues]
                 action, data = farm_decide(dots, portals, w, h, reach, avoid,
                                            center=(cx, cy))
@@ -2170,8 +2234,9 @@ class EasyMacroApp(ctk.CTk):
         ov.bind("<Escape>", lambda e: finish(None))
         ov.focus_force()
 
-    # ไอคอนแผนที่อยู่ตรงไหนของกรอบแผนที่ + ขนาดกรอบ (วัดจากเกมจริงบนเครื่องนี้)
-    MAP_ICON_TO_REGION = (207, 90, 277, 112)   # (offset x, offset y, กว้าง, สูง)
+    # ไอคอนปุ่มแผนที่อยู่ตรงไหนของกรอบแผนที่ + ขนาดกรอบ (วัดจากเกมจริง มุม top-down ซูมใกล้สุด)
+    # กรอบครอบแผนที่เรดาร์เต็ม 320×320 โดยตัวเรา(ธง)อยู่กลางกรอบพอดี ไอคอนปุ่มอยู่มุมล่างขวา
+    MAP_ICON_TO_REGION = (244, 292, 320, 320)   # (offset x, offset y, กว้าง, สูง)
 
     def _auto_find_map_region(self):
         """หาแผนที่ย่อบนจอให้อัตโนมัติ: สแกนหาไอคอนปุ่มแผนที่สีฟ้า แล้วคำนวณกรอบจากมัน
@@ -2203,6 +2268,50 @@ class EasyMacroApp(ctk.CTk):
                        bgr.shape[1], bgr.shape[0])
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _relocate_map_region(self):
+        """หากรอบแผนที่ใหม่ให้อัตโนมัติเมื่อกรอบเดิมมองไม่เห็นแผนที่ (หน้าต่างเกม/จอขยับ)
+
+        แผนที่ในเกมย้ายตำแหน่งบนจอได้ (ผู้ใช้ย้ายหน้าต่าง/เปลี่ยนความละเอียด) ทำให้
+        กรอบใน config ล้าสมัย โหมดฟาร์ม/เล็งจึงมองไม่เห็นแผนที่แล้วหยุดทำงาน — ฟังก์ชันนี้
+        สแกนหาไอคอนปุ่มแผนที่ใหม่แล้วขยับกรอบให้ตรง คืน True ถ้าหาเจอและปรับแล้ว
+        เรียกได้จากเธรด loop (ไม่แตะ UI นอกจากผ่าน after)"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        try:
+            full = grab_bgr((0, 0, sw, sh))
+        except Exception:
+            return False
+        half = full.shape[1] // 2
+        hit = find_map_icon(full[:, half:])
+        if hit is None:
+            return False
+        ox, oy, w, h = self.MAP_ICON_TO_REGION
+        x1 = max(0, min(int(hit[0] + half) - ox, sw - w))
+        y1 = max(0, min(int(hit[1]) - oy, sh - h))
+        new_region = [x1, y1, x1 + w, y1 + h]
+        # ยืนยันว่ากรอบใหม่เห็นแผนที่จริงก่อนค่อยใช้ (กันย้ายไปทับ UI สีคล้ายผิดตัว)
+        if not minimap_visible(grab_bgr(new_region)):
+            return False
+        self.aim_region = new_region
+        self.anchor_region = list(new_region)
+        self._anchor_img = self._anchor_dot = None
+        self.after(0, self._save_config)
+        self.after(0, self._refresh_aim_region_label)
+        self.after(0, self._refresh_anchor_region_label)
+        return True
+
+    def _app_covers_map(self):
+        """เช็คว่าหน้าต่างโปรแกรมตัวเองทับกรอบแผนที่ไหม — ถ้าทับ บอทจะแคปโดน UI ตัวเอง
+        มองไม่เห็นแผนที่เกม เล็ง/ฟาร์มเพี้ยนทันที (เจอจากผู้ใช้จริง 2026-07-24)"""
+        try:
+            ax1, ay1 = self.winfo_rootx(), self.winfo_rooty()
+            ax2, ay2 = ax1 + self.winfo_width(), ay1 + self.winfo_height()
+        except Exception:
+            return False
+        mx1, my1, mx2, my2 = self.aim_region
+        ox = min(ax2, mx2) - max(ax1, mx1)
+        oy = min(ay2, my2) - max(ay1, my1)
+        return ox > 0 and oy > 0
 
     def _apply_auto_region(self, icon_pos, sw, sh):
         if icon_pos is None:
@@ -2260,6 +2369,11 @@ class EasyMacroApp(ctk.CTk):
             if not keys:
                 self.aim_status.configure(text="⚠️ ยังไม่ได้ตั้งปุ่มโจมตี", text_color=ORANGE)
                 return
+            if self._app_covers_map():
+                self.aim_status.configure(
+                    text="🚫 หน้าต่างโปรแกรมบังแผนที่เกมอยู่! ย้ายหน้าต่างนี้ออกจากมุมขวาบน "
+                         "(หรือกด 🗕 ย่อ) แล้วเริ่มใหม่ — ไม่งั้นบอทมองไม่เห็นแผนที่", text_color=RED)
+                return
             try:
                 atk_secs = max(0.3, float(self.attack_secs.get()))
             except ValueError:
@@ -2286,9 +2400,9 @@ class EasyMacroApp(ctk.CTk):
                    "sens": int(round(self.aim_sens.get())),
                    "avoid": avoid, "hwnd": hwnd,
                    "heal_rows": self._heal_row_values(),   # ใช้ค่าชุดเดียวกับแท็บฮีล
-                   "revive": bool(self.revive_on.get()),
                    "cal": self._aim_cal,   # ใช้ dict เดียวกัน — จูนต่อเนื่องระหว่างเดินอัปเดตถึงกัน
                    "aim_mode": self.skill_mode.get().startswith("เล็งตัว"),
+                   "avoid_boss": bool(self.avoid_boss.get()),
                    "swap_lr": bool(self.walk_swap_lr.get()),
                    "swap_ud": bool(self.walk_swap_ud.get())}
             if cfg["aim_mode"] and not cfg["cal"]:
@@ -2619,77 +2733,6 @@ class EasyMacroApp(ctk.CTk):
             self._sleep_unless_stopped(self.aim_running,
                                        max(0.01, self.AIM_HZ - elapsed))
 
-    def _handle_death(self, cfg, home):
-        """ตายแล้ว: กดปุ่มเกิดใหม่ในเมือง → รอฟื้น (แผนที่กลับมา) → เดินกลับจุดฟาร์มเดิม
-
-        เกม SpiritVale เกิดใหม่ในแมพเดิมใกล้จุดตาย จึงเดินกลับด้วยการเทียบตำแหน่ง
-        วงฟ้าตัวเราบนแผนที่กับ home (จุดที่เริ่มฟาร์ม) ได้ตรงๆ — เดินไม่ถึงใน 25 วิ
-        (เกิดใหม่ไกล/คนละโซน) ก็เลิกเดินกลับ ฟาร์มตรงที่เกิดใหม่ต่อเลย"""
-        region = cfg["region"]
-        rw, rh = region[2] - region[0], region[3] - region[1]
-        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        # กดปุ่มเกิดใหม่จนป๊อปอัพหาย (กดพลาด/โหลดช้าก็กดซ้ำได้ สูงสุด ~15 วิ)
-        for _ in range(15):
-            if not self.aim_running.is_set():
-                return
-            btn = find_respawn_button(grab_bgr((0, 0, sw, sh)))
-            if btn is None:
-                break
-            self._set_aim_status("☠️ ตายแล้ว — กดเกิดใหม่ในเมือง", ORANGE)
-            if cfg["hwnd"]:
-                focus_window(cfg["hwnd"])
-            self.mouse_ctl.position = (int(btn[0]), int(btn[1]))
-            time.sleep(0.2)
-            self.mouse_ctl.click(Button.left, 1)
-            self._sleep_unless_stopped(self.aim_running, 1.0)
-        # รอฟื้นจนเห็นแผนที่ย่ออีกครั้ง
-        for _ in range(20):
-            if not self.aim_running.is_set():
-                return
-            if minimap_visible(grab_bgr(region)):
-                break
-            self._set_aim_status("⏳ กำลังเกิดใหม่ — รอเข้าเกม...", ORANGE)
-            self._sleep_unless_stopped(self.aim_running, 1.0)
-        if home is None or not cfg["cal"]:
-            return   # ไม่รู้จุดฟาร์มเดิม/ยังไม่จูน — ฟาร์มตรงที่เกิดใหม่เลย
-        # เดินกลับจุดฟาร์มเดิม: ไล่ให้วงฟ้าตัวเราเข้าใกล้ home (ใช้ค่าจูนเลือกปุ่มถูกทิศ)
-        self._set_aim_status("🏃 เกิดใหม่แล้ว — กำลังเดินกลับจุดฟาร์มเดิม", GREEN)
-        held = []
-        t0 = time.time()
-        try:
-            while self.aim_running.is_set() and time.time() - t0 < 25:
-                pdot = find_player_dot(grab_bgr(region))
-                if pdot is None:
-                    break
-                ox, oy = pdot[0] - home[0], pdot[1] - home[1]
-                if (ox * ox + oy * oy) ** 0.5 <= max(6, cfg["reach"] * 0.4):
-                    self._set_aim_status("✅ กลับถึงจุดฟาร์มเดิมแล้ว — ฟาร์มต่อ", GREEN)
-                    break
-                # ทิศที่ต้องเดิน = จาก pdot ไป home (บนแผนที่ บวก=ขวา/ล่าง)
-                dirs = farm_direction(home[0] - pdot[0], home[1] - pdot[1], 3.0)
-                want = walk_keys_from_cal(cfg["cal"], dirs)
-                for k in list(held):
-                    if k not in want:
-                        try:
-                            pydirectinput.keyUp(k)
-                        except Exception:
-                            pass
-                        held.remove(k)
-                for k in want:
-                    if k not in held:
-                        try:
-                            pydirectinput.keyDown(k)
-                        except Exception:
-                            pass
-                        held.append(k)
-                self._sleep_unless_stopped(self.aim_running, 0.12)
-        finally:
-            for k in held:
-                try:
-                    pydirectinput.keyUp(k)
-                except Exception:
-                    pass
-
     def _farm_loop(self, cfg):
         region = cfg["region"]
         rw, rh = region[2] - region[0], region[3] - region[1]
@@ -2747,8 +2790,6 @@ class EasyMacroApp(ctk.CTk):
         roam_gray = None   # ภาพแผนที่ไว้จับติดกำแพงระหว่างลาดตระเวน
         roam_pc = None     # ตำแหน่งวงผู้เล่นคู่กับ roam_gray
         roam_t = 0.0
-        home = None        # ตำแหน่งวงผู้เล่นตอนเริ่มฟาร์ม = จุดฟาร์ม ไว้เดินกลับหลังเกิดใหม่
-        death_next = 0.0   # เวลาถัดไปที่จะสแกนหาปุ่มเกิดใหม่ (ไม่สแกนทุกเฟรมให้ช้า)
 
         def unstick(cur_keys):
             """ติดสิ่งกีดขวาง: ถอยสวนทางเดิม + สไลด์ข้างแบบสุ่ม ให้หลุดจากมุมอับ"""
@@ -2805,22 +2846,16 @@ class EasyMacroApp(ctk.CTk):
                     prog_gray = None
                     idle_t = roam_dir = roam_gray = roam_pc = None
                     axis_key = axis_gray = axis_pc = None
+                    # กรอบอาจล้าสมัย (หน้าต่างเกม/จอขยับ) — ลองหากรอบแผนที่ใหม่ให้เอง
+                    if self._relocate_map_region():
+                        region = list(self.aim_region)
+                        rw, rh = region[2] - region[0], region[3] - region[1]
+                        self._set_aim_status("🔍 แผนที่ขยับ — ปรับกรอบแผนที่ใหม่ให้แล้ว ฟาร์มต่อ", GREEN)
+                        continue
                     self._set_aim_status(
                         "🗺 มองไม่เห็นแผนที่ย่อในกรอบ — หลุดจากเกม/แผนที่ถูกปิด? หยุดรอจนกว่าจะเห็น...", RED)
                     self._sleep_unless_stopped(self.aim_running, 1.0)
                     continue
-                # ตายแล้ว? — สแกนหาปุ่มเกิดใหม่กลางจอเป็นระยะ (แผนที่หายมักแปลว่าตาย)
-                if cfg["revive"] and now >= death_next:
-                    death_next = now + 1.5
-                    if find_respawn_button(grab_bgr((0, 0,
-                            self.winfo_screenwidth(), self.winfo_screenheight()))):
-                        release()
-                        self._handle_death(cfg, home)
-                        hp_peak = 1   # เกิดใหม่เลือดเต็มใหม่ — รีเซ็ตฐานคิด %
-                        prog_gray = None
-                        idle_t = roam_dir = roam_gray = roam_pc = None
-                        axis_key = axis_gray = axis_pc = None
-                        continue
                 # เฝ้าหลอดเลือดตัวเอง — เลือดต่ำสำคัญกว่าทุกอย่าง สลับไปกดฮีลรัวก่อน
                 # (ถ้าเปิดเฝ้าจากแท็บฮีลค้างไว้ เธรดนั้นกดให้อยู่แล้ว ไม่ต้องกดซ้ำซ้อน)
                 if cfg["heal_rows"] and not self.heal_running.is_set():
@@ -2847,8 +2882,6 @@ class EasyMacroApp(ctk.CTk):
                 pdot = find_player_dot(frame)
                 if pdot:
                     pd_last, pd_last_t = pdot, now
-                    if home is None:
-                        home = pdot   # จำจุดฟาร์มตอนเริ่ม ไว้เดินกลับหลังเกิดใหม่
                 # วงโดนจุดมอนรุมทับจนรูปทรงเพี้ยนได้ — ใช้ตำแหน่งล่าสุดแทน (ตัวเราไม่วาร์ป)
                 pc = pdot or (pd_last if pd_last and now - pd_last_t <= 3.0
                               else None) or (rw / 2, rh / 2)
@@ -2860,8 +2893,25 @@ class EasyMacroApp(ctk.CTk):
                     dots = [d for d in dots
                             if all((d[0] - b[0]) ** 2 + (d[1] - b[1]) ** 2 > 12 ** 2
                                    for b in blacklist)]
+                # เว้นจุดฟ้าใกล้ตัวเรา (กันจับ 'ไอคอนตัวเราสีฟ้าตอนเข้าปาร์ตี้' เป็นวาร์ปแล้วเลี่ยงตัวเอง)
                 portals = [(x - pc[0], y - pc[1])
-                           for x, y, _a in find_blue_dots(scan)]
+                           for x, y, _a in find_blue_dots(scan)
+                           if (x - pc[0]) ** 2 + (y - pc[1]) ** 2 > 16 ** 2]
+                # หาบอสแมพ (กะโหลกขาว) — เจอใกล้ตัวให้หนีออกห่างก่อนเรื่องอื่น (บอสอันตราย)
+                if cfg["avoid_boss"]:
+                    boss = find_boss(frame, pc)
+                    if boss is not None:
+                        bx, by = boss[0] - pc[0], boss[1] - pc[1]
+                        if (bx * bx + by * by) ** 0.5 < cfg["avoid"] * 2.2:
+                            release()
+                            dirs = {"up" if by > 0 else "down",
+                                    "left" if bx > 0 else "right"}   # หนีสวนทางบอส
+                            want = (walk_keys_from_cal(cfg["cal"], dirs) if cfg["cal"]
+                                    else dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"]))
+                            hold_keys(want)
+                            self._set_aim_status("💀 เจอบอสแมพ! กำลังหนีออกห่าง", RED)
+                            self._sleep_unless_stopped(self.aim_running, 0.15)
+                            continue
                 action, data = farm_decide(dots, portals, rw, rh,
                                            cfg["reach"], cfg["avoid"], center=pc)
                 if action != "idle":
@@ -3074,6 +3124,11 @@ class EasyMacroApp(ctk.CTk):
             self.point_running.clear()
             self._update_point_ui()
             return
+        if self._app_covers_map():
+            self._set_point_status(
+                "🚫 หน้าต่างโปรแกรมบังแผนที่เกม! ย้ายหน้าต่างนี้ออกจากมุมขวาบน (หรือกด 🗕 ย่อ) แล้วเริ่มใหม่",
+                RED)
+            return
         try:
             reach = max(10, int(self.point_reach.get()))
         except ValueError:
@@ -3136,9 +3191,18 @@ class EasyMacroApp(ctk.CTk):
                     continue
                 if off == (0, 0):
                     if not minimap_visible(frame):
+                        # กรอบเดิมมองไม่เห็นแผนที่ (หน้าต่าง/จอขยับ) — ลองหากรอบใหม่ให้เอง
+                        self._set_point_status("🔍 แผนที่ขยับ — กำลังหากรอบแผนที่ใหม่...", ORANGE)
+                        if self._relocate_map_region():
+                            region = list(self.aim_region)
+                            rx1, ry1 = region[0], region[1]
+                            rw, rh = region[2] - rx1, region[3] - ry1
+                            cx, cy = rw / 2, rh / 2
+                            tgt = None
+                            continue
                         self._set_point_status(
-                            "🗺 มองไม่เห็นแผนที่ย่อ — เปิดเกมให้เห็นแผนที่ก่อน", RED)
-                        self._sleep_unless_stopped(self.point_running, 0.6)
+                            "🗺 มองไม่เห็นแผนที่ย่อ — เปิดเกมให้เห็นแผนที่ หรือกดหาแผนที่ในแท็บฟาร์ม", RED)
+                        self._sleep_unless_stopped(self.point_running, 0.8)
                         continue
                     pd = find_player_dot(frame)
                     if pd:
@@ -3213,6 +3277,383 @@ class EasyMacroApp(ctk.CTk):
             self._set_point_status(f"⚠️ {str(e) or type(e).__name__}", RED)
         self.point_running.clear()
         self.after(0, self._update_point_ui)
+
+    # ---- แท็บ: ตายแล้วเกิดใหม่ + เดินกลับจุดฟาร์ม (ระบบแยก ทำงานคู่กับฟาร์มได้) ----
+    def _build_revive_tab(self, tab):
+        box = self._tab_box(tab)
+        ctk.CTkLabel(box, text="เฝ้าดูว่าตัวละครตายไหม — ตายแล้วกดปุ่ม 'เกิดใหม่ในเมือง' ให้เอง\n"
+                              "รอฟื้นเสร็จแล้วเดินกลับ 'จุดฟาร์ม' ที่มาร์คไว้ (เทียบตำแหน่งวงฟ้าตัวเราบนแผนที่)\n"
+                              "แยกจากระบบฟาร์ม — เปิดคู่กับฟาร์มได้ ตายเมื่อไหร่ระบบนี้จัดการ ฟาร์มทำต่อเอง",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 8))
+
+        r1 = ctk.CTkFrame(box)
+        r1.pack(fill="x", pady=4)
+        ctk.CTkButton(r1, text="📍 มาร์คจุดฟาร์ม (ยืนตรงจุดที่จะกลับมา แล้วกด)",
+                      height=40, fg_color="#444444", hover_color="#555555",
+                      command=self._mark_revive_home).pack(side="left", padx=(10, 8), pady=8)
+        self.revive_home_label = ctk.CTkLabel(r1, text="ยังไม่มาร์คจุดฟาร์ม",
+                                              text_color="#888888")
+        self.revive_home_label.pack(side="left", padx=4)
+
+        # ---- มาโครวาร์ป: อัดขั้นตอนวาร์ปกลับเอง (เผื่อเกิดใหม่คนละแมพ ต้องเปิดแผนที่วาร์ป) ----
+        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(10, 4))
+        ctk.CTkLabel(box, text="🌀 มาโครวาร์ปกลับ (ถ้าเกิดใหม่คนละแมพ) — อัดครั้งเดียว: หลังเกิดใหม่\n"
+                              "กดเปิดแผนที่ → คลิกโซนฟาร์ม → กดปุ่มวาร์ป เอง 1 รอบ ระบบจะเล่นซ้ำให้ทุกครั้งที่ตาย",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", padx=4, pady=(2, 4))
+        rw_row = ctk.CTkFrame(box)
+        rw_row.pack(fill="x", pady=4)
+        self.warp_rec_btn = ctk.CTkButton(rw_row, text="🔴 อัดมาโครวาร์ป", width=170,
+                                          fg_color="#444444", hover_color="#555555",
+                                          command=self._toggle_warp_record)
+        self.warp_rec_btn.pack(side="left", padx=(10, 6), pady=8)
+        ctk.CTkButton(rw_row, text="🗑 ล้าง", width=70, fg_color="#444444",
+                      hover_color="#555555", command=self._clear_warp_macro).pack(side="left", padx=4)
+        self.warp_macro_label = ctk.CTkLabel(rw_row, text="", text_color="#888888")
+        self.warp_macro_label.pack(side="left", padx=8)
+
+        r2 = ctk.CTkFrame(box)
+        r2.pack(fill="x", pady=4)
+        ctk.CTkLabel(r2, text="⏱️ เดินกลับนานสุด", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 6), pady=8)
+        self.revive_walk_secs = ctk.CTkEntry(r2, width=56, justify="center")
+        self.revive_walk_secs.insert(0, "30")
+        self.revive_walk_secs.pack(side="left")
+        ctk.CTkLabel(r2, text="วิ (เดินไม่ถึงในเวลานี้ = ยอมอยู่ตรงที่เกิดใหม่)"
+                     ).pack(side="left", padx=6)
+
+        self.revive_status = ctk.CTkLabel(box, text="ยังไม่เริ่ม", text_color="#888888",
+                                          justify="left")
+        self.revive_status.pack(anchor="w", padx=4, pady=(8, 4))
+
+        self.revive_btn = ctk.CTkButton(box, text="▶  เริ่มเฝ้าตาย", height=44,
+                                        font=ctk.CTkFont(size=15, weight="bold"),
+                                        fg_color=GREEN, hover_color="#268c60",
+                                        command=self.toggle_revive)
+        self.revive_btn.pack(fill="x", pady=6)
+        self._refresh_warp_label()
+
+        ctk.CTkLabel(box, text="💡 ต้องมาร์คจุดฟาร์มก่อนถึงจะเดินกลับได้ (ไม่มาร์ค = เกิดใหม่เฉยๆ ไม่เดินกลับ)\n"
+                              "เดินกลับใช้ค่าจูนทิศจากแท็บฟาร์ม — จูนไว้ก่อนจะแม่นสุด | ใช้กรอบแผนที่เดียวกับฟาร์ม",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=4)
+
+    def _play_events(self, events, is_running):
+        """เล่นลำดับ event ที่อัดไว้ (kd/ku/mc/ms/mm) 1 รอบ — ใช้ร่วมมาโครวาร์ป
+
+        is_running = ฟังก์ชันคืน True ตราบที่ยังควรเล่นต่อ (กดหยุด/ตายซ้ำก็หยุดได้ทันที)
+        คืน True ถ้าเล่นจบครบ, False ถ้าถูกสั่งหยุดกลางคัน (ปล่อยปุ่มค้างให้เสมอ)"""
+        btn_map = {"left": Button.left, "right": Button.right, "middle": Button.middle}
+        keys_down, btns_down = set(), set()
+        done = True
+        last_t = 0.0
+        try:
+            for ev in events:
+                deadline = time.time() + (ev[0] - last_t)
+                while is_running():
+                    remain = deadline - time.time()
+                    if remain <= 0:
+                        break
+                    time.sleep(min(remain, 0.05))
+                if not is_running():
+                    done = False
+                    break
+                last_t, kind = ev[0], ev[1]
+                try:
+                    if kind == "kd":
+                        pydirectinput.keyDown(ev[2]); keys_down.add(ev[2])
+                    elif kind == "ku":
+                        pydirectinput.keyUp(ev[2]); keys_down.discard(ev[2])
+                    elif kind == "mc":
+                        _, _, x, y, bname, pressed = ev
+                        self.mouse_ctl.position = (x, y)
+                        b = btn_map.get(bname, Button.left)
+                        if pressed:
+                            self.mouse_ctl.press(b); btns_down.add(b)
+                        else:
+                            self.mouse_ctl.release(b); btns_down.discard(b)
+                    elif kind == "ms":
+                        self.mouse_ctl.position = (ev[2], ev[3])
+                        self.mouse_ctl.scroll(ev[4], ev[5])
+                    elif kind == "mm":
+                        self.mouse_ctl.position = (ev[2], ev[3])
+                except Exception:
+                    pass
+        finally:
+            for k in keys_down:
+                try:
+                    pydirectinput.keyUp(k)
+                except Exception:
+                    pass
+            for b in btns_down:
+                try:
+                    self.mouse_ctl.release(b)
+                except Exception:
+                    pass
+        return done
+
+    def _toggle_warp_record(self):
+        """อัด/หยุดอัดมาโครวาร์ป — อัดทุกปุ่มคีย์บอร์ด+คลิก+เลื่อนเม้าส์ (ไว้เปิดแผนที่ กดวาร์ป)"""
+        if self._warp_recording:
+            self._warp_recording = False
+            for lis in self._warp_rec_listeners:
+                lis.stop()
+            self._warp_rec_listeners = []
+            self._save_warp_macro()
+            self.warp_rec_btn.configure(text="🔴 อัดมาโครวาร์ป", fg_color="#444444",
+                                        hover_color="#555555")
+            self._refresh_warp_label()
+            return
+        if self.revive_running.is_set():
+            return
+        self._warp_macro = []
+        self._warp_recording = True
+        t0 = time.time()
+
+        def on_press(key, injected=False):
+            if injected:
+                return
+            n = pynput_to_name(key)
+            if n:
+                self._warp_macro.append([time.time() - t0, "kd", n])
+
+        def on_release(key, injected=False):
+            if injected:
+                return
+            n = pynput_to_name(key)
+            if n:
+                self._warp_macro.append([time.time() - t0, "ku", n])
+
+        def on_click(x, y, button, pressed, injected=False):
+            if injected:
+                return
+            self._warp_macro.append([time.time() - t0, "mc", x, y, button.name, pressed])
+
+        def on_scroll(x, y, dx, dy, injected=False):
+            if injected:
+                return
+            self._warp_macro.append([time.time() - t0, "ms", x, y, dx, dy])
+
+        kl = keyboard.Listener(on_press=on_press, on_release=on_release)
+        ml = mouse.Listener(on_click=on_click, on_scroll=on_scroll)
+        kl.start(); ml.start()
+        self._warp_rec_listeners = [kl, ml]
+        self.warp_rec_btn.configure(text="⏹ หยุดอัด (กดวาร์ปในเกมให้ครบก่อน)",
+                                    fg_color=ORANGE, hover_color="#c78a2e")
+        self._refresh_warp_label()
+
+    def _clear_warp_macro(self):
+        self._warp_macro = []
+        self._save_warp_macro()
+        self._refresh_warp_label()
+
+    def _refresh_warp_label(self):
+        n = len(self._warp_macro)
+        if self._warp_recording:
+            self.warp_macro_label.configure(text=f"🔴 กำลังอัด... ({n} จังหวะ)",
+                                            text_color=ORANGE)
+        elif n:
+            self.warp_macro_label.configure(text=f"✅ มีมาโครวาร์ป {n} จังหวะ", text_color=GREEN)
+        else:
+            self.warp_macro_label.configure(text="ยังไม่มีมาโครวาร์ป (ตายแล้วจะเดินกลับอย่างเดียว)",
+                                            text_color="#888888")
+
+    def _save_warp_macro(self):
+        try:
+            with open(WARP_MACRO_FILE, "w", encoding="utf-8") as f:
+                json.dump(self._warp_macro, f)
+        except Exception:
+            pass
+
+    def _load_warp_macro(self):
+        try:
+            with open(WARP_MACRO_FILE, encoding="utf-8") as f:
+                self._warp_macro = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            self._warp_macro = []
+        if hasattr(self, "warp_macro_label"):
+            self._refresh_warp_label()
+
+    def _mark_revive_home(self):
+        pdot = find_player_dot(grab_bgr(self.aim_region))
+        if pdot is None:
+            self.revive_home_label.configure(
+                text="⚠️ ไม่เห็นวงฟ้าตัวเราบนแผนที่ — เปิดเกม/ซูมแผนที่ให้ใกล้แล้วลองใหม่",
+                text_color=ORANGE)
+            return
+        self._revive_home = pdot
+        self.revive_home_label.configure(
+            text=f"✅ มาร์คจุดฟาร์มแล้ว ({pdot[0]:.0f},{pdot[1]:.0f})", text_color=GREEN)
+        self._save_config()
+
+    def _update_revive_ui(self):
+        hk = self._hk("revive")
+        suffix = f"  ({hk})" if hk and hk != "ยังไม่ตั้ง" else ""
+        if self.revive_running.is_set():
+            self.revive_btn.configure(text=f"⏹  หยุดเฝ้าตาย{suffix}",
+                                      fg_color=RED, hover_color="#c04545")
+        else:
+            self.revive_btn.configure(text=f"▶  เริ่มเฝ้าตาย{suffix}",
+                                      fg_color=GREEN, hover_color="#268c60")
+        self._refresh_status()
+
+    def _set_revive_status(self, text, color):
+        self.after(0, lambda: self.revive_status.configure(text=text, text_color=color))
+
+    def toggle_revive(self):
+        if self.revive_running.is_set():
+            self.revive_running.clear()
+            self._update_revive_ui()
+            return
+        try:
+            walk_secs = max(5, int(self.revive_walk_secs.get()))
+        except ValueError:
+            walk_secs = 30
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        cfg = {"region": list(self.aim_region), "hwnd": wins[0][0] if wins else None,
+               "cal": self._aim_cal, "home": self._revive_home, "walk_secs": walk_secs,
+               "swap_lr": bool(self.walk_swap_lr.get()),
+               "swap_ud": bool(self.walk_swap_ud.get())}
+        self.revive_running.set()
+        threading.Thread(target=self._revive_loop, args=(cfg,), daemon=True).start()
+        self._update_revive_ui()
+
+    def _revive_loop(self, cfg):
+        """เฝ้าหาปุ่มเกิดใหม่ทุก ~1 วิ — เจอเมื่อไหร่ = ตาย ก็จัดการเกิดใหม่+เดินกลับ
+
+        กันลูปเพี้ยน (เจอจากรุ่นก่อน): ตาย→เกิด→ตายทันทีซ้ำๆ ไม่จบ — ถ้าตายซ้ำถี่
+        เกิน 5 ครั้งในนาทีเดียว (เกิดใหม่กลางฝูงแล้วโดนรุมตายทันที) ให้หยุดเตือนคน
+        แทนที่จะวนเกิด-ตายเผาเวลาเปล่า (แนวคิด max_attempts จากบอทที่ดี)"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        death_times = []
+        try:
+            while self.revive_running.is_set():
+                if find_respawn_button(grab_bgr((0, 0, sw, sh))) is not None:
+                    now = time.time()
+                    death_times[:] = [t for t in death_times if now - t < 60]
+                    death_times.append(now)
+                    if len(death_times) >= 5:
+                        self._set_revive_status(
+                            "🛑 ตายซ้ำถี่เกินไป (5 ครั้ง/นาที) — จุดฟาร์มอันตรายไป? หยุดเฝ้าแล้ว", RED)
+                        break
+                    self._revive_do(cfg)
+                elif self._revive_home is None:
+                    self._set_revive_status(
+                        "👀 เฝ้าอยู่ — ยังไม่มาร์คจุดฟาร์ม (ตายจะเกิดใหม่แต่ไม่เดินกลับ)", ORANGE)
+                else:
+                    self._set_revive_status("👀 เฝ้าอยู่ — ตัวละครยังไม่ตาย", GREEN)
+                self._sleep_unless_stopped(self.revive_running, 1.0)
+        except Exception as e:
+            self._set_revive_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+        self.revive_running.clear()
+        self.after(0, self._update_revive_ui)
+
+    def _revive_do(self, cfg):
+        """จัดการ 1 รอบการตาย: กดเกิดใหม่ → รอฟื้น → เดินกลับจุดฟาร์มที่มาร์ค"""
+        region = cfg["region"]
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        # 1) กดปุ่มเกิดใหม่จนป๊อปอัพหาย (กดพลาด/โหลดช้าก็กดซ้ำ สูงสุด ~15 วิ)
+        for _ in range(15):
+            if not self.revive_running.is_set():
+                return
+            btn = find_respawn_button(grab_bgr((0, 0, sw, sh)))
+            if btn is None:
+                break
+            self._set_revive_status("☠️ ตายแล้ว — กดเกิดใหม่ในเมือง", ORANGE)
+            if cfg["hwnd"]:
+                focus_window(cfg["hwnd"])
+            self.mouse_ctl.position = (int(btn[0]), int(btn[1]))
+            time.sleep(0.2)
+            self.mouse_ctl.click(Button.left, 1)
+            self._sleep_unless_stopped(self.revive_running, 1.0)
+        # 2) รอฟื้นจนเห็นแผนที่ย่ออีกครั้ง (สูงสุด ~20 วิ)
+        for _ in range(20):
+            if not self.revive_running.is_set():
+                return
+            if minimap_visible(grab_bgr(region)):
+                break
+            self._set_revive_status("⏳ กำลังเกิดใหม่ — รอเข้าเกม...", ORANGE)
+            self._sleep_unless_stopped(self.revive_running, 1.0)
+        else:
+            return
+        time.sleep(1.0)   # เผื่อฉากโหลดนิ่งก่อนเริ่มเดิน
+        # เล่นมาโครวาร์ปก่อน (ถ้าอัดไว้) — เผื่อเกิดใหม่คนละแมพ ต้องเปิดแผนที่วาร์ปกลับ
+        if self._warp_macro:
+            self._set_revive_status("🌀 เกิดใหม่แล้ว — เล่นมาโครวาร์ปกลับจุดฟาร์ม", GREEN)
+            if cfg["hwnd"]:
+                focus_window(cfg["hwnd"])
+                time.sleep(0.2)
+            self._play_events(self._warp_macro, self.revive_running.is_set)
+            self._sleep_unless_stopped(self.revive_running, 1.5)   # รอวาร์ปโหลดเข้าแมพ
+            # หลังวาร์ปกรอบแผนที่อาจต้องหาใหม่ (คนละแมพ layout ต่าง)
+            if not minimap_visible(grab_bgr(region)):
+                self._relocate_map_region()
+                region = list(self.aim_region)
+        home = self._revive_home
+        if home is None:
+            self._set_revive_status("✅ เกิดใหม่แล้ว (ไม่ได้มาร์คจุดฟาร์ม — ไม่เดินกลับ)", GREEN)
+            return
+        # 3) เดินกลับจุดฟาร์ม: ไล่ให้วงฟ้าตัวเราเข้าใกล้ home
+        # ขอให้เดินออโต้/เฝ้าจุดยืนพักก่อน (ใช้ธงเดียวกัน) กันแย่งปุ่ม WASD
+        self.walk_paused.set()
+        self._set_revive_status("🏃 เกิดใหม่แล้ว — กำลังเดินกลับจุดฟาร์ม", GREEN)
+        held = []
+
+        def stop_walk():
+            for k in held:
+                try:
+                    pydirectinput.keyUp(k)
+                except Exception:
+                    pass
+            held.clear()
+
+        t0 = time.time()
+        stuck_ref = None
+        stuck_t = t0
+        try:
+            while self.revive_running.is_set() and time.time() - t0 < cfg["walk_secs"]:
+                pdot = find_player_dot(grab_bgr(region))
+                if pdot is None:
+                    self._sleep_unless_stopped(self.revive_running, 0.2)
+                    continue
+                ox, oy = home[0] - pdot[0], home[1] - pdot[1]
+                dist = (ox * ox + oy * oy) ** 0.5
+                if dist <= 8:
+                    self._set_revive_status("✅ กลับถึงจุดฟาร์มแล้ว — พร้อมฟาร์มต่อ", GREEN)
+                    break
+                dirs = farm_direction(ox, oy, 3.0)
+                if cfg["cal"]:
+                    want = walk_keys_from_cal(cfg["cal"], dirs)
+                else:
+                    want = dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
+                for k in list(held):
+                    if k not in want:
+                        try:
+                            pydirectinput.keyUp(k)
+                        except Exception:
+                            pass
+                        held.remove(k)
+                for k in want:
+                    if k not in held:
+                        try:
+                            pydirectinput.keyDown(k)
+                        except Exception:
+                            pass
+                        held.append(k)
+                self._set_revive_status(f"🏃 เดินกลับจุดฟาร์ม... (ห่าง {dist:.0f}px)", GREEN)
+                # ติดกำแพง: วงฟ้าแทบไม่ขยับ ~1.5 วิ = สะบัดออกแล้วลองใหม่
+                if stuck_ref is None or (pdot[0] - stuck_ref[0]) ** 2 \
+                        + (pdot[1] - stuck_ref[1]) ** 2 > 9:
+                    stuck_ref, stuck_t = pdot, time.time()
+                elif time.time() - stuck_t > 1.5:
+                    stop_walk()
+                    side = random.choice(("a", "d", "w", "s"))
+                    pydirectinput.keyDown(side)
+                    self._sleep_unless_stopped(self.revive_running, 0.5)
+                    pydirectinput.keyUp(side)
+                    stuck_ref = None
+                self._sleep_unless_stopped(self.revive_running, 0.12)
+        finally:
+            stop_walk()
+            self.walk_paused.clear()
 
     # ---- แท็บ 8: ฮีลเลือดอัตโนมัติ ----
     def _build_heal_tab(self, tab):
@@ -3612,13 +4053,14 @@ class EasyMacroApp(ctk.CTk):
         self._update_anchor_ui()
         self._update_aim_ui()
         self._update_point_ui()
+        self._update_revive_ui()
         self._update_heal_ui()
         self._update_play_ui()
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
                   "anchor": "จุดยืน", "aim": "ฟาร์มมอน", "point": "เล็งมอน",
-                  "heal": "ฮีลเลือด", "combo": "ปุ่มรวม"}
+                  "revive": "ตายเกิดใหม่", "heal": "ฮีลเลือด", "combo": "ปุ่มรวม"}
         # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
             f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS if self.hotkeys.get(a)))
@@ -3637,6 +4079,7 @@ class EasyMacroApp(ctk.CTk):
                   ("เฝ้าจุดยืน", self.anchor_running),
                   ("ฟาร์มมอน", self.aim_running),
                   ("เล็งมอน", self.point_running),
+                  ("ตายเกิดใหม่", self.revive_running),
                   ("ฮีลเลือด", self.heal_running)]
         return [name for name, ev in checks if ev.is_set()]
 
@@ -3850,6 +4293,7 @@ class EasyMacroApp(ctk.CTk):
         self.anchor_running.clear()
         self.aim_running.clear()
         self.point_running.clear()
+        self.revive_running.clear()
         self.heal_running.clear()
         self.walk_paused.clear()
         self.macro_playing.clear()
@@ -3862,6 +4306,7 @@ class EasyMacroApp(ctk.CTk):
         self._update_anchor_ui()
         self._update_aim_ui()
         self._update_point_ui()
+        self._update_revive_ui()
         self._update_heal_ui()
         self._update_play_ui()
 
@@ -4002,12 +4447,12 @@ class EasyMacroApp(ctk.CTk):
                    "buff": self.buff_running, "play": self.macro_playing,
                    "walk": self.walk_running, "anchor": self.anchor_running,
                    "aim": self.aim_running, "point": self.point_running,
-                   "heal": self.heal_running}
+                   "revive": self.revive_running, "heal": self.heal_running}
         handlers = {"clicker": self.toggle_clicker, "spammer": self.toggle_spammer,
                     "buff": self.toggle_buff, "play": self.toggle_play,
                     "walk": self.toggle_walk, "anchor": self.toggle_anchor,
                     "aim": self.toggle_aim, "point": self.toggle_point,
-                    "heal": self.toggle_heal}
+                    "revive": self.toggle_revive, "heal": self.toggle_heal}
         if any(running[a].is_set() for a in selected):
             # มีตัวไหนในชุดทำงานอยู่ = กดเพื่อหยุด — หยุดเฉพาะตัวที่กำลังทำงาน
             for a in selected:
@@ -4025,8 +4470,8 @@ class EasyMacroApp(ctk.CTk):
                     "record": self.toggle_record, "play": self.toggle_play,
                     "buff": self.toggle_buff, "walk": self.toggle_walk,
                     "anchor": self.toggle_anchor, "aim": self.toggle_aim,
-                    "point": self.toggle_point, "heal": self.toggle_heal,
-                    "combo": self.toggle_combo}
+                    "point": self.toggle_point, "revive": self.toggle_revive,
+                    "heal": self.toggle_heal, "combo": self.toggle_combo}
         for action, bound in self.hotkeys.items():
             if bound == hid:
                 self.after(0, handlers[action])
@@ -4100,11 +4545,11 @@ class EasyMacroApp(ctk.CTk):
     # ปุ่มในแถบย่อ: action -> ไอคอน (เรียงตามที่ใช้บ่อย)
     MINI_ACTIONS = [("clicker", "🖱️"), ("spammer", "⌨️"), ("buff", "⏰"),
                     ("play", "▶"), ("walk", "🚶"), ("anchor", "📍"),
-                    ("aim", "🌾"), ("point", "🎯"), ("heal", "💚")]
+                    ("aim", "🌾"), ("point", "🎯"), ("revive", "☠️"), ("heal", "💚")]
     # ชื่อสั้นไว้โชว์สถานะในแถบย่อ ว่าตอนนี้ฟังก์ชันไหนทำงานอยู่
     MINI_NAMES = {"clicker": "คลิก", "spammer": "กดรัว", "buff": "บัพ",
                   "play": "มาโคร", "walk": "เดิน", "anchor": "จุดยืน",
-                  "aim": "ฟาร์ม", "point": "เล็ง", "heal": "ฮีล"}
+                  "aim": "ฟาร์ม", "point": "เล็ง", "revive": "เกิดใหม่", "heal": "ฮีล"}
 
     def _toggle_mini(self):
         if self._mini:
@@ -4127,7 +4572,7 @@ class EasyMacroApp(ctk.CTk):
         self.overrideredirect(True)
         self.attributes("-topmost", True)   # โหมดย่ออยู่บนสุดเสมอ ไม่งั้นหาไม่เจอ
         self.minsize(1, 1)
-        w, h = 384, 92   # กว้างขึ้นรับ 9 ปุ่ม + ข้อความสถานะชื่อฟังก์ชันที่ทำงานอยู่
+        w, h = 424, 92   # กว้างขึ้นรับ 10 ปุ่ม + ข้อความสถานะชื่อฟังก์ชันที่ทำงานอยู่
         if self._mini_pos:
             x, y = self._mini_pos
         else:   # ครั้งแรก: มุมขวาล่าง เหนือ taskbar
@@ -4180,7 +4625,7 @@ class EasyMacroApp(ctk.CTk):
                     "buff": self.toggle_buff, "play": self.toggle_play,
                     "walk": self.toggle_walk, "anchor": self.toggle_anchor,
                     "aim": self.toggle_aim, "point": self.toggle_point,
-                    "heal": self.toggle_heal}
+                    "revive": self.toggle_revive, "heal": self.toggle_heal}
         labels = dict(HOTKEY_ACTIONS)
         self.mini_btns = {}
         for action, icon in self.MINI_ACTIONS:
@@ -4230,6 +4675,7 @@ class EasyMacroApp(ctk.CTk):
                   "anchor": self.anchor_running.is_set(),
                   "aim": self.aim_running.is_set(),
                   "point": self.point_running.is_set(),
+                  "revive": self.revive_running.is_set(),
                   "heal": self.heal_running.is_set()}
         for action, btn in self.mini_btns.items():
             if states[action]:
@@ -4445,7 +4891,8 @@ start "" "{exe_name}"
                                (self.walk_step_secs, "walk_step_secs"),
                                (self.reach_px, "reach_px"),
                                (self.avoid_px, "avoid_px"),
-                               (self.point_reach, "point_reach")):
+                               (self.point_reach, "point_reach"),
+                               (self.revive_walk_secs, "revive_walk_secs")):
                 if key in cfg:
                     entry.delete(0, tk.END)
                     entry.insert(0, str(cfg[key]))
@@ -4476,8 +4923,14 @@ start "" "{exe_name}"
                         row[field].insert(0, str(saved[field]))
                 if saved.get("enabled"):
                     row["enabled"].select()
-            if cfg.get("revive_on"):
-                self.revive_on.select()
+            rh = cfg.get("revive_home")
+            if (isinstance(rh, list) and len(rh) == 2
+                    and all(isinstance(v, (int, float)) for v in rh)):
+                self._revive_home = (float(rh[0]), float(rh[1]))
+                self.revive_home_label.configure(
+                    text=f"✅ จุดฟาร์มที่บันทึกไว้ ({rh[0]:.0f},{rh[1]:.0f})", text_color=GREEN)
+            if cfg.get("avoid_boss"):
+                self.avoid_boss.select()
             if cfg.get("walk_swap_lr"):
                 self.walk_swap_lr.select()
             if cfg.get("walk_swap_ud"):
@@ -4551,12 +5004,14 @@ start "" "{exe_name}"
             "reach_px": self.reach_px.get(),
             "avoid_px": self.avoid_px.get(),
             "point_reach": self.point_reach.get(),
-            "revive_on": bool(self.revive_on.get()),
+            "revive_walk_secs": self.revive_walk_secs.get(),
+            "revive_home": list(self._revive_home) if self._revive_home else None,
             "heal_rows": [{"enabled": bool(r["enabled"].get()),
                            "pct": r["pct"].get(), "key": r["key"].get(),
                            "cd": r["cd"].get()} for r in self.heal_rows],
             "aim_cal": self._aim_cal,
             "skill_mode": self.skill_mode.get(),
+            "avoid_boss": bool(self.avoid_boss.get()),
             "walk_swap_lr": bool(self.walk_swap_lr.get()),
             "walk_swap_ud": bool(self.walk_swap_ud.get()),
             "aim_sens": int(round(self.aim_sens.get())),
