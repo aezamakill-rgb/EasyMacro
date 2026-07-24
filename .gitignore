@@ -6,6 +6,8 @@ warp_macro.json
 channel_macro.json
 anchor.png
 gamedata_cache/
+agents_logs/
+agents_config.json
 build/
 dist/
 *.spec.bak

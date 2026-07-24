@@ -1,0 +1,119 @@
+"""โหลด/รวมค่าตั้งของระบบ Agent
+
+ลำดับ override:  DEFAULTS  <  config.json (ของแอปหลัก — ใช้ค่าที่ผู้ใช้ตั้งไว้แล้ว
+เช่น aim_region, ปุ่มโจมตี, กติกาฮีล)  <  agents_config.json (ปรับเฉพาะระบบ agent)
+"""
+import json
+import os
+
+APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+DEFAULTS = {
+    # perception
+    "perception_fps": 5.0,
+    "aim_region": None,           # [x1,y1,x2,y2] กรอบมินิแมพบนจอ (ปกติมาจาก config.json แอปหลัก)
+    "window_title": "Spirit",     # ส่วนของชื่อหน้าต่างเกม ใช้หา hwnd
+    # combat
+    "attack_keys": ["1"],
+    "aoe_keys": [],
+    "attack_gap": 0.35,           # วินาทีระหว่างกดสกิล
+    "aoe_min_cluster": 3,         # มอนกองกันกี่ตัวขึ้นไปค่อยใช้สาย AOE
+    "engage_range": 45,           # px บนมินิแมพ — มอนใกล้กว่านี้ = เริ่มตี
+    # navigation
+    "reach_px": 12,               # เข้าใกล้เป้ากว่านี้ = ถึงแล้ว
+    "leash_on": True,
+    "leash_r": 70.0,
+    "stuck_secs": 2.5,            # เดินแต่ตำแหน่งไม่ขยับนานเท่านี้ = ติด
+    "aim_cal": None,              # เมทริกซ์จูนทิศ {m00,m01,m10,m11,k} จากแอปหลัก (แมพหมุนก็เดินถูก)
+    "walk_swap_lr": False,        # สวิตช์สลับแกนซ้าย-ขวา/บน-ล่าง (fallback เมื่อไม่มี aim_cal)
+    "walk_swap_ud": False,
+    "aim_sens": 3,                # ความไวจับจุดแดง (1-5) ที่ผู้ใช้จูนไว้
+    # economy (ยา/ทรัพยากร)
+    "heal": [],                   # [{"bar":"hp","pct":40,"key":"9","cd":1.0}, ...]
+    # planning
+    "flee_hp_pct": 20.0,
+    # safety
+    "panic_key": "end",           # ปุ่มหยุดฉุกเฉิน (กด = หยุดทั้งระบบ)
+    "no_panic_listener": False,   # True = ไม่ตั้ง global hotkey (ใช้ตอนเทส)
+    "deaths_stop": 3,
+    "deaths_window_sec": 600,
+    "perception_stale_sec": 6.0,
+    "exec_rate_limit": 15.0,      # คำสั่ง/วินาที เกินนี้ = ผิดปกติ
+    "notify_url": "",
+    # execution
+    "warp_macro_file": os.path.join(APP_DIR, "warp_macro.json"),
+    # learning
+    "log_dir": os.path.join(APP_DIR, "agents_logs"),
+    "report_every_sec": 60,
+}
+
+
+def _split_keys(s):
+    """'1,2 ,3' -> ['1','2','3']"""
+    return [k.strip() for k in str(s).split(",") if k.strip()]
+
+
+def _f(x, default):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return default
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    # ---- ค่าที่ผู้ใช้ตั้งไว้แล้วในแอปหลัก ----
+    app = {}
+    try:
+        with open(os.path.join(APP_DIR, "config.json"), encoding="utf-8") as f:
+            app = json.load(f)
+    except Exception:
+        pass
+    if isinstance(app, dict) and app:
+        if app.get("aim_region"):
+            cfg["aim_region"] = app["aim_region"]
+        if app.get("attack_keys"):
+            cfg["attack_keys"] = _split_keys(app["attack_keys"]) or cfg["attack_keys"]
+        if app.get("bg_title"):
+            cfg["window_title"] = str(app["bg_title"]).strip() or cfg["window_title"]
+        cfg["reach_px"] = _f(app.get("reach_px"), cfg["reach_px"])
+        cfg["leash_on"] = bool(app.get("leash_on", cfg["leash_on"]))
+        cfg["leash_r"] = _f(app.get("leash_r"), cfg["leash_r"])
+        # ธงเปิด/ปิดหนีเลือดต่ำของแอปหลัก — ปิดอยู่ = ไม่หนี (ตั้ง pct เป็น 0)
+        if app.get("flee_hp_on", True):
+            cfg["flee_hp_pct"] = _f(app.get("flee_hp_pct"), cfg["flee_hp_pct"])
+        else:
+            cfg["flee_hp_pct"] = 0.0
+        cal = app.get("aim_cal")
+        if isinstance(cal, dict) and all(k in cal for k in ("m00", "m01", "m10", "m11")):
+            cfg["aim_cal"] = cal
+        cfg["walk_swap_lr"] = bool(app.get("walk_swap_lr", False))
+        cfg["walk_swap_ud"] = bool(app.get("walk_swap_ud", False))
+        try:
+            cfg["aim_sens"] = max(1, min(5, int(_f(app.get("aim_sens"), 3))))
+        except Exception:
+            pass
+        if app.get("notify_url"):
+            cfg["notify_url"] = str(app["notify_url"]).strip()
+        heal = []
+        for row in app.get("heal_rows") or []:
+            try:
+                if not row.get("enabled") or not str(row.get("key", "")).strip():
+                    continue
+                heal.append({"bar": row.get("bar", "hp"),
+                             "pct": _f(row.get("pct"), 40),
+                             "key": str(row["key"]).strip(),
+                             "cd": _f(row.get("cd"), 1.0)})
+            except Exception:
+                continue
+        if heal:
+            cfg["heal"] = heal
+    # ---- override เฉพาะระบบ agent ----
+    try:
+        with open(os.path.join(APP_DIR, "agents_config.json"), encoding="utf-8") as f:
+            over = json.load(f)
+        if isinstance(over, dict):
+            cfg.update(over)
+    except Exception:
+        pass
+    return cfg
