@@ -42,6 +42,7 @@ import os
 import random
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -68,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.17.5"
+APP_VERSION = "1.17.6"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -5343,55 +5344,14 @@ class EasyMacroApp(ctk.CTk):
         subprocess.Popen([sys.executable, os.path.join(APP_DIR, "main.py")], cwd=APP_DIR)
         self.destroy()
 
-    @staticmethod
-    def _clear_stale_updates():
-        """ลบไฟล์อัพเดทค้างเก่าในโฟลเดอร์ (อาจ read-only/ถูกล็อกจากรอบก่อน)"""
-        try:
-            names = os.listdir(APP_DIR)
-        except OSError:
-            return
-        for n in names:
-            if n.startswith("EasyMacro.update") and n.lower().endswith(".exe"):
-                p = os.path.join(APP_DIR, n)
-                try:
-                    os.chmod(p, 0o777)
-                except OSError:
-                    pass
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass  # ถูกล็อกอยู่ ปล่อยไป — เดี๋ยวใช้ชื่อใหม่ (pid) แทนอยู่แล้ว
-
-    def _write_update_file(self, data, pid):
-        """เขียนไฟล์อัพเดทลงโฟลเดอร์โปรแกรม คืนชื่อไฟล์ (ไม่รวมพาธ)
-        กัน [Errno 13] Permission denied: ลบไฟล์ค้างเก่าก่อน + ใช้ชื่อไม่ซ้ำ (pid)
-        เลี่ยงชนไฟล์ที่ถูกล็อก + ลองซ้ำเผื่อแอนตี้ไวรัสถือไฟล์ชั่วคราว
-        """
-        self._clear_stale_updates()
-        name = f"EasyMacro.update.{pid}.exe"
-        path = os.path.join(APP_DIR, name)
-        last_err = None
-        for _ in range(4):
-            try:
-                if os.path.exists(path):
-                    try:
-                        os.chmod(path, 0o777)
-                    except OSError:
-                        pass
-                    os.remove(path)
-                with open(path, "wb") as f:
-                    f.write(data)
-                return name
-            except OSError as e:
-                last_err = e
-                time.sleep(1.0)  # เผื่อไฟล์ถูกล็อกชั่วคราว (แอนตี้ไวรัสสแกน) แล้วลองใหม่
-        raise RuntimeError(
-            "เขียนไฟล์อัพเดทไม่ได้ (สิทธิ์โฟลเดอร์/แอนตี้ไวรัสบล็อก) — ลองปิดโปรแกรม "
-            "ลบไฟล์ EasyMacro.update*.exe ในโฟลเดอร์ แล้วเปิดใหม่อัพเดทอีกครั้ง"
-        ) from last_err
-
     def _update_exe(self, info):
-        """โหมด .exe: ดาวน์โหลด exe ใหม่ แล้วให้สคริปต์สลับไฟล์หลังโปรแกรมปิด"""
+        """โหมด .exe: ดาวน์โหลด exe ใหม่ไว้ที่ %TEMP% (เขียนได้เสมอ ไม่ติดสิทธิ์
+        โฟลเดอร์ดาวน์โหลด/OneDrive) ทดสอบรันก่อน แล้วให้สคริปต์สลับไฟล์หลังแอปปิด
+
+        จุดสำคัญ: ทุกขั้นที่เสี่ยงเรื่องสิทธิ์ (เขียนทับ exe ตัวเก่า) ยกไปทำในสคริปต์ .bat
+        ที่รันหลังแอปปิด + ลองซ้ำหลายรอบ + ถ้าไม่สำเร็จจริงๆ เปิดตัวเดิมคืนให้
+        ฝั่ง Python จึงไม่มีการเขียนลงโฟลเดอร์โปรแกรมเลย = ไม่เด้ง [Errno 13] อีก
+        """
         url = info.get("exe_url")
         if not url:
             raise RuntimeError("ไม่พบลิงก์ไฟล์โปรแกรมใน update.json")
@@ -5399,56 +5359,76 @@ class EasyMacroApp(ctk.CTk):
         if len(data) < 1_000_000:
             # กันพลาด: ไฟล์จองที่/หน้า error ไม่ใช่โปรแกรมจริง (exe จริงใหญ่หลายสิบ MB)
             raise RuntimeError("ไฟล์โปรแกรมที่โหลดมาเล็กผิดปกติ — ช่องทางอัพเดทยังไม่พร้อม")
-        exe_name = os.path.basename(sys.executable)
+        exe_path = os.path.abspath(sys.executable)
+        exe_dir = os.path.dirname(exe_path)
+        exe_name = os.path.basename(exe_path)
         pid = os.getpid()
-        # เขียนเป็นชื่อไม่ซ้ำ (ใส่ pid) + ลบไฟล์อัพเดทค้างเก่าก่อน
-        # กัน [Errno 13] Permission denied ตอนไฟล์เดิมถูกล็อก/แอนตี้ไวรัสถืออยู่
-        new_name = self._write_update_file(data, pid)
-        new_path = os.path.join(APP_DIR, new_name)
-        # เช็คก่อนเสมอ: ลองรันไฟล์ใหม่แบบทดสอบ (--selftest) บนเครื่องนี้ก่อนค่อยสลับทับ
+        tmp = tempfile.gettempdir()
+        # ล้างไฟล์อัพเดทค้างเก่าใน TEMP (จากรอบก่อนที่อาจค้าง)
+        try:
+            for n in os.listdir(tmp):
+                if n.startswith("EasyMacro.update.") and n.lower().endswith(".exe"):
+                    try:
+                        os.remove(os.path.join(tmp, n))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        # เขียนไฟล์ใหม่ไว้ที่ %TEMP% — โฟลเดอร์นี้เขียนได้เสมอ
+        staging = os.path.join(tmp, f"EasyMacro.update.{pid}.exe")
+        with open(staging, "wb") as f:
+            f.write(data)
+        # ทดสอบรันไฟล์ใหม่ (--selftest) ก่อนค่อยสลับทับ — ไม่ผ่านคงเวอร์ชันเดิมไว้
         # เครื่องบางเครื่องขาดไลบรารีของ Windows/โดนแอนตี้ไวรัสกวน — รันไม่ผ่านก็คง
         # เวอร์ชันเดิมไว้ ผู้ใช้ยังใช้งานต่อได้ ไม่กลายเป็นโปรแกรมเปิดไม่ขึ้น
         try:
-            r = subprocess.run([new_path, "--selftest"], timeout=120,
+            r = subprocess.run([staging, "--selftest"], timeout=120,
                                creationflags=subprocess.CREATE_NO_WINDOW,
                                capture_output=True)
-            # exe แบบไม่มีคอนโซลอาจพิมพ์ข้อความไม่ออก — ยึด exit code เป็นหลัก
-            # (บูตไม่ผ่านจะได้โค้ดไม่เท่ากับ 0 หรือค้างจน timeout ซึ่งโยน exception เอง)
             ok = r.returncode == 0
         except Exception:
             ok = False
         if not ok:
             try:
-                os.remove(new_path)
+                os.remove(staging)
             except OSError:
                 pass
             raise RuntimeError("เวอร์ชันใหม่ทดสอบรันบนเครื่องนี้ไม่ผ่าน — คงเวอร์ชันเดิมไว้ "
                                "(ลองรันไฟล์ แก้เปิดไม่ขึ้น.bat แล้วอัพเดทใหม่)")
-        # สคริปต์รอโปรแกรมปิดก่อน แล้วค่อยเอาไฟล์ใหม่ทับ เสร็จแล้วเปิดโปรแกรมขึ้นมาใหม่
-        bat = os.path.join(APP_DIR, "_easymacro_update.bat")
+        # สคริปต์สลับไฟล์: รอแอปปิด -> ก็อปตัวใหม่ทับ (ลองซ้ำ 10 รอบ) -> เปิดใหม่
+        # ก็อปไม่สำเร็จจริงๆ (โฟลเดอร์ถูกล็อกถาวร) = เปิดตัวเดิมคืน ผู้ใช้ไม่ค้าง/ไม่หาย
+        bat = os.path.join(tmp, f"_easymacro_update_{pid}.bat")
+        log = os.path.join(tmp, "easymacro_update.log")
         with open(bat, "w", encoding="utf-8") as f:
             f.write(f"""@echo off
-cd /d "%~dp0"
+echo ==== EasyMacro update {pid} ==== >> "{log}"
 :wait
 timeout /t 1 /nobreak >nul
 tasklist /fi "PID eq {pid}" 2>nul | find "{pid}" >nul
 if not errorlevel 1 goto wait
 taskkill /f /im "{exe_name}" >nul 2>nul
-timeout /t 3 /nobreak >nul
+timeout /t 2 /nobreak >nul
+attrib -r "{exe_path}" >nul 2>nul
 set /a tries=0
-:mv
-move /y "{new_name}" "{exe_name}" >nul 2>nul
-if not errorlevel 1 goto done
+:swap
+copy /y "{staging}" "{exe_path}" >nul 2>nul
+if not errorlevel 1 goto ok
 set /a tries+=1
-if %tries% geq 6 goto done
+echo copy failed try %tries% >> "{log}"
+if %tries% geq 10 goto fail
 timeout /t 2 /nobreak >nul
-goto mv
-:done
-timeout /t 2 /nobreak >nul
-start "" "{exe_name}"
+goto swap
+:ok
+echo copy ok >> "{log}"
+goto launch
+:fail
+echo GIVE UP - relaunch old exe >> "{log}"
+:launch
+del "{staging}" >nul 2>nul
+start "" /d "{exe_dir}" "{exe_path}"
 (goto) 2>nul & del "%~f0"
 """)
-        subprocess.Popen(["cmd", "/c", bat], cwd=APP_DIR,
+        subprocess.Popen(["cmd", "/c", bat],
                          creationflags=subprocess.CREATE_NO_WINDOW)
         self.after(0, self._on_close)
 
