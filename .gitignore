@@ -6,6 +6,7 @@ warp_macro.json
 channel_macro.json
 anchor.png
 gamedata_cache/
+farm_logs/
 agents_logs/
 agents_config.json
 build/

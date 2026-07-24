@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.18.3"
+APP_VERSION = "1.19.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1382,6 +1382,98 @@ def hotkey_display(hid):
     if val.startswith("f") and val[1:].isdigit():
         return val.upper()
     return KEY_DISPLAY.get(val, val.replace("_", " ").title())
+
+
+FARM_LOG_DIR = os.path.join(APP_DIR, "farm_logs")
+
+
+class FarmTuner:
+    """ปรับพารามิเตอร์ฟาร์มเองแบบเรียลไทม์จากผลจริง + เขียน log ให้ตรวจย้อนหลังได้
+
+    บันทึกเหตุการณ์ (ติดกำแพง/ตี/ข้ามมอน/ไม่เจอมอน) แล้วประเมินทุก WINDOW วินาที:
+      - ติดกำแพงถี่  -> เดินวงแคบลง (leash_r) + เลียบกำแพงนานขึ้น (side_dur) + ข้ามมอนไวขึ้น (giveup_n)
+      - ฟาร์มลื่น    -> คลายกลับค่าเริ่ม (ขยายวงฟาร์ม)
+    ทุกค่าถูกจำกัดในกรอบปลอดภัย และถ้า log/ปรับพลาดก็ไม่ทำให้ฟาร์มล่ม (degrade เงียบ)
+    """
+    WINDOW = 30.0   # ประเมิน/ปรับทุก 30 วินาที
+
+    def __init__(self, base_leash_r, log_enabled=True):
+        self.base_leash = float(base_leash_r or 70.0)
+        self.leash_r = self.base_leash
+        self.side_dur = 0.75     # ระยะเวลาเลียบกำแพงต่อครั้ง (วินาที)
+        self.giveup_n = 2        # ติดกี่ครั้งค่อยข้ามมอนตัวนั้น
+        self.advice = ""         # คำแนะนำล่าสุด (โชว์บนสถานะ)
+        self._counts = {}
+        self._next = None
+        self._f = None
+        self._tot = {}           # สะสมทั้ง session ไว้สรุปตอนจบ
+        if log_enabled:
+            try:
+                os.makedirs(FARM_LOG_DIR, exist_ok=True)
+                path = os.path.join(FARM_LOG_DIR, time.strftime("farm_%Y%m%d_%H%M%S.log"))
+                self._f = open(path, "w", encoding="utf-8")
+                self._log(f"=== เริ่มฟาร์ม (leash_r={self.base_leash:.0f}) ===")
+            except Exception:
+                self._f = None
+
+    def record(self, event, n=1):
+        self._counts[event] = self._counts.get(event, 0) + n
+        self._tot[event] = self._tot.get(event, 0) + n
+
+    def note(self, msg):
+        """บันทึกเหตุการณ์พิเศษลง log (เช่น เตือนหน้าต่างบังแผนที่/จูนเสื่อม)"""
+        self._log(f"[{time.strftime('%H:%M:%S')}] {msg}")
+
+    def tick(self, now):
+        """เรียกทุกลูป — ครบ WINDOW จะประเมิน+ปรับ+log แล้วคืนคำแนะนำ (หรือ None)"""
+        if self._next is None:
+            self._next = now + self.WINDOW
+            return None
+        if now < self._next:
+            return None
+        self._next = now + self.WINDOW
+        stuck = self._counts.get("stuck", 0)
+        kills = self._counts.get("kill", 0)
+        skip = self._counts.get("blacklist", 0)
+        stuck_pm = stuck / (self.WINDOW / 60.0)
+        self.advice = self._adjust(stuck_pm)
+        self._log(f"[{time.strftime('%H:%M:%S')}] 30วิ: ติด {stuck} ตี {kills} ข้าม {skip} "
+                  f"(ติด/นาที {stuck_pm:.1f}) -> leash_r={self.leash_r:.0f} "
+                  f"เลียบ={self.side_dur:.2f}วิ ข้ามที่ติด {self.giveup_n} ครั้ง | {self.advice}")
+        self._counts.clear()
+        return self.advice
+
+    def _adjust(self, stuck_pm):
+        if stuck_pm >= 4:                       # ติดกำแพงถี่มาก
+            self.leash_r = max(self.base_leash * 0.5, self.leash_r - 12)
+            self.side_dur = min(1.2, self.side_dur + 0.15)
+            self.giveup_n = 1
+            return "ติดบ่อย → เดินวงแคบลง+เลียบนานขึ้น+ข้ามมอนไว"
+        if stuck_pm <= 1:                       # ฟาร์มลื่น
+            self.leash_r = min(self.base_leash, self.leash_r + 8)
+            self.side_dur = max(0.6, self.side_dur - 0.05)
+            self.giveup_n = 2
+            return "ลื่นดี → ขยายวงฟาร์มกลับ"
+        return "ปกติ"
+
+    def _log(self, msg):
+        if self._f:
+            try:
+                self._f.write(msg + "\n")
+                self._f.flush()
+            except Exception:
+                pass
+
+    def close(self, kills=0, deaths=0):
+        s = (f"=== จบฟาร์ม: ตีมอน {kills} ตาย {deaths} | "
+             f"ติดกำแพงรวม {self._tot.get('stuck', 0)} ข้ามมอนรวม {self._tot.get('blacklist', 0)} ===")
+        self._log(s)
+        if self._f:
+            try:
+                self._f.close()
+            except Exception:
+                pass
+            self._f = None
 
 
 class EasyMacroApp(ctk.CTk):
@@ -3146,6 +3238,7 @@ class EasyMacroApp(ctk.CTk):
         break_next = time.time() + random.uniform(900, 1500)  # สุ่มพักครั้งแรก 15-25 นาที
 
         wall_side = [None]   # ทิศที่เลียบกำแพงล่าสุด — ติดซ้ำให้สลับอีกฝั่ง
+        tuner = FarmTuner(cfg.get("leash_r", 70))   # ปรับพารามิเตอร์เอง + เขียน log
 
         def unstick(cur_keys):
             """ติดสิ่งกีดขวาง: ถอยนิด + 'เลียบกำแพง' (เดินตั้งฉากทิศที่จะไป) ให้อ้อมสิ่งกีดขวาง
@@ -3159,7 +3252,8 @@ class EasyMacroApp(ctk.CTk):
             side = perp[1] if wall_side[0] == perp[0] else perp[0]   # สลับฝั่งถ้าติดซ้ำ
             wall_side[0] = side
             # ถอยหลุดจากกำแพงสั้นๆ แล้วเดินเลียบตั้งฉากยาวขึ้น (อ้อมสิ่งกีดขวาง)
-            for k, dur in ((back, 0.2), (side, 0.75)):
+            # ระยะเวลาเลียบปรับเองตามความถี่การติด (FarmTuner)
+            for k, dur in ((back, 0.2), (side, tuner.side_dur)):
                 if not self.aim_running.is_set():
                     return
                 try:
@@ -3202,6 +3296,9 @@ class EasyMacroApp(ctk.CTk):
             while self.aim_running.is_set():
                 frame = grab_bgr(region)
                 now = time.time()
+                adv = tuner.tick(now)   # ประเมิน+ปรับพารามิเตอร์เองทุก 30 วิ (จาก log จริง)
+                if adv and adv != "ปกติ":
+                    self._set_aim_status("🤖 ปรับเอง: " + adv, GRAY)
                 # ตั้งเวลาหยุด — ฟาร์มครบเวลาที่ตั้งแล้วหยุดเอง
                 if cfg["max_mins"] and now - farm_start > cfg["max_mins"] * 60:
                     self._set_aim_status(
@@ -3317,7 +3414,7 @@ class EasyMacroApp(ctk.CTk):
                     if leash_home is not None:
                         hdx, hdy = leash_home[0] - pc[0], leash_home[1] - pc[1]
                         hdist = (hdx * hdx + hdy * hdy) ** 0.5
-                        if hdist > cfg["leash_r"]:
+                        if hdist > tuner.leash_r:
                             # ห่างจุดเริ่มเกินรัศมี → เดินกลับจุดเริ่มก่อน (ไม่สนใจมอน)
                             dirs = farm_direction(hdx, hdy, 3.0)
                             want = (walk_keys_from_cal(cfg["cal"], dirs) if cfg["cal"]
@@ -3331,7 +3428,7 @@ class EasyMacroApp(ctk.CTk):
                         # เลือกตีเฉพาะมอนที่อยู่ในรัศมีรอบจุดเริ่ม (ตัวไกล/หลังกำแพง ไม่ไล่)
                         dots = [d for d in dots
                                 if (d[0] - leash_home[0]) ** 2
-                                + (d[1] - leash_home[1]) ** 2 <= cfg["leash_r"] ** 2]
+                                + (d[1] - leash_home[1]) ** 2 <= tuner.leash_r ** 2]
                 # เว้นจุดฟ้าใกล้ตัวเรา (กันจับ 'ไอคอนตัวเราสีฟ้าตอนเข้าปาร์ตี้' เป็นวาร์ปแล้วเลี่ยงตัวเอง)
                 portals = [(x - pc[0], y - pc[1])
                            for x, y, _a in find_blue_dots(scan)
@@ -3440,6 +3537,7 @@ class EasyMacroApp(ctk.CTk):
                     if atk_rounds > 3:
                         # ตีครบ 3 รอบยังไม่ตาย = เอื้อมไม่ถึง/คนละชั้นความสูง — ข้ามไปก่อน
                         blacklist.append((tgt[0], tgt[1], now + 25))
+                        tuner.record("blacklist")
                         atk_pos, atk_rounds = None, 0
                         self._set_aim_status("🙅 มอนตัวนี้ตีไม่เข้า/ไปไม่ถึง — ข้ามไปหาตัวอื่น",
                                              ORANGE)
@@ -3447,6 +3545,7 @@ class EasyMacroApp(ctk.CTk):
                     self._set_aim_status(f"⚔️ ถึงมอนแล้ว — กำลังตี ({len(dots)} ตัวรอบตัว)", GREEN)
                     self._farm_attack(cfg)
                     stat_kills += 1
+                    tuner.record("kill")
                     continue
                 if action == "flee":
                     dirs, note = data, "⚠️ ใกล้จุดวาร์ป — ถอยออกก่อน"
@@ -3471,11 +3570,13 @@ class EasyMacroApp(ctk.CTk):
                                                 + (pdot[1] - prog_pc[1]) ** 2) ** 0.5)
                         if moved < 2:
                             stuck_n += 1
+                            tuner.record("stuck")
                             unstick(tuple(held))   # ครั้งแรกเลียบฝั่งหนึ่ง ครั้งสองสลับอีกฝั่ง
-                            # เลียบอ้อมทั้งสองฝั่งแล้วยังไม่หลุด = มอนอยู่หลังกำแพง/ในป้อม
-                            # เดินไปไม่ถึงจริง — ข้ามไปหาตัวอื่นเลย (ผู้ใช้ต้องการให้ข้ามเร็ว)
-                            if stuck_n >= 2:
+                            # เลียบอ้อมแล้วยังไม่หลุด = มอนอยู่หลังกำแพง/ในป้อม เดินไปไม่ถึงจริง
+                            # ข้ามไปหาตัวอื่น (จำนวนครั้งก่อนข้ามปรับเองตามความถี่การติด = tuner.giveup_n)
+                            if stuck_n >= tuner.giveup_n:
                                 blacklist.append((tgt[0], tgt[1], now + 25))
+                                tuner.record("blacklist")
                                 stuck_n = 0
                                 wall_side[0] = None
                                 self._set_aim_status(
@@ -3523,6 +3624,10 @@ class EasyMacroApp(ctk.CTk):
             self._set_aim_status(f"⚠️ {str(e) or type(e).__name__}", RED)
         finally:
             release()
+            try:
+                tuner.close(kills=stat_kills, deaths=stat_deaths)
+            except Exception:
+                pass
             if cfg["cal"]:   # เก็บค่าจูนล่าสุด (รวมที่ปรับระหว่างเดิน) ไว้ใช้รอบหน้า
                 self.after(0, self._save_config)
                 self.after(0, self._refresh_cal_label)
