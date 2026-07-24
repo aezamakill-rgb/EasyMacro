@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.17.6"
+APP_VERSION = "1.17.7"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -4377,6 +4377,10 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkButton(upd, text="🎲 มุกวันนี้", width=90,
                       fg_color="#3a6ea5", hover_color="#4a7eb5",
                       command=self._tell_joke).pack(side="right", padx=2, pady=6)
+        # 🔮 ดวงฟาร์มวันนี้ — สุ่มดวง+คำทำนายฮาๆ (ไร้สาระแต่ม่วน)
+        ctk.CTkButton(upd, text="🔮 ดวงวันนี้", width=90,
+                      fg_color="#7a4ea5", hover_color="#8a5eb5",
+                      command=self._farm_fortune).pack(side="right", padx=2, pady=6)
 
         # ---- โหมดส่งปุ่มเข้าเกมโดยตรง (อยู่เหนือแถวอัพเดท) ----
         bgf = ctk.CTkFrame(box)
@@ -5213,6 +5217,35 @@ class EasyMacroApp(ctk.CTk):
         try:
             from tkinter import messagebox
             messagebox.showinfo("🎲 มุกวันนี้", random.choice(jokes))
+        except Exception:
+            pass
+
+    def _farm_fortune(self):
+        luck = random.randint(1, 100)
+        stars = "⭐" * max(1, round(luck / 20)) + "☆" * (5 - max(1, round(luck / 20)))
+        if luck >= 90:
+            grade, omen = "โคตรเฮง 🍀", "วันนี้ดรอปไอเทมหายากรัวๆ อย่าลืมเก็บของให้ทัน!"
+        elif luck >= 70:
+            grade, omen = "ดวงดี 😎", "มอนเดินเข้าหาเองเหมือนรู้ใจ ฟาร์มลื่นทั้งวัน"
+        elif luck >= 45:
+            grade, omen = "กลางๆ 🙂", "ไม่รวยไม่จน แต่บอทขยันแทนเราได้อยู่"
+        elif luck >= 25:
+            grade, omen = "ระวังหน่อย 😬", "มีเกณฑ์เดินชนกำแพง เปิดโหมดปักหลักจุดเริ่มไว้ดีกว่า"
+        else:
+            grade, omen = "ซวยเบาๆ 💀", "ระวังบอสโผล่! เจอเมื่อไหร่เดินหนีอย่างมีสติ"
+        tips = [
+            "เคล็ดลับ: ตั้งกล้อง top-down + ซูมมินิแมพใกล้สุด เล็งแม่นขึ้นเยอะ",
+            "เคล็ดลับ: เปิดเฝ้า MP ไว้ จะได้ไม่หมดมานากลางดง",
+            "เคล็ดลับ: เลข 7 คือเลขนำโชค กด F7 กดปุ่มรัวสิ (อันนี้มโนเอง)",
+            "เคล็ดลับ: พักสายตาบ้าง ปล่อยบอทฟาร์ม เราไปหาอะไรกินก่อน 🍜",
+        ]
+        msg = (f"ดวงฟาร์มวันนี้: {grade}\n"
+               f"{stars}  ({luck}/100)\n\n"
+               f"{omen}\n\n"
+               f"{random.choice(tips)}")
+        try:
+            from tkinter import messagebox
+            messagebox.showinfo("🔮 ดวงฟาร์มวันนี้", msg)
         except Exception:
             pass
 
