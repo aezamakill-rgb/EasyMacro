@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.17.7"
+APP_VERSION = "1.18.0"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -117,6 +117,134 @@ def fetch_update_info():
     if _version_tuple(info.get("version", "0")) > _version_tuple(APP_VERSION):
         return info
     return None
+
+
+# ======================= ข้อมูลเกม SpiritVale (แท็บ Data) =======================
+# ดึงสดจากเว็บ spiritvale.info แล้วแสดงในโปรแกรม (ไม่ต้องเปิดหน้าเว็บ)
+# วิธีดึงที่ทนสุด: อ่านค่า data-page ที่ฝังใน HTML (Inertia SSR) แล้วแกะ JSON
+# — ไม่ต้องพึ่ง X-Inertia-Version ที่เปลี่ยนทุกครั้งที่เว็บรีดีพลอย
+SPIRITVALE_BASE = "https://spiritvale.info"
+
+# (คีย์, ป้ายไทย, path, prop key ใน JSON, ชนิดรูป)
+# ชนิดรูป: "item"=item-{icon}, "skill"=skill-{icon}, "asis"={icon}, None=ไม่มีรูป
+GAME_CATEGORIES = [
+    ("monsters",    "👹 มอนสเตอร์",   "/monsters",    "monsters",      None),
+    ("equipment",   "⚔️ อุปกรณ์",     "/equipment",   "equipmentList", "item"),
+    ("skills",      "✨ สกิล",         "/skills",      "skills",        "skill"),
+    ("cards",       "🃏 การ์ด",        "/cards",       "cards",         "asis"),
+    ("gems",        "💎 เจ็ม",         "/gems",        "gems",          "asis"),
+    ("materials",   "🧪 วัตถุดิบ",     "/materials",   "materials",     "item"),
+    ("consumables", "🍔 ของใช้",       "/consumables", "consumables",   "item"),
+    ("artifacts",   "🏺 อาร์ติแฟกต์",  "/artifacts",   "artifacts",     None),
+]
+
+# แปลศัพท์ที่พบบ่อยเป็นไทย (ชื่อ/คำอธิบายไอเทมคงเป็นอังกฤษตามในเกม)
+ELEMENT_TH = {
+    "Fire": "ไฟ", "Water": "น้ำ", "Wind": "ลม", "Earth": "ดิน", "Light": "แสง",
+    "Dark": "มืด", "Undead": "อันเดด", "Poison": "พิษ", "Ice": "น้ำแข็ง",
+    "Thunder": "สายฟ้า", "Neutral": "ไร้ธาตุ", "Holy": "ศักดิ์สิทธิ์",
+    "None": "-", "Nature": "ธรรมชาติ",
+}
+
+
+def _spiritvale_data_page(path, timeout=30):
+    """ดึงหน้า SpiritVale แล้วแกะ JSON ที่ฝังใน data-page (Inertia SSR)"""
+    import re
+    import html as _html
+    req = urllib.request.Request(SPIRITVALE_BASE + path,
+                                 headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", "replace")
+    m = re.search(r'data-page="([^"]*)"', raw)
+    if not m:
+        raise RuntimeError("อ่านข้อมูลจากเว็บไม่ได้ (โครงสร้างเว็บอาจเปลี่ยน)")
+    return json.loads(_html.unescape(m.group(1)))
+
+
+def _game_cache_dir():
+    d = os.path.join(APP_DIR, "gamedata_cache")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        pass
+    return d
+
+
+def fetch_game_category(cat, path, propkey, max_age=86400):
+    """คืน list ข้อมูลของหมวด — แคชลงไฟล์ ใช้ต่อได้แม้ออฟไลน์หลังโหลดครั้งแรก
+    max_age=0 = บังคับโหลดสด"""
+    cache = os.path.join(_game_cache_dir(), f"{cat}.json")
+    if max_age > 0 and os.path.exists(cache):
+        try:
+            if time.time() - os.path.getmtime(cache) < max_age:
+                with open(cache, encoding="utf-8") as f:
+                    rows = json.load(f)
+                if rows:
+                    return rows
+        except Exception:
+            pass
+    try:
+        d = _spiritvale_data_page(path)
+        rows = d.get("props", {}).get(propkey, [])
+        if rows:
+            try:
+                with open(cache, "w", encoding="utf-8") as f:
+                    json.dump(rows, f, ensure_ascii=False)
+            except OSError:
+                pass
+            return rows
+        return []
+    except Exception:
+        # โหลดสดไม่ได้ (เน็ตล่ม/เว็บล่ม) — ใช้แคชเก่าถ้ามี
+        if os.path.exists(cache):
+            try:
+                with open(cache, encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        raise
+
+
+def game_icon_url(icon, kind):
+    """สร้าง URL รูปไอคอนตามชนิดหมวด"""
+    if not icon or not kind:
+        return None
+    if kind == "skill":
+        name = "skill-" + icon
+    elif kind == "item":
+        name = icon if str(icon).startswith("item-") else "item-" + icon
+    elif kind == "asis":
+        name = icon
+    else:
+        return None
+    return f"{SPIRITVALE_BASE}/content/game/icons/{name}.webp"
+
+
+def fetch_game_icon(icon, kind, timeout=15):
+    """ดาวน์โหลด+แคชรูป webp คืน path ไฟล์ในเครื่อง (หรือ None ถ้าไม่มี)"""
+    url = game_icon_url(icon, kind)
+    if not url:
+        return None
+    safe = "".join(c for c in f"{kind}-{icon}" if c.isalnum() or c in "-_")[:90]
+    fp = os.path.join(_game_cache_dir(), safe + ".webp")
+    try:
+        if os.path.exists(fp) and os.path.getsize(fp) > 0:
+            return fp
+    except OSError:
+        pass
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            b = resp.read()
+        # ยืนยันว่าเป็นไฟล์ webp จริง (ขึ้นต้น RIFF....WEBP) ไม่ใช่หน้า 404
+        if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+            with open(fp, "wb") as f:
+                f.write(b)
+            return fp
+    except Exception:
+        pass
+    return None
+
 
 # สีหลักของธีม
 GREEN = "#2fa572"
@@ -1375,6 +1503,7 @@ class EasyMacroApp(ctk.CTk):
         tab_point = self.tabs.add("🎯 เล็งมอน")
         tab_revive = self.tabs.add("☠️ เกิดใหม่")
         tab_heal = self.tabs.add("💚 ฮีล")
+        tab_data = self.tabs.add("📚 Data")
         tab_hotkey = self.tabs.add("⚙️ ตั้งค่า")
         self._build_clicker_tab(tab_click)
         self._build_spammer_tab(tab_spam)
@@ -1385,6 +1514,7 @@ class EasyMacroApp(ctk.CTk):
         self._build_point_tab(tab_point)
         self._build_revive_tab(tab_revive)
         self._build_heal_tab(tab_heal)
+        self._build_data_tab(tab_data)
         self._build_hotkey_tab(tab_hotkey)
 
         # ===== แถบปุ่มลัดด้านล่าง =====
@@ -4315,6 +4445,298 @@ class EasyMacroApp(ctk.CTk):
         self.after(0, self._update_heal_ui)
 
     # ---- แท็บ 9: ตั้งค่าปุ่มลัด ----
+    # ==================== แท็บ Data: ข้อมูลเกม SpiritVale ====================
+    def _build_data_tab(self, tab):
+        self._gd_cat = GAME_CATEGORIES[0]   # หมวดปัจจุบัน (tuple)
+        self._gd_rows = []                  # ข้อมูลที่โหลดมา
+        self._gd_imgs = {}                  # เก็บ ref รูปกันโดน GC
+
+        top = ctk.CTkFrame(tab, fg_color="transparent")
+        top.pack(fill="x", padx=8, pady=(8, 2))
+        ctk.CTkLabel(top, text="📚 ข้อมูลเกม SpiritVale",
+                     font=ctk.CTkFont(size=16, weight="bold")).pack(side="left")
+        ctk.CTkLabel(top, text="ไอเทม สกิล มอนเตอร์ — ครบในโปรแกรม",
+                     text_color=GRAY).pack(side="left", padx=8)
+
+        ctrl = ctk.CTkFrame(tab, fg_color="transparent")
+        ctrl.pack(fill="x", padx=8, pady=2)
+        self._gd_cat_menu = ctk.CTkOptionMenu(
+            ctrl, values=[c[1] for c in GAME_CATEGORIES], width=140,
+            command=self._gd_pick_category)
+        self._gd_cat_menu.pack(side="left")
+        self._gd_search = ctk.CTkEntry(ctrl, placeholder_text="🔍 ค้นหาชื่อ...", width=170)
+        self._gd_search.pack(side="left", padx=6)
+        self._gd_search.bind("<KeyRelease>", lambda e: self._gd_render())
+        ctk.CTkButton(ctrl, text="↻", width=34, fg_color="#444444",
+                      hover_color="#555555",
+                      command=lambda: self._gd_load(force=True)).pack(side="left")
+
+        self._gd_status = ctk.CTkLabel(tab, text="", text_color=GRAY, anchor="w")
+        self._gd_status.pack(fill="x", padx=12, pady=(2, 0))
+
+        self._gd_list = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        self._gd_list.pack(fill="both", expand=True, padx=4, pady=(2, 6))
+
+        self._gd_load()   # โหลดหมวดแรก
+
+    def _gd_pick_category(self, name):
+        for c in GAME_CATEGORIES:
+            if c[1] == name:
+                self._gd_cat = c
+                break
+        self._gd_search.delete(0, tk.END)
+        self._gd_load()
+
+    def _gd_load(self, force=False):
+        cat, label, path, propkey, kind = self._gd_cat
+        for w in self._gd_list.winfo_children():
+            w.destroy()
+        self._gd_status.configure(text=f"⏳ กำลังโหลด {label}...", text_color=ORANGE)
+
+        def work():
+            try:
+                rows = fetch_game_category(cat, path, propkey,
+                                           max_age=0 if force else 86400)
+                err = None
+            except Exception as e:
+                rows, err = [], (str(e) or type(e).__name__)
+            self.after(0, lambda: self._gd_loaded(cat, rows, err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _gd_loaded(self, cat, rows, err):
+        if cat != self._gd_cat[0]:
+            return   # ผู้ใช้เปลี่ยนหมวดไปแล้ว ทิ้งผลเก่า
+        if err and not rows:
+            self._gd_status.configure(
+                text=f"⚠️ โหลดไม่ได้: {err} (เช็คเน็ต แล้วกด ↻)", text_color=RED)
+            return
+        self._gd_rows = rows
+        self._gd_render()
+
+    def _gd_render(self):
+        for w in self._gd_list.winfo_children():
+            w.destroy()
+        self._gd_imgs.clear()
+        cat, label, path, propkey, kind = self._gd_cat
+        q = self._gd_search.get().strip().lower()
+        rows = self._gd_rows
+        if q:
+            rows = [r for r in rows if q in self._gd_name(r).lower()]
+        total = len(rows)
+        LIMIT = 60
+        shown = rows[:LIMIT]
+        extra = f" — พิมพ์ค้นหาเพื่อดูตัวอื่น" if total > LIMIT else ""
+        self._gd_status.configure(
+            text=f"{label}: แสดง {len(shown)}/{total} รายการ{extra}", text_color=GRAY)
+        for r in shown:
+            self._gd_add_row(r, kind)
+
+    @staticmethod
+    def _gd_name(r):
+        return str(r.get("DisplayName") or r.get("name") or r.get("GameId") or "?")
+
+    def _gd_add_row(self, r, kind):
+        row = ctk.CTkFrame(self._gd_list)
+        row.pack(fill="x", pady=2, padx=2)
+        icon_lbl = ctk.CTkLabel(row, text="", width=44, height=44)
+        icon_lbl.pack(side="left", padx=4, pady=4)
+        txt = ctk.CTkFrame(row, fg_color="transparent")
+        txt.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(txt, text=self._gd_name(r), anchor="w",
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w")
+        sub = self._gd_subtitle(r)
+        if sub:
+            ctk.CTkLabel(txt, text=sub, text_color=GRAY, anchor="w",
+                         font=ctk.CTkFont(size=11)).pack(anchor="w")
+        ctk.CTkButton(row, text="ดู", width=44,
+                      command=lambda rr=r: self._gd_detail(rr, kind)).pack(
+            side="right", padx=6)
+        icon = r.get("icon")
+        if icon and kind:
+            self._gd_lazy_icon(icon_lbl, icon, kind, size=40)
+
+    def _gd_lazy_icon(self, label, icon, kind, size=40):
+        def work():
+            fp = fetch_game_icon(icon, kind)
+            if not fp:
+                return
+            try:
+                from PIL import Image
+                im = Image.open(fp).convert("RGBA")
+                cim = ctk.CTkImage(light_image=im, dark_image=im, size=(size, size))
+            except Exception:
+                return
+
+            def apply():
+                try:
+                    if label.winfo_exists():
+                        self._gd_imgs[id(label)] = cim
+                        label.configure(image=cim)
+                except Exception:
+                    pass
+            self.after(0, apply)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _gd_subtitle(self, r):
+        cat = self._gd_cat[0]
+        parts = []
+        try:
+            if cat == "monsters":
+                if r.get("Level") is not None:
+                    parts.append(f"เลเวล {r['Level']}")
+                if r.get("Element"):
+                    parts.append("ธาตุ " + ELEMENT_TH.get(r["Element"], r["Element"]))
+                if r.get("IsBoss"):
+                    parts.append("👑 บอส")
+                elif not r.get("IsHostile"):
+                    parts.append("😊 ไม่ก้าวร้าว")
+            elif cat == "equipment":
+                if r.get("typeName") or r.get("Type"):
+                    parts.append(str(r.get("typeName") or r.get("Type")))
+                if r.get("Element") and r["Element"] != "None":
+                    parts.append("ธาตุ " + ELEMENT_TH.get(r["Element"], r["Element"]))
+            elif cat == "skills":
+                parts.append("ติดตัว (passive)" if r.get("isPassive") else "ใช้งาน (active)")
+                if r.get("MaxLv"):
+                    parts.append(f"เลเวลสูงสุด {r['MaxLv']}")
+            elif cat in ("cards", "gems"):
+                if r.get("IsBoss"):
+                    parts.append("👑 บอส")
+                if r.get("slot") or r.get("Affix"):
+                    parts.append(str(r.get("slot") or r.get("Affix")))
+            if not parts and r.get("Description"):
+                parts.append(str(r["Description"])[:56])
+        except Exception:
+            pass
+        return "   •   ".join(str(p) for p in parts)
+
+    def _gd_detail(self, r, kind):
+        win = ctk.CTkToplevel(self)
+        win.title(self._gd_name(r))
+        win.geometry("470x540")
+        win.attributes("-topmost", True)
+        win.lift()
+        body = ctk.CTkScrollableFrame(win)
+        body.pack(fill="both", expand=True, padx=10, pady=10)
+        icon = r.get("icon")
+        if icon and kind:
+            il = ctk.CTkLabel(body, text="")
+            il.pack(pady=(4, 6))
+            self._gd_lazy_icon(il, icon, kind, size=96)
+        ctk.CTkLabel(body, text=self._gd_name(r),
+                     font=ctk.CTkFont(size=18, weight="bold"),
+                     wraplength=420).pack()
+        if r.get("Description"):
+            ctk.CTkLabel(body, text=str(r["Description"]), wraplength=410,
+                         text_color="#cfcfcf", justify="left").pack(pady=(4, 8))
+        for th, val in self._gd_detail_fields(r):
+            rf = ctk.CTkFrame(body, fg_color="transparent")
+            rf.pack(fill="x", pady=1)
+            ctk.CTkLabel(rf, text=th, text_color=GRAY, width=100, anchor="nw",
+                         justify="left").pack(side="left", anchor="n")
+            ctk.CTkLabel(rf, text=val, anchor="w", justify="left",
+                         wraplength=310).pack(side="left", fill="x", expand=True)
+
+    def _gd_detail_fields(self, r):
+        """คืน list ของ (ป้ายไทย, ค่า) ที่อ่านง่ายสำหรับหน้ารายละเอียด"""
+        cat = self._gd_cat[0]
+        out = []
+
+        def add(label, val):
+            if val not in (None, "", [], {}):
+                out.append((label, str(val)))
+
+        try:
+            if cat == "monsters":
+                add("เลเวล", r.get("Level"))
+                el = r.get("Element")
+                add("ธาตุ", ELEMENT_TH.get(el, el) if el else None)
+                add("ประเภท", "👑 บอส" if r.get("IsBoss") else
+                    ("ก้าวร้าว (โจมตีก่อน)" if r.get("IsHostile") else "ไม่ก้าวร้าว"))
+                sk = r.get("skillList") or []
+                names = [s.get("DisplayName") or s.get("Id") for s in sk if isinstance(s, dict)]
+                add("สกิล", ", ".join(str(n) for n in names if n) if names else None)
+                drops = self._gd_drop_names(r.get("drops"))
+                add("ดรอปไอเทม", drops)
+            elif cat == "equipment":
+                add("ประเภท", r.get("typeName") or r.get("Type"))
+                el = r.get("Element")
+                add("ธาตุ", ELEMENT_TH.get(el, el) if el and el != "None" else None)
+                add("ค่าพลังหลัก", self._gd_stat_lines(r.get("statsPrimary")))
+                add("ค่าพลังรอง", self._gd_stat_lines(r.get("statsSecondary")))
+                if r.get("Slots"):
+                    add("ช่องเจ็ม", r.get("Slots"))
+                if r.get("Set"):
+                    add("เซ็ต", r.get("Set"))
+                add("ดรอปจาก", self._gd_drop_names(r.get("drops")))
+            elif cat == "skills":
+                add("ชนิด", "ติดตัว (passive)" if r.get("isPassive") else "ใช้งาน (active)")
+                add("เลเวลสูงสุด", r.get("MaxLv"))
+                el = r.get("Element")
+                add("ธาตุ", ELEMENT_TH.get(el, el) if el else None)
+                reqs = r.get("Requirements") or []
+                if reqs:
+                    add("เงื่อนไข", ", ".join(str(x) for x in reqs))
+            elif cat in ("cards", "gems"):
+                add("ช่อง", r.get("slot") or r.get("Affix"))
+                add("จากบอส", "ใช่" if r.get("IsBoss") else None)
+                st = r.get("statsTexts") or r.get("stats")
+                if isinstance(st, list) and st:
+                    add("ค่าพลัง", "\n".join(str(x) for x in st))
+                add("ดรอปจาก", self._gd_drop_names(r.get("drops")))
+            elif cat == "materials":
+                add("ดรอปจาก", self._gd_drop_names(r.get("drops")))
+            elif cat == "consumables":
+                add("ประเภท", r.get("Type"))
+                add("ใช้ซ้ำได้", "ใช่" if r.get("Reusable") else None)
+                add("ค่า", r.get("Value"))
+                add("ดรอปจาก", self._gd_drop_names(r.get("drops")))
+            elif cat == "artifacts":
+                sp = r.get("statsPerPiece") or r.get("statsFullSet")
+                if isinstance(sp, list) and sp:
+                    add("ค่าพลัง", "\n".join(str(x) for x in sp))
+                add("แผนที่", ", ".join(str(x) for x in (r.get("maps") or [])) or None)
+                add("ดรอปจาก", self._gd_drop_names(r.get("drops")))
+        except Exception:
+            pass
+        return out
+
+    @staticmethod
+    def _gd_stat_lines(stats):
+        """แปลง list ค่าพลัง (statsPrimary/Secondary) เป็นข้อความอ่านง่าย"""
+        if not isinstance(stats, list) or not stats:
+            return None
+        lines = []
+        for s in stats:
+            if isinstance(s, dict):
+                t = s.get("text") or s.get("label") or s.get("Name")
+                if t:
+                    lines.append(str(t))
+            elif s:
+                lines.append(str(s))
+        return "\n".join(lines) if lines else None
+
+    @staticmethod
+    def _gd_drop_names(drops, limit=12):
+        """ดึงชื่อจากลิสต์ดรอป (โครงสร้างต่างกันไปแต่ละหมวด) — คืนข้อความสั้นๆ"""
+        if not isinstance(drops, list) or not drops:
+            return None
+        names = []
+        for d in drops:
+            if isinstance(d, dict):
+                n = (d.get("DisplayName") or d.get("name") or d.get("GameId")
+                     or d.get("monster") or d.get("Slug"))
+                if isinstance(n, dict):
+                    n = n.get("DisplayName") or n.get("name")
+                if n:
+                    names.append(str(n))
+            elif d:
+                names.append(str(d))
+        names = names[:limit]
+        return ", ".join(names) if names else None
+
     def _build_hotkey_tab(self, tab):
         box = self._tab_box(tab)
 

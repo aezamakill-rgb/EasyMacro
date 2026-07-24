@@ -5,6 +5,7 @@ macro.json
 warp_macro.json
 channel_macro.json
 anchor.png
+gamedata_cache/
 build/
 dist/
 *.spec.bak
