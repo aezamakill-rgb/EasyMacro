@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.18.0"
+APP_VERSION = "1.18.1"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -1460,8 +1460,10 @@ class EasyMacroApp(ctk.CTk):
         self._apply_topmost()
         self._start_hotkey_listener()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-        # เช็คอัพเดทอัตโนมัติหลังเปิดโปรแกรม 3 วินาที (ทำเงียบๆ เบื้องหลัง)
-        self.after(3000, self._auto_check_update)
+        # เช็คอัพเดทอัตโนมัติหลังเปิดโปรแกรม 3 วินาที แล้วเช็คซ้ำเป็นระยะ (แจ้งเตือนไว)
+        self._notified_version = None            # เวอร์ชันที่เด้งแจ้งไปแล้ว (กันเด้งซ้ำ)
+        self._update_check_interval_ms = 30 * 60 * 1000   # เช็คซ้ำทุก 30 นาที
+        self.after(3000, self._schedule_update_check)
 
     # ---------------------------------------------------------------- UI ----
     def _build_ui(self):
@@ -5681,6 +5683,14 @@ class EasyMacroApp(ctk.CTk):
     def _auto_check_update(self):
         threading.Thread(target=self._check_update_worker, args=(False,), daemon=True).start()
 
+    def _schedule_update_check(self):
+        """เช็คอัพเดทเบื้องหลัง แล้วตั้งเวลาเช็คซ้ำเป็นระยะ — เจอเวอร์ชันใหม่แจ้งเตือนไว"""
+        self._auto_check_update()
+        try:
+            self.after(self._update_check_interval_ms, self._schedule_update_check)
+        except Exception:
+            pass
+
     def _check_update_worker(self, manual):
         try:
             info = fetch_update_info()
@@ -5690,22 +5700,31 @@ class EasyMacroApp(ctk.CTk):
 
     def _check_update_done(self, info, manual):
         self.update_btn.configure(state="normal")
-        self.header_upd_btn.configure(state="normal", text=f"🔄 v{APP_VERSION}")
         if info == "error":
             # เช็คอัตโนมัติแล้วเน็ตมีปัญหา — เงียบไว้ ไม่ต้องกวนผู้ใช้
+            self.header_upd_btn.configure(state="normal", text=f"🔄 v{APP_VERSION}")
             if manual:
                 self.update_status.configure(text="⚠️ เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง",
                                              text_color=ORANGE)
                 self._set_status("เช็คอัพเดทไม่สำเร็จ — เน็ตมีปัญหา ลองใหม่อีกที", ORANGE)
             return
         if info is None:
+            self.header_upd_btn.configure(state="normal", text=f"🔄 v{APP_VERSION}",
+                                          fg_color="#333333", hover_color="#444444")
             if manual:
                 self.update_status.configure(text="✅ เป็นเวอร์ชันล่าสุดแล้ว", text_color=GREEN)
                 self._set_status(f"เป็นเวอร์ชันล่าสุดแล้ว (v{APP_VERSION})", GREEN)
             return
-        self.update_status.configure(text=f"🆕 มีเวอร์ชันใหม่ v{info['version']}",
-                                     text_color=ORANGE)
-        self._show_update_dialog(info)
+        # เจอเวอร์ชันใหม่ — ไฮไลต์ปุ่มบนหัวให้เห็นชัด (คงไว้จนกดอัพเดท)
+        ver = info.get("version", "?")
+        self.header_upd_btn.configure(state="normal", text=f"🆕 อัพเดท v{ver}!",
+                                      fg_color=ORANGE, hover_color="#d18f2a")
+        self.update_status.configure(text=f"🆕 มีเวอร์ชันใหม่ v{ver}", text_color=ORANGE)
+        self._set_status(f"🆕 มีเวอร์ชันใหม่ v{ver} — กดปุ่มอัพเดทมุมขวาบน", ORANGE)
+        # เด้งกล่องแจ้งเตือนครั้งเดียวต่อเวอร์ชัน (เช็คซ้ำทุก 30 นาทีจะไม่เด้งกวน)
+        if self._notified_version != ver:
+            self._notified_version = ver
+            self._show_update_dialog(info)
 
     def _show_update_dialog(self, info):
         if getattr(self, "_update_win", None) and self._update_win.winfo_exists():
