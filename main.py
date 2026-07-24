@@ -68,7 +68,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.17.1"
+APP_VERSION = "1.17.2"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -2065,6 +2065,18 @@ class EasyMacroApp(ctk.CTk):
         self.reach_px.pack(side="left")
         ctk.CTkLabel(r3, text="px").pack(side="left", padx=4)
 
+        r_leash = ctk.CTkFrame(box)
+        r_leash.pack(fill="x", pady=4)
+        self.leash_on = ctk.CTkSwitch(
+            r_leash, text="📍 ปักหลักจุดเริ่ม — หามอนในรัศมี", font=ctk.CTkFont(size=14),
+            command=self._save_config)
+        self.leash_on.pack(side="left", padx=(12, 4), pady=6)
+        self.leash_r = ctk.CTkEntry(r_leash, width=52, justify="center")
+        self.leash_r.insert(0, "70")
+        self.leash_r.pack(side="left")
+        ctk.CTkLabel(r_leash, text="px รอบจุดยืน แล้วกลับจุดเดิม (ไม่ไล่มอนไกล/หลังกำแพง)"
+                     ).pack(side="left", padx=4)
+
         r_aoe = ctk.CTkFrame(box)
         r_aoe.pack(fill="x", pady=4)
         self.aoe_group = ctk.CTkSwitch(
@@ -2563,6 +2575,7 @@ class EasyMacroApp(ctk.CTk):
                    "aim_mode": self.skill_mode.get().startswith("เล็งตัว"),
                    "aoe_group": bool(self.aoe_group.get()),
                    "avoid_boss": bool(self.avoid_boss.get()),
+                   "leash_r": self._leash_r_val(),
                    "flee_hp": self._flee_hp_val(),
                    "rebuff": bool(self.rebuff_on.get()),
                    "max_mins": self._farm_max_mins_val(),
@@ -2981,6 +2994,7 @@ class EasyMacroApp(ctk.CTk):
         roam_t = 0.0
         death_next = 0.0   # เวลาถัดไปที่จะสแกนหาปุ่มเกิดใหม่ (ตรวจตายในโหมดฟาร์ม)
         death_times = []   # เวลาที่ตายล่าสุด — กันลูปตายซ้ำถี่ไม่จบ
+        leash_home = None  # โหมดปักหลัก: ตำแหน่งจุดเริ่มบนแผนที่ (เดินหามอนรอบนี้ แล้วกลับ)
         farm_start = time.time()   # สถิติ: เวลาเริ่มฟาร์ม / นับตี / นับตาย
         stat_kills = 0
         stat_deaths = 0
@@ -3152,6 +3166,29 @@ class EasyMacroApp(ctk.CTk):
                     dots = [d for d in dots
                             if all((d[0] - b[0]) ** 2 + (d[1] - b[1]) ** 2 > 12 ** 2
                                    for b in blacklist)]
+                # โหมดปักหลัก: ยืนจุดเริ่ม เดินหามอนแค่รอบๆ ในรัศมี แล้วกลับจุดเดิม
+                # (ไม่ไล่มอนไกล/หลังกำแพง — แก้ปัญหาเดินติดขอบ)
+                if cfg["leash_r"]:
+                    if leash_home is None and pdot:
+                        leash_home = pdot        # มาร์คจุดเริ่มครั้งแรกที่เห็นตัวเรา
+                    if leash_home is not None:
+                        hdx, hdy = leash_home[0] - pc[0], leash_home[1] - pc[1]
+                        hdist = (hdx * hdx + hdy * hdy) ** 0.5
+                        if hdist > cfg["leash_r"]:
+                            # ห่างจุดเริ่มเกินรัศมี → เดินกลับจุดเริ่มก่อน (ไม่สนใจมอน)
+                            dirs = farm_direction(hdx, hdy, 3.0)
+                            want = (walk_keys_from_cal(cfg["cal"], dirs) if cfg["cal"]
+                                    else dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"]))
+                            hold_keys(want)
+                            self._set_aim_status(
+                                f"↩️ กลับจุดยืน (ห่าง {hdist:.0f}px) — ปักหลักไม่ไล่มอนไกล", ORANGE)
+                            idle_t = roam_dir = roam_gray = roam_pc = None
+                            self._sleep_unless_stopped(self.aim_running, 0.12)
+                            continue
+                        # เลือกตีเฉพาะมอนที่อยู่ในรัศมีรอบจุดเริ่ม (ตัวไกล/หลังกำแพง ไม่ไล่)
+                        dots = [d for d in dots
+                                if (d[0] - leash_home[0]) ** 2
+                                + (d[1] - leash_home[1]) ** 2 <= cfg["leash_r"] ** 2]
                 # เว้นจุดฟ้าใกล้ตัวเรา (กันจับ 'ไอคอนตัวเราสีฟ้าตอนเข้าปาร์ตี้' เป็นวาร์ปแล้วเลี่ยงตัวเอง)
                 portals = [(x - pc[0], y - pc[1])
                            for x, y, _a in find_blue_dots(scan)
@@ -3884,6 +3921,14 @@ class EasyMacroApp(ctk.CTk):
             return min(90, max(5, int(self.flee_hp_pct.get())))
         except ValueError:
             return 30
+
+    def _leash_r_val(self):
+        if not self.leash_on.get():
+            return 0
+        try:
+            return max(20, int(self.leash_r.get()))
+        except ValueError:
+            return 70
 
     def _farm_max_mins_val(self):
         try:
@@ -5348,6 +5393,7 @@ start "" "{exe_name}"
                                (self.point_reach, "point_reach"),
                                (self.revive_walk_secs, "revive_walk_secs"),
                                (self.flee_hp_pct, "flee_hp_pct"),
+                               (self.leash_r, "leash_r"),
                                (self.farm_max_mins, "farm_max_mins"),
                                (self.notify_url, "notify_url"),
                                (self.channel_secs, "channel_secs")):
@@ -5393,6 +5439,8 @@ start "" "{exe_name}"
                     text=f"✅ จุดฟาร์มที่บันทึกไว้ ({rh[0]:.0f},{rh[1]:.0f})", text_color=GREEN)
             if cfg.get("aoe_group"):
                 self.aoe_group.select()
+            if cfg.get("leash_on"):
+                self.leash_on.select()
             if cfg.get("avoid_boss"):
                 self.avoid_boss.select()
             if cfg.get("flee_hp_on"):
@@ -5485,6 +5533,8 @@ start "" "{exe_name}"
             "aim_cal": self._aim_cal,
             "skill_mode": self.skill_mode.get(),
             "aoe_group": bool(self.aoe_group.get()),
+            "leash_on": bool(self.leash_on.get()),
+            "leash_r": self.leash_r.get(),
             "avoid_boss": bool(self.avoid_boss.get()),
             "flee_hp_on": bool(self.flee_hp_on.get()),
             "flee_hp_pct": self.flee_hp_pct.get(),
