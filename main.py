@@ -68,7 +68,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.17.2"
+APP_VERSION = "1.17.3"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
 # ปล่อยอัพเดทโดยอัปโหลดไฟล์ทับผ่าน "จัดการเวอร์ชัน" เท่านั้น ลิงก์จะได้ไม่เปลี่ยน
 UPDATE_URL = "https://drive.google.com/uc?export=download&id=1ufTtQRDRFqSmWl7GjsebN01gcwCQSCDn"
@@ -5362,7 +5362,10 @@ cd /d "%~dp0"
 timeout /t 1 /nobreak >nul
 tasklist /fi "PID eq {pid}" 2>nul | find "{pid}" >nul
 if not errorlevel 1 goto wait
+taskkill /f /im "{exe_name}" >nul 2>nul
+timeout /t 3 /nobreak >nul
 move /y "{new_name}" "{exe_name}" >nul
+timeout /t 2 /nobreak >nul
 start "" "{exe_name}"
 (goto) 2>nul & del "%~f0"
 """)
@@ -5582,6 +5585,13 @@ start "" "{exe_name}"
 
 
 if __name__ == "__main__":
+    # ปิดกล่อง error ของ Windows เวลา process ลูกโหลด DLL ไม่ทัน (PyInstaller แตกไฟล์
+    # ชั่วคราว _MEIxxxx ตอนอัพเดท/relaunch แล้วชนกันชั่วขณะ) — ลูกที่ spawn ต่อจะสืบทอด
+    # error mode นี้ ไม่เด้ง popup 'Failed to load Python DLL' กวนใจ (อัพเดทยังสำเร็จปกติ)
+    try:
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)  # SEM_FAILCRITICALERRORS|NOGPFAULT
+    except Exception:
+        pass
     if "--selftest" in sys.argv:
         # โหมดเช็คตัวเอง — ตัวอัพเดทเรียกทดสอบไฟล์ใหม่ก่อนสลับทับ: บูตมาถึงบรรทัดนี้ได้
         # แปลว่าไลบรารีทุกตัวโหลดผ่านบนเครื่องนี้จริง (import ทั้งหมดอยู่หัวไฟล์)
