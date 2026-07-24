@@ -54,6 +54,7 @@ class WorldModelAgent(BaseAgent):
         self._scr_cand = None        # ค่า screen ใหม่ที่รอยืนยัน (debounce กันจอกระพริบ)
         self._scr_cand_n = 0
         self._respawn_xy = None
+        self._win_center = None      # จุดกลางหน้าต่างเกม (พิกัดจอ) จาก perception
         self._hp = None
         self._mp = None
         self._dots = []
@@ -139,6 +140,9 @@ class WorldModelAgent(BaseAgent):
     def _on_screen(self, d):
         scr = d.get("screen") or "unknown"
         self._respawn_xy = d.get("respawn_xy")
+        wc = d.get("win_center")
+        if wc is not None:
+            self._win_center = list(wc)   # จุดกลางหน้าต่างเกม (พิกัดจอ) ไว้ฉายคลิกตีมอน
         if scr == self._screen:      # ค่าเดิม — ล้างตัวรอยืนยัน
             self._scr_cand, self._scr_cand_n = None, 0
             return
@@ -232,6 +236,7 @@ class WorldModelAgent(BaseAgent):
             boss_dir=([self._boss[0] - cx, self._boss[1] - cy]
                       if self._boss is not None else None),
             respawn_xy=list(self._respawn_xy) if self._respawn_xy is not None else None,
+            win_center=list(self._win_center) if self._win_center is not None else None,
             deaths=self._deaths,
             session_sec=(now - self._sess_start) if (sess and self._sess_start) else 0.0,
         )

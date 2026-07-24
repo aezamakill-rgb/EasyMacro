@@ -17,6 +17,7 @@ from .config import APP_DIR
 
 REAFFIRM_SEC = 3.0       # ยืนยัน goal เดิมซ้ำทุกกี่วินาที
 FLEE_EXIT_MARGIN = 10.0  # ออกจาก FLEE เมื่อ hp ฟื้นถึงเกณฑ์+margin (%) — กัน FLEE↔FARM รัว
+BOSS_FLEE_MAX = 8.0      # หนีบอสนานสุด (วิ) ถ้าสลัดไม่หลุด+เลือดดี = ยอมรับ กลับไปฟาร์ม
 
 
 class PlanningAgent(BaseAgent):
@@ -31,6 +32,8 @@ class PlanningAgent(BaseAgent):
         self.last_pub = 0.0    # monotonic ตอนประกาศครั้งล่าสุด
         self.roadmap = None    # โรดแมป band ต่อเลเวล (อนาคต)
         self._fleeing = False  # ธง hysteresis: กำลังอยู่ในโหมดหนี
+        self._boss_fleeing = False   # กำลังหนีบอสอยู่ (จับเวลากันหนีค้าง)
+        self._boss_flee_since = 0.0
 
     # ---- เริ่มงาน ----
     def on_start(self):
@@ -86,13 +89,23 @@ class PlanningAgent(BaseAgent):
         if self._fleeing:
             hp_txt = f"{hp * 100:.0f}%" if hp is not None else "ไม่ทราบ"
             return M.GOAL_FLEE, f"hp {hp_txt} (หนีที่ <{flee:.0f}% ออกที่ >={flee + FLEE_EXIT_MARGIN:.0f}%)", {}
-        # หนีบอส: เจอกระโหลกบอสในระยะใกล้ = ถอยห่าง (ไอดีเทสเลเวลน้อยสู้บอสไม่ไหว)
+        # หนีบอสแบบมีจังหวะ: ถอยห่างแป๊บนึง ถ้าสลัดไม่หลุด (บอสอยู่กับที่/เดินตาม) และเลือดยังดี
+        # -> ยอมรับบอสนี้ กลับไปฟาร์มต่อ (กันหนีค้างตลอดจนฟาร์มไม่ได้ — เลือดต่ำจริงมี hp-flee รับ)
         if self.ctx.config.get("avoid_boss", True):
             bd = st.get("boss_dir")
-            if bd is not None:
-                bdist = math.hypot(bd[0], bd[1])
-                if bdist < float(self.ctx.config.get("boss_avoid_r", 120.0)):
+            near = bd is not None and math.hypot(bd[0], bd[1]) < float(
+                self.ctx.config.get("boss_avoid_r", 120.0))
+            if near:
+                now = time.monotonic()
+                if not self._boss_fleeing:
+                    self._boss_fleeing = True
+                    self._boss_flee_since = now
+                if now - self._boss_flee_since < BOSS_FLEE_MAX:
+                    bdist = math.hypot(bd[0], bd[1])
                     return M.GOAL_FLEE, f"เจอบอสใกล้ ({bdist:.0f}px) — ถอยห่าง", {"boss": True}
+                # ถอยครบเวลาแล้วยังเจอบอส = ยอมรับ กลับไปฟาร์ม (fall through)
+            else:
+                self._boss_fleeing = False
         # ปั้นตัวละคร (Progression): ต้องเดินทาง = TRAVEL ก่อน, ตัน = พักบอท (หลัง flee, ก่อน FARM)
         # ลำดับสำคัญ: เช็ค need_travel ก่อน capped — ไม่งั้น band สุดท้ายที่ต้องวาร์ป (แต่เลเวลถึง cap
         # แล้ว capped=True) จะโดน IDLE ดักไว้ตั้งแต่ยังไม่ได้เดินทางไปแมพ band นั้นเลย

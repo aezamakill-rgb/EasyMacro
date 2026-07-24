@@ -240,6 +240,15 @@ class PerceptionAgent(BaseAgent):
     # ---------------- จอตาย / สถานะจอ ----------------
     def _check_screen(self, em, minimap_ok):
         screen, respawn = "unknown", None
+        win_center = None
+        try:   # จุดกลางหน้าต่างเกม (พิกัดจอ) — ใช้ฉายตำแหน่งมอนบนมินิแมพ -> คลิกตีมอน
+            hwnd = self._get_hwnd(em)
+            if hwnd is not None:
+                c = em.window_center(hwnd)
+                if c:
+                    win_center = [int(c[0]), int(c[1])]
+        except Exception:
+            win_center = None
         try:
             shot, org = self._grab_game_client(em, self._get_hwnd(em))
             if shot is not None:
@@ -262,7 +271,8 @@ class PerceptionAgent(BaseAgent):
                     screen = "in_game"
         except Exception:
             screen = "in_game" if minimap_ok else "unknown"
-        self.publish(M.T_PERC_SCREEN, screen=screen, respawn_xy=respawn)
+        self.publish(M.T_PERC_SCREEN, screen=screen, respawn_xy=respawn,
+                     win_center=win_center)
 
     def _grab_game_client(self, em, hwnd):
         """แคปพื้นที่หน้าต่างเกมเต็ม client -> (ภาพ BGR, (ox,oy)) หรือ (None, None)

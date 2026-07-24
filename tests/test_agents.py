@@ -47,7 +47,7 @@ def make_world_state(**over):
         "monsters": [], "monster_count": 0,
         "cluster": None, "cluster_size": 0, "cluster_dir": None,
         "boss": None, "boss_dir": None,
-        "respawn_xy": None, "deaths": 0, "session_sec": 1.0,
+        "respawn_xy": None, "win_center": None, "deaths": 0, "session_sec": 1.0,
     }
     st.update(over)
     return st
@@ -1199,6 +1199,49 @@ class TestLevelOCR(unittest.TestCase):
         lvl2, conf2 = self._call(read_level, block, d, glyphs)
         self.assertIsNone(lvl2,
                           f"ภาพไม่เหมือนเลข (conf<0.6) ต้องคืน level=None (ได้ {lvl2}, conf={conf2:.2f})")
+
+
+class TestCombatClick(AgentCase):
+    """โหมดตีธรรมดา: คลิกซ้ายใส่มอนใกล้สุด (ฉาย aim_cal + win_center)"""
+
+    def test_click_projection(self):
+        CombatAgent = _load("agents.combat", "CombatAgent")
+        cal = {"m00": 3.0, "m01": 0.0, "m10": 0.0, "m11": 3.0}   # ระบุ identity*3 คำนวณง่าย
+        self.ctx.config.update({"attack_click": True, "aim_cal": cal,
+                                "engage_range": 45, "attack_keys": ["1"],
+                                "attack_gap": 0.05})
+        self.ctx.session_on.set()
+        sub = self.bus.subscribe(M.T_EXEC_CMD)
+        self.spawn(CombatAgent(self.ctx))
+        self.bus.publish(M.T_TASK_ASSIGN, {"agent": "combat", "task": "engage",
+                                           "task_id": 1}, source="TaskAgent")
+        ev = self.pump_until(
+            lambda: self.bus.publish(M.T_WORLD_STATE, make_world_state(
+                screen="in_game", minimap_center=[160, 160], monsters=[[170, 150]],
+                cluster_dir=[10, -10], cluster_size=1, win_center=[1000, 700]),
+                source="WorldModelAgent"),
+            sub, lambda e: e.data.get("cmd") == M.CMD_CLICK)
+        self.assertIsNotNone(ev, "attack_click เปิดแล้วไม่ยิง CMD_CLICK")
+        # x = 1000 + 3*10 + 0*(-10) = 1030 ; y = 700 + 0*10 + 3*(-10) = 670
+        self.assertEqual((ev.data["x"], ev.data["y"]), (1030, 670), "ฉายพิกัดคลิกผิด")
+
+    def test_click_off_by_default(self):
+        CombatAgent = _load("agents.combat", "CombatAgent")
+        self.ctx.config.update({"aim_cal": {"m00": 3, "m01": 0, "m10": 0, "m11": 3},
+                                "attack_keys": ["1"], "attack_gap": 0.05})
+        self.ctx.session_on.set()
+        sub = self.bus.subscribe(M.T_EXEC_CMD)
+        self.spawn(CombatAgent(self.ctx))
+        self.bus.publish(M.T_TASK_ASSIGN, {"agent": "combat", "task": "engage",
+                                           "task_id": 1}, source="TaskAgent")
+        for _ in range(6):
+            self.bus.publish(M.T_WORLD_STATE, make_world_state(
+                screen="in_game", minimap_center=[160, 160], monsters=[[170, 150]],
+                cluster_dir=[10, -10], cluster_size=1, win_center=[1000, 700]),
+                source="WorldModelAgent")
+            time.sleep(0.1)
+        clicks = [1 for _ in range(200) if (lambda e: e and e.data.get("cmd") == M.CMD_CLICK)(sub.get(0))]
+        self.assertEqual(len(clicks), 0, "attack_click ปิดอยู่แต่ยังคลิก")
 
 
 if __name__ == "__main__":

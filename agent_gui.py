@@ -79,10 +79,14 @@ class AgentGUI(ctk.CTk):
         # ---- เครื่องมือ ----
         tools = ctk.CTkFrame(self, fg_color="transparent")
         tools.pack(fill="x", padx=12, pady=(0, 2))
-        ctk.CTkButton(tools, text="🎚 สอนอ่านเลเวล (สำหรับไล่เลเวลอัตโนมัติ)", height=30,
+        ctk.CTkButton(tools, text="🎚 สอนอ่านเลเวล", height=30,
                       fg_color="#444444", hover_color="#555555",
                       font=ctk.CTkFont(size=12),
                       command=self._open_calibrator).pack(side="left")
+        self.click_var = tk.BooleanVar(value=self._read_cfg_flag("attack_click"))
+        ctk.CTkCheckBox(tools, text="👊 ตีธรรมดา (คลิกมอน)", variable=self.click_var,
+                        font=ctk.CTkFont(size=12), checkbox_width=20, checkbox_height=20,
+                        command=self._toggle_attack_click).pack(side="left", padx=14)
 
         # ---- แผงสถานะ ----
         panel = ctk.CTkFrame(self)
@@ -169,6 +173,38 @@ class AgentGUI(ctk.CTk):
         self.btn_live.configure(state="normal")
         self.btn_stop.configure(state="disabled", text="⏹ หยุด")
         self._log("หยุดเรียบร้อย — ปุ่มถูกปล่อยครบ")
+
+    def _agents_cfg_path(self):
+        return os.path.join(ROOT, "agents_config.json")
+
+    def _read_cfg_flag(self, key, default=False):
+        try:
+            import json
+            with open(self._agents_cfg_path(), encoding="utf-8") as f:
+                return bool(json.load(f).get(key, default))
+        except Exception:
+            return default
+
+    def _toggle_attack_click(self):
+        """เปิด/ปิด 'ตีธรรมดา' — เขียนลง agents_config.json (มีผลรอบเริ่มถัดไป)"""
+        try:
+            import json
+            p = self._agents_cfg_path()
+            try:
+                with open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+                    if not isinstance(d, dict):
+                        d = {}
+            except Exception:
+                d = {}
+            d["attack_click"] = bool(self.click_var.get())
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=2)
+            on = d["attack_click"]
+            self._log(("เปิด" if on else "ปิด") + " โหมดตีธรรมดา (คลิกมอน)" +
+                      ("" if self.system is None else " — มีผลรอบเริ่มถัดไป (กดหยุดแล้วเริ่มใหม่)"))
+        except Exception as e:
+            messagebox.showerror("บันทึกไม่ได้", str(e))
 
     def _open_calibrator(self):
         """เปิดเครื่องมือสอนอ่านเลเวลเป็นโปรเซสแยก (มี CTk root ของตัวเอง)"""

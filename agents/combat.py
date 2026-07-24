@@ -11,6 +11,22 @@ from . import messages as M
 from .base import BaseAgent
 
 
+def _cal_ok(cal):
+    """เมทริกซ์จูน aim_cal ใช้ได้ไหม (มีครบ 4 ค่า + ขนาดสมเหตุผล + ไม่เสื่อม)"""
+    if not isinstance(cal, dict):
+        return False
+    try:
+        exx, exy, eyx, eyy = cal["m00"], cal["m01"], cal["m10"], cal["m11"]
+    except (KeyError, TypeError):
+        return False
+    mx = math.hypot(exx, exy)
+    my = math.hypot(eyx, eyy)
+    if not (1.0 <= mx <= 60 and 1.0 <= my <= 60):
+        return False
+    dot = abs((exx / mx) * (eyx / my) + (exy / mx) * (eyy / my))
+    return dot <= 0.6
+
+
 class CombatAgent(BaseAgent):
     TICK = 0.15
     SUBSCRIPTIONS = (M.T_TASK_ASSIGN, M.T_WORLD_STATE)
@@ -19,6 +35,7 @@ class CombatAgent(BaseAgent):
         self._mode = "hold"        # "engage" | "hold" — เริ่มเงียบไว้ก่อน
         self._state = None         # world.state ล่าสุด
         self._last_tap = 0.0       # เวลากดสกิลล่าสุด (monotonic)
+        self._last_click = 0.0     # เวลาคลิกตีมอนล่าสุด (monotonic)
         self._rr = 0               # ตัวนับวงรอบสกิล (round-robin)
         self._prev_cluster = None  # cluster_size ของ engage tick ก่อนหน้า (ไว้นับคิลโดยประมาณ)
 
@@ -45,8 +62,50 @@ class CombatAgent(BaseAgent):
             return
         self._count_kills(st)
         self._tap_next(st)
+        self._click_target(st)     # เล็ง+คลิกตีมอน (ถ้าเปิด attack_click)
 
     # ---------------- helper ----------------
+    def _nearest_offset(self, st):
+        """offset (dx,dy) ของมอนใกล้สุดจากกลางมินิแมพ — คลิกเล็งไปตัวที่ใกล้จริง
+        (cluster_dir คือ centroid กลุ่ม อาจไม่ใช่ตัวที่กัดเราอยู่)"""
+        best, bd = None, None
+        cen = st.get("minimap_center")
+        for m in st.get("monsters") or []:
+            if not cen:
+                break
+            dd = math.hypot(m[0] - cen[0], m[1] - cen[1])
+            if bd is None or dd < bd:
+                best, bd = (m[0] - cen[0], m[1] - cen[1]), dd
+        if best is None:
+            cd = st.get("cluster_dir")   # ไม่มีรายตัว ใช้ทิศกลุ่มแทน
+            if cd and (cd[0] or cd[1]):
+                best = (cd[0], cd[1])
+        return best
+
+    def _click_target(self, st):
+        """ฉายตำแหน่งมอนบนมินิแมพ -> พิกัดจอ แล้วคลิกซ้ายตีมอน (โหมด 'ตีธรรมดา')
+        จอ = กลางหน้าต่างเกม + M·(offset มินิแมพจากกลาง)   (M = aim_cal)
+        เปิดด้วย config attack_click; ต้องมี aim_cal ที่ใช้ได้ + จุดกลางหน้าต่าง"""
+        cfg = self.ctx.config
+        if not cfg.get("attack_click"):
+            return
+        cal = cfg.get("aim_cal")
+        wc = st.get("win_center")
+        if not _cal_ok(cal) or not wc:
+            return
+        off = self._nearest_offset(st)
+        if off is None:
+            return
+        now = time.monotonic()
+        if now - self._last_click < float(cfg.get("attack_gap", 0.35)):
+            return
+        self._last_click = now
+        dx, dy = off
+        sx = wc[0] + cal["m00"] * dx + cal["m01"] * dy
+        sy = wc[1] + cal["m10"] * dx + cal["m11"] * dy
+        self.publish(M.T_EXEC_CMD, cmd=M.CMD_CLICK,
+                     x=int(round(sx)), y=int(round(sy)), button="left")
+
     def _nearest_dist(self, st):
         """ระยะมอนใกล้สุด (px มินิแมพ) — รวมทั้ง |cluster_dir| และมอนเดี่ยวใกล้สุด เอาค่าน้อยสุด
         (centroid อย่างเดียวพลาดมอนที่กัดตัวเราอยู่แต่อยู่นอกกลุ่ม)"""
