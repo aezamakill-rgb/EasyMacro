@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.19.4"
+APP_VERSION = "1.20.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -934,6 +934,35 @@ def mask_ui_icons(minimap_bgr, pad=10, min_area=100):
         out[max(0, y - pad):min(h, y + bh + pad),
             max(0, x - pad):min(w, x + bw + pad)] = 0
     return out
+
+
+def target_hpbar_region(sw, sh):
+    """กรอบค้นหลอดเลือดมอนเป้าหมาย (แถบแดงกลางบนสุด) จากขนาดจอ — สัมพัทธ์ ใช้ได้ทุกความละเอียด
+    วัดจากเกมจริง: หลอดอยู่ y ~5-10% ของจอ, กลางแนวนอน ±18%"""
+    xc = sw // 2
+    xr = int(sw * 0.18)
+    return (xc - xr, int(sh * 0.045), xc + xr, int(sh * 0.105))
+
+
+def find_target_hpbar_width(screen_bgr, region):
+    """ความกว้างแถบแดงยาวสุดในกรอบ (px) — หลอดเลือด 'มอนเป้าหมาย' บนสุดกลางจอ
+    0/น้อย = ไม่ได้เล็งโดนมอน. ใช้ยืนยันเล็งแม่น + จับคิล (แดงยาว -> หาย = มอนตาย)
+
+    วัดจากเกมจริง (SpiritVale): ชี้/ตีโดนมอน หลอดแดงยาวโผล่กลางบน
+    จำกัดเฉพาะแถบบนสุด กันเอฟเฟกต์สกิลไฟสีแดงกลางจอ (อยู่ล่างกว่า) มากวน
+    """
+    import numpy as np
+    x1, y1, x2, y2 = region
+    reg = screen_bgr[max(0, y1):y2, max(0, x1):x2]
+    if reg.size == 0:
+        return 0
+    b = reg[:, :, 0].astype(int)
+    g = reg[:, :, 1].astype(int)
+    r = reg[:, :, 2].astype(int)
+    red = (r > 150) & (r - g > 60) & (r - b > 60)
+    if red.size == 0:
+        return 0
+    return int(red.sum(axis=1).max())   # แถวแดงยาวสุด = ความกว้างหลอด
 
 
 def find_map_icon(screen_bgr, min_area=250, max_area=800):
@@ -3426,6 +3455,8 @@ class EasyMacroApp(ctk.CTk):
         tuner = FarmTuner(cfg.get("leash_r", 70))   # ปรับพารามิเตอร์เอง + เขียน log
         boss_trk = BossTracker()   # ยืนยันบอสจริง กันควัน/เอฟเฟกต์ขาวหลอกให้หนีเปล่า
         portal_trk = PortalTracker()   # ยืนยันจุดวาร์ปจริง กันเอฟเฟกต์สกิลฟ้าหลอกให้หนีรัวๆ
+        # กรอบหลอดเลือด 'มอนเป้าหมาย' (แถบแดงกลางบนจอ) — ยืนยันว่าเล็งโดนมอนจริง
+        hpbar_reg = target_hpbar_region(self.winfo_screenwidth(), self.winfo_screenheight())
 
         def unstick(cur_keys):
             """ติดสิ่งกีดขวาง: ถอยนิด + 'เลียบกำแพง' (เดินตั้งฉากทิศที่จะไป) ให้อ้อมสิ่งกีดขวาง
@@ -3731,7 +3762,17 @@ class EasyMacroApp(ctk.CTk):
                         self._set_aim_status("🙅 มอนตัวนี้ตีไม่เข้า/ไปไม่ถึง — ข้ามไปหาตัวอื่น",
                                              ORANGE)
                         continue
-                    self._set_aim_status(f"⚔️ ถึงมอนแล้ว — กำลังตี ({len(dots)} ตัวรอบตัว)", GREEN)
+                    # อ่านหลอดเลือดมอนเป้าหมาย (กลางบนจอ) — ยืนยันว่าเล็งโดนมอนจริง
+                    hp_w = 0
+                    try:
+                        himg = grab_bgr(hpbar_reg)
+                        hp_w = find_target_hpbar_width(
+                            himg, (0, 0, himg.shape[1], himg.shape[0]))
+                    except Exception:
+                        hp_w = 0
+                    hit = "✅ เลือดมอนขึ้น (เล็งโดน)" if hp_w > 80 else "(ยังไม่เห็นหลอด)"
+                    self._set_aim_status(
+                        f"⚔️ ถึงมอนแล้ว — กำลังตี {hit} ({len(dots)} ตัวรอบตัว)", GREEN)
                     self._farm_attack(cfg)
                     stat_kills += 1
                     tuner.record("kill")
