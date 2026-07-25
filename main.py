@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.19.3"
+APP_VERSION = "1.19.4"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -754,6 +754,42 @@ class BossTracker:
         else:
             self._ref, self._area, self._n = (x, y), area, 1   # เริ่มนับใหม่ (ควันรีเซ็ตตลอด)
         return self._ref if self._n >= self.need else None
+
+
+class PortalTracker:
+    """ยืนยัน 'จุดวาร์ปจริง' ด้วยความต่อเนื่อง — กันเอฟเฟกต์สกิลสีฟ้าบนมินิแมพที่โผล่ๆ หายๆ
+
+    เจอจากเกมจริง (nightgarden 2026-07-25): สกิลสาย Wizard ทำจุดฟ้าบนมินิแมพ
+    find_blue_dots จับผิดเป็นจุดวาร์ป -> บอทถอยหนีรัวๆ ('ใกล้จุดวาร์ป')
+    จุดวาร์ปจริงเป็นมาร์คถาวรอยู่ทุกเฟรม (เลื่อนตามตอนเดิน) ส่วนเอฟเฟกต์สกิลกระพริบ/โผล่แวบ
+    ยืนยันจุดที่เห็นต่อเนื่องครบ need เฟรมว่าเป็นวาร์ปจริง — เอฟเฟกต์แวบเดียวจะถูกกรองทิ้ง
+    """
+
+    def __init__(self, need=4, tol=18.0, ttl=0.8):
+        self.need = need     # เห็นต่อเนื่องกี่เฟรมถึงยืนยันว่าเป็นวาร์ป
+        self.tol = tol       # จับคู่จุดข้ามเฟรม (px) — เผื่อวาร์ปเลื่อนตอนเดิน
+        self.ttl = ttl       # หายเกินกี่วิ = ลบ track
+        self._tracks = []    # [{"pos","area","n","last"}]
+
+    def update(self, dots, now):
+        """dots = [(x,y,area),...] (พิกัดในกรอบ) -> [(x,y,area),...] เฉพาะที่ยืนยันแล้ว"""
+        for tr in self._tracks:
+            tr["m"] = False
+        for x, y, a in dots:
+            best, bd = None, None
+            for tr in self._tracks:
+                if tr["m"]:
+                    continue
+                d = (x - tr["pos"][0]) ** 2 + (y - tr["pos"][1]) ** 2
+                if d <= self.tol * self.tol and (bd is None or d < bd):
+                    best, bd = tr, d
+            if best is not None:
+                best.update(pos=(x, y), area=a, n=best["n"] + 1, last=now, m=True)
+            else:
+                self._tracks.append({"pos": (x, y), "area": a, "n": 1, "last": now, "m": True})
+        self._tracks = [t for t in self._tracks if now - t["last"] <= self.ttl]
+        return [(t["pos"][0], t["pos"][1], t["area"])
+                for t in self._tracks if t["n"] >= self.need]
 
 
 def find_blue_dots(minimap_bgr, min_area=2, max_area=100, center_ignore=0):
@@ -3389,6 +3425,7 @@ class EasyMacroApp(ctk.CTk):
         wall_side = [None]   # ทิศที่เลียบกำแพงล่าสุด — ติดซ้ำให้สลับอีกฝั่ง
         tuner = FarmTuner(cfg.get("leash_r", 70))   # ปรับพารามิเตอร์เอง + เขียน log
         boss_trk = BossTracker()   # ยืนยันบอสจริง กันควัน/เอฟเฟกต์ขาวหลอกให้หนีเปล่า
+        portal_trk = PortalTracker()   # ยืนยันจุดวาร์ปจริง กันเอฟเฟกต์สกิลฟ้าหลอกให้หนีรัวๆ
 
         def unstick(cur_keys):
             """ติดสิ่งกีดขวาง: ถอยนิด + 'เลียบกำแพง' (เดินตั้งฉากทิศที่จะไป) ให้อ้อมสิ่งกีดขวาง
@@ -3580,8 +3617,9 @@ class EasyMacroApp(ctk.CTk):
                                 if (d[0] - leash_home[0]) ** 2
                                 + (d[1] - leash_home[1]) ** 2 <= tuner.leash_r ** 2]
                 # เว้นจุดฟ้าใกล้ตัวเรา (กันจับ 'ไอคอนตัวเราสีฟ้าตอนเข้าปาร์ตี้' เป็นวาร์ปแล้วเลี่ยงตัวเอง)
+                # จุดวาร์ป: ผ่าน PortalTracker ยืนยันต่อเนื่องหลายเฟรม (กันเอฟเฟกต์สกิลฟ้ากระพริบ)
                 portals = [(x - pc[0], y - pc[1])
-                           for x, y, _a in find_blue_dots(scan)
+                           for x, y, _a in portal_trk.update(find_blue_dots(scan), now)
                            if (x - pc[0]) ** 2 + (y - pc[1]) ** 2 > 16 ** 2]
                 # หาบอสแมพ (กะโหลกขาว) — เจอใกล้ตัวให้หนีออกห่างก่อนเรื่องอื่น (บอสอันตราย)
                 # ผ่าน BossTracker ก่อน: ยืนยันว่านิ่งจริงหลายเฟรม กันควัน/เอฟเฟกต์สกิลขาว
