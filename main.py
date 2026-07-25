@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.20.1"
+APP_VERSION = "1.20.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -2490,6 +2490,13 @@ class EasyMacroApp(ctk.CTk):
             font=ctk.CTkFont(size=14), command=self._save_config)
         self.avoid_boss.pack(side="left", padx=(12, 4), pady=6)
 
+        r_cam = ctk.CTkFrame(box)
+        r_cam.pack(fill="x", pady=4)
+        self.cam_search = ctk.CTkSwitch(
+            r_cam, text="🔄 หมุนกล้องมองหามอน (ตอนหาไม่เจอ หมุนกล้องสำรวจมุมใหม่)",
+            font=ctk.CTkFont(size=14), command=self._save_config)
+        self.cam_search.pack(side="left", padx=(12, 4), pady=6)
+
         r4 = ctk.CTkFrame(box)
         r4.pack(fill="x", pady=4)
         ctk.CTkLabel(r4, text="ถ้าเดินผิดทาง สลับแกน:", font=ctk.CTkFont(size=13)).pack(side="left", padx=(12, 8), pady=6)
@@ -2936,6 +2943,7 @@ class EasyMacroApp(ctk.CTk):
                    "aim_mode": self.skill_mode.get().startswith("เล็งตัว"),
                    "aoe_group": bool(self.aoe_group.get()),
                    "avoid_boss": bool(self.avoid_boss.get()),
+                   "cam_search": bool(self.cam_search.get()),
                    "leash_r": self._leash_r_val(),
                    "flee_hp": self._flee_hp_val(),
                    "rebuff": bool(self.rebuff_on.get()),
@@ -3248,6 +3256,29 @@ class EasyMacroApp(ctk.CTk):
         cal["m11"] += lr * ey * ay / n2
         self._aim_cal = cal   # ใช้ dict เดียวกัน — เก็บค่าล่าสุดตอนจบฟาร์ม
 
+    def _rotate_camera(self, dx, dy=0):
+        """หมุนมุมกล้อง: คลิกขวาค้าง + ลากเม้าส์ — dx แนวนอน (หมุนรอบมองหามอน)
+        / dy แนวตั้ง (ก้ม-เงย ดูด้านหน้า/ด้านบน). ปล่อยคลิกขวาเสมอ (finally) กันกล้องค้างโหมดหมุน"""
+        import pydirectinput
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        try:
+            pydirectinput.moveTo(sw // 2, sh // 2)
+            self._sleep_unless_stopped(self.aim_running, 0.05)
+            pydirectinput.mouseDown(button="right")
+            self._sleep_unless_stopped(self.aim_running, 0.06)
+            n = max(1, max(abs(dx), abs(dy)) // 30)   # ลากเป็นก้าวย่อยให้หมุนลื่น
+            for _ in range(n):
+                if not self.aim_running.is_set():
+                    break
+                pydirectinput.moveRel(int(dx / n), int(dy / n), relative=True)
+                self._sleep_unless_stopped(self.aim_running, 0.015)
+            self._sleep_unless_stopped(self.aim_running, 0.06)
+        finally:
+            try:
+                pydirectinput.mouseUp(button="right")   # ปล่อยคลิกขวาเสมอ ห้ามค้าง
+            except Exception:
+                pass
+
     def _press_attack_key(self, k):
         try:
             if k in ("leftclick", "left", "click"):
@@ -3502,6 +3533,7 @@ class EasyMacroApp(ctk.CTk):
         idle_t = None      # เวลาเริ่มไม่เจอมอน — ยืนรอสั้นๆ ก่อนออกเดินลาดตระเวน
         roam_dir = None    # ทิศลาดตระเวนหามอนปัจจุบัน (up/down/left/right)
         roam_until = 0.0   # เดินทิศนี้ถึงเมื่อไหร่ค่อยสุ่มทิศใหม่
+        cam_dir = [1]      # ทิศหมุนกล้องล่าสุด (สลับซ้าย/ขวาทุกรอบสำรวจ)
         roam_gray = None   # ภาพแผนที่ไว้จับติดกำแพงระหว่างลาดตระเวน
         roam_pc = None     # ตำแหน่งวงผู้เล่นคู่กับ roam_gray
         roam_t = 0.0
@@ -3771,6 +3803,11 @@ class EasyMacroApp(ctk.CTk):
                     # หลักบอทลาดตระเวน: แผนที่ว่างนานพอแล้วต้องออกเดินหามอนเอง
                     # สุ่มทิศเดินทีละช่วง (ไม่ย้อนทางเดิมทันที) เลี่ยงจุดวาร์ปเสมอ
                     if roam_dir is None or now >= roam_until:
+                        # หมุนกล้องสำรวจมุมใหม่ก่อนออกเดิน (ถ้าเปิด) — สลับหมุนซ้าย/ขวา + เงยดูด้านหน้า
+                        if cfg.get("cam_search"):
+                            self._set_aim_status("🔄 หมุนกล้องมองหามอน...", ORANGE)
+                            cam_dir[0] = -cam_dir[0]
+                            self._rotate_camera(260 * cam_dir[0], -40)
                         choices = [d for d in ("up", "down", "left", "right")
                                    if not _portal_ahead(d, portals, cfg["avoid"])
                                    and (roam_dir is None or d != _OPPOSITE[roam_dir])]
@@ -6409,6 +6446,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.leash_on.select()
             if cfg.get("avoid_boss"):
                 self.avoid_boss.select()
+            if cfg.get("cam_search"):
+                self.cam_search.select()
             if cfg.get("flee_hp_on"):
                 self.flee_hp_on.select()
             if cfg.get("rebuff_on"):
@@ -6502,6 +6541,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "leash_on": bool(self.leash_on.get()),
             "leash_r": self.leash_r.get(),
             "avoid_boss": bool(self.avoid_boss.get()),
+            "cam_search": bool(self.cam_search.get()),
             "flee_hp_on": bool(self.flee_hp_on.get()),
             "flee_hp_pct": self.flee_hp_pct.get(),
             "rebuff_on": bool(self.rebuff_on.get()),
