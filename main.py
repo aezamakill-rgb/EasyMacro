@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.20.0"
+APP_VERSION = "1.20.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3185,6 +3185,69 @@ class EasyMacroApp(ctk.CTk):
         # ตำแหน่งที่ฉายได้คือ 'เท้า' ของมอนบนพื้น — เล็งสูงขึ้นนิดให้ชี้กลางลำตัว
         return px, py - 30
 
+    def _read_hpbar(self, hpbar_reg):
+        """อ่านความกว้างหลอดเลือดมอนเป้าหมาย (แถบแดงกลางบนจอ) -> px (0 = ไม่ได้เล็งโดนมอน)"""
+        try:
+            img = grab_bgr(hpbar_reg)
+            return find_target_hpbar_width(img, (0, 0, img.shape[1], img.shape[0]))
+        except Exception:
+            return 0
+
+    def _aim_search(self, cfg, center, tgt, pc, hpbar_reg):
+        """เล็งเม้าส์ไปมอน — ถ้าหลอดไม่ขึ้น (เล็งพลาด/ค่าจูนหมุนเพี้ยน) กวาดหาเป็นวงขยาย
+        จากจุดที่ฉาย ออกไปทั้งจอ จนเจอตำแหน่งที่หลอดเลือดมอนขึ้น (ชี้โดนมอนจริง)
+        เจอแล้ว 'ค่อยๆ จูน' aim_cal จากตำแหน่งจริง — เจอมอนหลายทิศเมทริกซ์เข้าที่เอง
+        คืน True ถ้าเจอ. ทำเฉพาะตอนเล็งพลาด (cal ดีอยู่แล้วจุดแรกก็โดน ไม่ต้องกวาด)"""
+        import math as _m
+        ax, ay = tgt[0] - pc[0], tgt[1] - pc[1]
+        bx, by = self._aim_screen_point(cfg, center, ax, ay)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        checked = [0]
+
+        def hit(sx, sy):
+            if not (5 <= sx < sw - 5 and 5 <= sy < sh - 5):
+                return False
+            checked[0] += 1
+            self.mouse_ctl.position = (int(sx), int(sy))
+            self._sleep_unless_stopped(self.aim_running, 0.02)
+            return self._read_hpbar(hpbar_reg) > 80
+
+        if hit(bx, by):
+            return True   # ฉายตรงเลย — cal ดี ไม่ต้องกวาด
+        # กวาดเป็นวงขยายจากจุดที่ฉาย (เจอตัวใกล้จุดฉายสุดก่อน = น่าจะเป้าที่ตั้งใจ)
+        # จำกัดจำนวนจุด กันช้าเกิน — พอ cal เข้าที่แล้วรอบหน้าจะไม่ต้องกวาดอีก
+        r = 55
+        while r <= 640 and checked[0] < 140:
+            steps = max(6, int(2 * _m.pi * r / 60))
+            for i in range(steps):
+                if not self.aim_running.is_set():
+                    return False
+                a = 2 * _m.pi * i / steps
+                sx, sy = bx + r * _m.cos(a), by + r * _m.sin(a)
+                if hit(sx, sy):
+                    # ค่อยๆ จูน cal: อยากให้ฉาย offset นี้ไปตรงตำแหน่งที่เจอ
+                    self._learn_aim(cfg, ax, ay, sx - center[0], sy - center[1] + 30)
+                    return True
+            r += 55
+        self.mouse_ctl.position = (int(bx), int(by))   # ไม่เจอ กลับไปจุดที่ฉาย
+        return False
+
+    def _learn_aim(self, cfg, ax, ay, tx, ty):
+        """ค่อยๆ จูน aim_cal (LMS) ให้ฉาย offset (ax,ay) ไปตรงเป้า (tx,ty) ที่เจอจริง
+        เจอมอนหลายทิศทาง เมทริกซ์ M จะลู่เข้าค่าที่ถูก (แก้ค่าจูนหมุน/เพี้ยนเองแบบค่อยเป็นค่อยไป)"""
+        cal = cfg.get("cal")
+        if not cal:
+            return
+        n2 = ax * ax + ay * ay + 1e-6
+        ex = tx - (cal["m00"] * ax + cal["m01"] * ay)
+        ey = ty - (cal["m10"] * ax + cal["m11"] * ay)
+        lr = 0.5   # ก้าวละครึ่งทาง — เจอ 2-3 ครั้งต่อทิศก็เข้าที่ ไม่กระตุกแรง
+        cal["m00"] += lr * ex * ax / n2
+        cal["m01"] += lr * ex * ay / n2
+        cal["m10"] += lr * ey * ax / n2
+        cal["m11"] += lr * ey * ay / n2
+        self._aim_cal = cal   # ใช้ dict เดียวกัน — เก็บค่าล่าสุดตอนจบฟาร์ม
+
     def _press_attack_key(self, k):
         try:
             if k in ("leftclick", "left", "click"):
@@ -3430,6 +3493,7 @@ class EasyMacroApp(ctk.CTk):
         blacklist = []     # [(x, y, หมดอายุ)] มอนที่เดินไม่ถึง/ตีไม่ตาย — ข้ามชั่วคราว
         atk_pos = None     # ตำแหน่งมอนที่กำลังตี + นับรอบ ไว้จับ 'ตีเท่าไหร่ก็ไม่ตาย'
         atk_rounds = 0
+        hp_seen = False    # เคยเห็นหลอดเลือดมอนเป้านี้ไหม (เห็นแล้วหาย = ตายจริง)
         pd_last = None     # ตำแหน่งวงผู้เล่นล่าสุดที่เห็น (วงโดนจุดมอนทับได้ชั่วคราว)
         pd_last_t = 0.0
         heal_bars = {"hp": None, "mp": None}   # กรอบแถบเลือด/มานา (หาอัตโนมัติ)
@@ -3753,29 +3817,36 @@ class EasyMacroApp(ctk.CTk):
                                     + (tgt[1] - atk_pos[1]) ** 2) <= 15 ** 2:
                         atk_rounds += 1
                     else:
-                        atk_pos, atk_rounds = (tgt[0], tgt[1]), 1
-                    if atk_rounds > 3:
-                        # ตีครบ 3 รอบยังไม่ตาย = เอื้อมไม่ถึง/คนละชั้นความสูง — ข้ามไปก่อน
+                        atk_pos, atk_rounds, hp_seen = (tgt[0], tgt[1]), 1, False
+                    # เล็งเม้าส์ไปมอน + แก้เล็งพลาดเอง (aim_mode): หลอดไม่ขึ้น กวาดหาจนหลอดขึ้น
+                    if cfg["aim_mode"]:
+                        self._aim_search(cfg, center, tgt, pc, hpbar_reg)
+                    hp_w = self._read_hpbar(hpbar_reg)   # หลอดเลือดมอนเป้าหมาย (กลางบนจอ)
+                    if hp_w > 80:
+                        hp_seen = True
+                    # จับคิลแม่นจากหลอด: เคยเห็นหลอด แล้วหาย = มอนตายจริง -> เปลี่ยนเป้าทันที
+                    if hp_seen and hp_w < 20:
+                        atk_pos, atk_rounds, hp_seen = None, 0, False
+                        stat_kills += 1
+                        tuner.record("kill")
+                        self._set_aim_status("💀 มอนตาย (หลอดหมด) — เปลี่ยนเป้า", GREEN)
+                        continue
+                    # ข้ามมอน: เห็นหลอด(กำลังตีเข้า) ให้โอกาสตีมากกว่า / ไม่เห็นเลย = เล็งไม่โดน ข้ามไว
+                    if atk_rounds > (6 if hp_seen else 3):
                         blacklist.append((tgt[0], tgt[1], now + 25))
                         tuner.record("blacklist")
-                        atk_pos, atk_rounds = None, 0
-                        self._set_aim_status("🙅 มอนตัวนี้ตีไม่เข้า/ไปไม่ถึง — ข้ามไปหาตัวอื่น",
-                                             ORANGE)
+                        atk_pos, atk_rounds, hp_seen = None, 0, False
+                        self._set_aim_status(
+                            "🛡 มอนอึด/หลอดไม่ลด — ข้ามไปก่อน" if hp_seen
+                            else "🙅 ตีไม่เข้า/เอื้อมไม่ถึง — ข้ามไปหาตัวอื่น", ORANGE)
                         continue
-                    # อ่านหลอดเลือดมอนเป้าหมาย (กลางบนจอ) — ยืนยันว่าเล็งโดนมอนจริง
-                    hp_w = 0
-                    try:
-                        himg = grab_bgr(hpbar_reg)
-                        hp_w = find_target_hpbar_width(
-                            himg, (0, 0, himg.shape[1], himg.shape[0]))
-                    except Exception:
-                        hp_w = 0
-                    hit = "✅ เลือดมอนขึ้น (เล็งโดน)" if hp_w > 80 else "(ยังไม่เห็นหลอด)"
+                    tag = "✅ เลือดมอนขึ้น (เล็งโดน)" if hp_w > 80 else "(ยังไม่เห็นหลอด)"
                     self._set_aim_status(
-                        f"⚔️ ถึงมอนแล้ว — กำลังตี {hit} ({len(dots)} ตัวรอบตัว)", GREEN)
+                        f"⚔️ กำลังตี {tag} ({len(dots)} ตัวรอบตัว)", GREEN)
                     self._farm_attack(cfg)
-                    stat_kills += 1
-                    tuner.record("kill")
+                    if not hp_seen:   # สาย AOE (ไม่มีหลอดยืนยัน) — นับคิลแบบประมาณเหมือนเดิม
+                        stat_kills += 1
+                        tuner.record("kill")
                     continue
                 if action == "flee":
                     dirs, note = data, "⚠️ ใกล้จุดวาร์ป — ถอยออกก่อน"
