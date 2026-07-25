@@ -69,7 +69,7 @@ WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโคร�
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.19.1"
+APP_VERSION = "1.19.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -2758,6 +2758,22 @@ class EasyMacroApp(ctk.CTk):
         oy = min(ay2, my2) - max(ay1, my1)
         return ox > 0 and oy > 0
 
+    def _app_covers_center(self, hwnd):
+        """เช็คว่าหน้าต่างโปรแกรมทับ 'กลางจอเกม' (จุดที่ตัวละคร+เป้าเล็งอยู่) ไหม
+        ทับ = เม้าส์ที่เล็งไปตัวมอนจะไปตกบนหน้าต่างแอปแทน เล็ง/คลิกเพี้ยน
+        (เจอจากผู้ใช้จริง 2026-07-25: หน้าต่างวางกลางจอเกม จุดเล็งตกบนแอป+แถบสกิล)"""
+        try:
+            cen = window_center(hwnd) if hwnd else None
+            if not cen:
+                return False
+            ax1, ay1 = self.winfo_rootx(), self.winfo_rooty()
+            ax2, ay2 = ax1 + self.winfo_width(), ay1 + self.winfo_height()
+            r = 340   # กล่องรอบกลางจอที่ตัวละคร/เป้าเล็งมักอยู่
+            return (ax1 < cen[0] + r and ax2 > cen[0] - r
+                    and ay1 < cen[1] + r and ay2 > cen[1] - r)
+        except Exception:
+            return False
+
     def _apply_auto_region(self, icon_pos, sw, sh):
         if icon_pos is None:
             self.aim_status.configure(
@@ -2840,6 +2856,12 @@ class EasyMacroApp(ctk.CTk):
             if hwnd:
                 self.aim_status.configure(text="🎯 ดึงหน้าต่างเกมขึ้นมาแล้ว — เริ่มฟาร์ม",
                                           text_color=GREEN)
+            # เตือน (ไม่บล็อก): หน้าต่างแอปทับกลางจอเกม = จุดเล็งไปตกบนแอป ไม่ตรงตัวมอน
+            if hwnd and self._app_covers_center(hwnd):
+                self.aim_status.configure(
+                    text="⚠️ หน้าต่างโปรแกรมทับกลางจอเกม — จุดเล็งอาจไปตกบนแอป/แถบสกิล "
+                         "ควรย้ายหน้าต่างนี้ไปมุมจอหรือกด 🗕 ย่อ", text_color=ORANGE)
+                self._push_mini_log("⚠️ หน้าต่างทับกลางจอ — ย้ายไปมุมจอ/ย่อ")
             cfg = {"keys": keys, "atk_secs": atk_secs, "step_secs": step_secs,
                    "reach": reach, "region": list(self.aim_region),
                    "sens": int(round(self.aim_sens.get())),
@@ -2945,6 +2967,23 @@ class EasyMacroApp(ctk.CTk):
 
     def _set_aim_status(self, text, color):
         self.after(0, lambda: self.aim_status.configure(text=text, text_color=color))
+        self._push_mini_log(text)
+
+    def _push_mini_log(self, text):
+        """เก็บสถานะล่าสุดลง ring buffer + อัปเดต log เล็กในโหมดย่อ (เห็นบอทกำลังทำอะไร)"""
+        try:
+            log = getattr(self, "_mini_log_lines", None)
+            if log is None:
+                self._mini_log_lines = log = []
+            t = time.strftime("%H:%M:%S")
+            line = f"{t} {text}"
+            if not log or log[-1] != line:
+                log.append(line)
+                del log[:-4]   # เก็บ 4 บรรทัดล่าสุดพอ
+                if self._mini and getattr(self, "mini_log", None) is not None:
+                    self.after(0, lambda: self.mini_log.configure(text="\n".join(log[-3:])))
+        except Exception:
+            pass
 
     def _passive_axis_update(self, cal, key_dir, g0, g1, p0=None, p1=None):
         """จูนทิศเล็งต่อเนื่องจากการเดินจริงระหว่างฟาร์ม — ไม่ต้องกดปุ่มจูนอีก
@@ -5726,6 +5765,14 @@ class EasyMacroApp(ctk.CTk):
                               command=handlers[action])
             b.pack(side="left", padx=2, expand=True, fill="x")
             self.mini_btns[action] = b
+
+        # log เล็กๆ 3 บรรทัดล่าสุด — เห็นบอทกำลังทำอะไร (เดิน/ตี/ติดกำแพง/ปรับเอง) ตอนย่อ
+        self.mini_log = ctk.CTkLabel(
+            f, text="", anchor="w", justify="left",
+            font=ctk.CTkFont(size=10), text_color="#9a9a9a", wraplength=250)
+        self.mini_log.pack(fill="x", padx=10, pady=(0, 6))
+        if getattr(self, "_mini_log_lines", None):
+            self.mini_log.configure(text="\n".join(self._mini_log_lines[-3:]))
 
         # ลากย้ายแถบได้ด้วยการจับพื้นที่ว่าง/แถบชื่อ
         for w in (f, top, self.mini_status, row):
