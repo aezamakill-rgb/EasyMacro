@@ -26,6 +26,14 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
               🔌 ปิดเกมเปิดใหม่ (แบบเดิม): ฆ่าโปรเซสเกมแล้วเปิดใหม่ เล่นมาโครที่อัดไว้
               🚀 เกมหาย/หลุดเซิฟ: เปิดเกมใหม่ผ่าน Steam แล้วล็อกอินกลับเอง (แนวโปรเจกต์
               fARMER) — กลับเข้าเกมแล้วเปิดฟังก์ชันที่ติ๊กไว้ต่อให้ (บัพ/กดรัว/เดิน)
+              หมายเหตุสำคัญ: ต้องถอยถึง "หน้าเลือกเซิร์ฟเวอร์" แล้วเชื่อมต่อกลับเสมอ
+              ถึงจะเกิดจุดเดิมเลือดเต็ม (แค่ออกมาหน้าเลือกตัวละครไม่พอ เซิฟยังถือเซสชันเดิม)
+
+รองรับทุกขนาดหน้าจอ: ค่าที่วัดเป็นพิกเซลทั้งหมด (ขนาดปุ่ม/ไอคอน/แถบเลือด/ระยะบนแผนที่ย่อ)
+วัดจากจอ 2560x1440 แล้วย่อ-ขยายตามจอเครื่องที่รันด้วย ui_scale()/scale_len()/scale_area()
+ส่วนระยะบน "พิกัดแผนที่ย่อ" ใช้ map_scale(rw) เทียบกรอบมาตรฐาน 320px — จอเล็กแผนที่เล็กตาม
+ภาพปุ่มเมนู (cue) เทียบแบบหลายสเกลใน find_cue() และประกาศ DPI-aware ก่อนสร้างหน้าต่าง
+(โน้ตบุ๊กตั้งขยายจอ 125-150% ไม่งั้นภาพที่เห็นกับพิกัดที่คลิกคนละระบบกัน)
   🎯 เล็งมอน = แท็บแยก: เม้าส์เล็งชี้มอนอย่างเดียว (เรากดสกิลเอง) เล็ง 2 ชั้นแม่นและไว
   📍 เฝ้าจุดยืน = จำตำแหน่งวงฟ้าตัวเราบนแผนที่ขวาบน (ซูมแผนที่ใกล้สุดยิ่งแม่น)
               หลุดจุดเดินกลับอัตโนมัติ — แมพแผนที่นิ่ง/เลื่อนตามตัว รองรับทั้งคู่
@@ -57,6 +65,27 @@ import tkinter as tk
 import urllib.parse
 import urllib.request
 
+
+def _make_dpi_aware():
+    """บอก Windows ว่าโปรแกรมนี้คิดพิกัดจอเป็น "พิกเซลจริง" — ต้องเรียกก่อนสร้างหน้าต่าง
+
+    สำคัญมากกับโน้ตบุ๊ก: Windows ตั้งขยายจอ (scaling) 125-150% เป็นค่าเริ่มต้นบนจอละเอียดสูง
+    โปรแกรมที่ไม่ประกาศบรรทัดนี้จะถูกหลอกว่าจอเล็กกว่าจริง — ภาพที่แคปมาถูกย่อ/เบลอ
+    แต่การคลิกเม้าส์ใช้พิกัดจริง = คำนวณจากภาพแล้วคลิกไม่ตรงจุดทั้งหมด (บอทกดมั่ว)
+    """
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)   # per-monitor (Win 8.1+)
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()        # Vista+ (ระบบเดียวทั้งจอ)
+    except Exception:
+        pass
+
+
+_make_dpi_aware()
+
 import customtkinter as ctk
 import pydirectinput
 from pynput import keyboard, mouse
@@ -81,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.22.0"
+APP_VERSION = "1.23.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -466,10 +495,16 @@ def calibrate_aim_scale(region, center, status=lambda s: None, hwnd=None, stop=N
     """
     import numpy as np
     from PIL import ImageGrab
-    P = 170
-    offs = ((-520, 0), (520, 0), (0, -380))   # แพทช์พื้นซ้าย/ขวา/เหนือตัวละคร
-    boxes = [(center[0] + dx - P, center[1] + dy - P,
-              center[0] + dx + P, center[1] + dy + P) for dx, dy in offs]
+    # ขนาด/ระยะแพทช์วัดจากจอ 2560x1440 — ย่อตามจอเครื่องนี้ ไม่งั้นบนโน้ตบุ๊กแพทช์
+    # ตกนอกจอ (พิกัดติดลบ) แคปได้ภาพผิด ค่าจูนเล็งเพี้ยนทั้งระบบ
+    sw_, sh_ = _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1)
+    s_ = ui_scale(sh_)
+    P = max(60, int(170 * s_))
+    offs = tuple((int(dx * s_), int(dy * s_))
+                 for dx, dy in ((-520, 0), (520, 0), (0, -380)))   # ซ้าย/ขวา/เหนือตัวละคร
+    boxes = [(max(0, center[0] + dx - P), max(0, center[1] + dy - P),
+              min(sw_, center[0] + dx + P), min(sh_, center[1] + dy + P))
+             for dx, dy in offs]
     ks = []
 
     def snap():
@@ -509,7 +544,7 @@ def calibrate_aim_scale(region, center, status=lambda s: None, hwnd=None, stop=N
                 sd = _minimap_shift(a, b)
                 slen = (sd[0] ** 2 + sd[1] ** 2) ** 0.5
                 # ฉากต้องขยับจริง (ไม่โดนของนิ่งครอบงำ) และไม่เกินครึ่งแพทช์ (วัดเพี้ยน)
-                if 6 <= slen <= 260 and 1.5 <= slen / mvlen <= 40:
+                if 6 * s_ <= slen <= 260 * s_ and 1.5 <= slen / mvlen <= 40:
                     ks.append(slen / mvlen)
         return mv, mvlen
 
@@ -740,7 +775,7 @@ def find_red_dots(minimap_bgr, min_area=2, center_ignore=10, sensitivity=3):
     return dots
 
 
-def find_boss(minimap_bgr, center, min_area=60, max_area=800):
+def find_boss(minimap_bgr, center, min_area=None, max_area=None):
     """หาบอสแมพ (สัญลักษณ์กะโหลกสีขาว) บนแผนที่เรดาร์ -> (x, y, area) ตัวใกล้ตัวเราสุด หรือ None
 
     วัดจากเกมจริง 2026-07-24: บอสแมพเป็นกะโหลกขาว — ผู้ใช้ต้องการให้บอทเดินหนีออกห่าง
@@ -749,6 +784,11 @@ def find_boss(minimap_bgr, center, min_area=60, max_area=800):
     """
     import cv2
     import numpy as np
+    if min_area is None:      # กะโหลก/ธง เล็กลงตามขนาดแผนที่ย่อบนจอเล็ก
+        min_area = scale_area(60)
+    if max_area is None:
+        max_area = scale_area(800)
+    self_r2 = scale_len(18) ** 2
     b = minimap_bgr[:, :, 0].astype(int)
     g = minimap_bgr[:, :, 1].astype(int)
     r = minimap_bgr[:, :, 2].astype(int)
@@ -763,7 +803,7 @@ def find_boss(minimap_bgr, center, min_area=60, max_area=800):
         if not (min_area <= a <= max_area):
             continue
         x, y = float(cents[i][0]), float(cents[i][1])
-        if (x - cx) ** 2 + (y - cy) ** 2 < 18 ** 2:   # ใกล้กลาง = ธงตัวเรา ข้าม
+        if (x - cx) ** 2 + (y - cy) ** 2 < self_r2:   # ใกล้กลาง = ธงตัวเรา ข้าม
             continue
         d = (x - cx) ** 2 + (y - cy) ** 2
         if bestd is None or d < bestd:
@@ -846,7 +886,7 @@ class PortalTracker:
                 for t in self._tracks if t["n"] >= self.need]
 
 
-def find_blue_dots(minimap_bgr, min_area=2, max_area=100, center_ignore=0):
+def find_blue_dots(minimap_bgr, min_area=2, max_area=None, center_ignore=0):
     """หาจุดสีฟ้า-น้ำเงิน (วาร์ปไปแมพอื่น) บนแผนที่ย่อ -> [(x, y, area), ...]
 
     บอทห้ามเดินเข้าจุดพวกนี้เด็ดขาด ไม่งั้นหลุดไปแมพอื่นทั้งที่กำลังฟาร์ม
@@ -854,6 +894,8 @@ def find_blue_dots(minimap_bgr, min_area=2, max_area=100, center_ignore=0):
     เกณฑ์ครอบทั้งน้ำเงินเข้มและฟ้าสว่าง แต่ไม่ติดสีเขียวอมฟ้าของพื้นน้ำ (B ต้องนำ G)
     """
     import cv2
+    if max_area is None:   # ไอคอน UI ฟ้าก้อนใหญ่เล็กลงตามจอ — เกณฑ์ต้องเล็กตามด้วย
+        max_area = scale_area(100)
     b = minimap_bgr[:, :, 0].astype(int)
     g = minimap_bgr[:, :, 1].astype(int)
     r = minimap_bgr[:, :, 2].astype(int)
@@ -873,7 +915,7 @@ def find_blue_dots(minimap_bgr, min_area=2, max_area=100, center_ignore=0):
     return dots
 
 
-def find_respawn_button(screen_bgr, min_area=10000):
+def find_respawn_button(screen_bgr, min_area=None):
     """หาปุ่ม 'เกิดใหม่ในเมือง' สีฟ้าสว่างกลางจอตอนตาย -> (x, y) กลางปุ่ม หรือ None
 
     วัดจากเกมจริง: ตอนตายมีป๊อปอัพ 'คุณตายแล้ว' + ปุ่มฟ้าสว่าง (BGR ~255,198,118)
@@ -883,6 +925,8 @@ def find_respawn_button(screen_bgr, min_area=10000):
     """
     import cv2
     h, w = screen_bgr.shape[:2]
+    if min_area is None:   # ปุ่มเล็กลงตามจอ — จอ 1080p ปุ่มเหลือพื้นที่ ~56% ของ 1440p
+        min_area = int(scale_area(10000, h))
     b = screen_bgr[:, :, 0].astype(int)
     g = screen_bgr[:, :, 1].astype(int)
     r = screen_bgr[:, :, 2].astype(int)
@@ -1276,19 +1320,82 @@ def login_tpl(name):
     return _login_tpl_cache[name]
 
 
-def find_cue(frame_bgr, tpl_bgr, threshold=0.75):
+CUE_BASE_H = 1440       # ความสูงจอที่ครอปภาพ cue ที่ฝังมาในโปรแกรม (จอที่ใช้วัดค่าทุกอย่าง)
+
+
+def ui_scale(frame_h=None):
+    """ขนาด UI เกมบนจอนี้ เทียบกับจอที่ใช้วัดค่าคงที่ทั้งหมด (2560x1440) -> เช่น 0.75
+
+    ค่าคงที่ทั้งไฟล์ (ขนาดปุ่ม/ไอคอน/แถบเลือด เป็นพิกเซล) วัดจากจอ 2560x1440 ของผู้พัฒนา
+    บนโน้ตบุ๊ก 1920x1080 ของทุกอย่างเล็กลง 0.75 เท่า — ถ้าไม่คูณสเกล จะตรวจไม่เจอ
+    ทั้งปุ่มเกิดใหม่/แผนที่/แถบเลือด. ส่งความสูงภาพที่กำลังตรวจมาได้ถ้าเป็นภาพเต็มจอ"""
+    h = frame_h or _user32.GetSystemMetrics(1) or CUE_BASE_H
+    return max(0.35, min(2.0, h / float(CUE_BASE_H)))
+
+
+def scale_len(px, frame_h=None):
+    """แปลงค่าความยาว/ระยะ (px ที่วัดบนจอ 2560x1440) มาเป็นของจอปัจจุบัน"""
+    return px * ui_scale(frame_h)
+
+
+def scale_area(px2, frame_h=None):
+    """แปลงค่าพื้นที่ (px² ที่วัดบนจอ 2560x1440) — พื้นที่ย่อตามสเกลกำลังสอง"""
+    return px2 * ui_scale(frame_h) ** 2
+_cue_scale_cache = {}   # (สูง,กว้าง ของ cue) -> สเกลที่เพิ่งใช้ได้ผล (ลองอันนี้ก่อน = เร็ว)
+
+
+def _resize_tpl(tpl_bgr, s):
+    import cv2
+    if abs(s - 1.0) < 0.02:
+        return tpl_bgr
+    h, w = tpl_bgr.shape[:2]
+    nw, nh = max(6, int(round(w * s))), max(6, int(round(h * s)))
+    return cv2.resize(tpl_bgr, (nw, nh),
+                      interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+
+
+def cue_scales(frame_h, tpl_shape=None):
+    """ชุดสเกลที่ควรลองย่อ/ขยาย cue ก่อนเทียบ — เรียงจากที่น่าจะใช่ที่สุด
+
+    UI เกมย่อ-ขยายตามความสูงจอ ภาพ cue ที่ฝังมาครอปจากจอ 2560x1440 ดังนั้นบนจอ
+    1920x1080 ปุ่มจะเล็กลง ~0.75 เท่า เทียบตรงๆ ไม่มีทางเจอ (วัดจริง: คะแนนตกจาก
+    1.00 เหลือ 0.32) — ต้องย่อ cue ตามส่วนก่อน แล้วเผื่อสเกลรอบๆ ให้ทนความต่างของ
+    UI แต่ละเครื่อง (โน้ตบุ๊กบางรุ่นจอ 16:10 สเกล UI ไม่ตรงสูตรเป๊ะ)"""
+    base = frame_h / float(CUE_BASE_H)
+    out = []
+    cached = _cue_scale_cache.get(tpl_shape)
+    for s in ((cached,) if cached else ()) + (base, 1.0, base * 0.94, base * 1.06,
+                                              base * 0.88, base * 1.13, base * 0.8):
+        if s and 0.3 <= s <= 2.0 and all(abs(s - o) > 0.02 for o in out):
+            out.append(s)
+    return out
+
+
+def find_cue(frame_bgr, tpl_bgr, threshold=0.75, multi_scale=True):
     """หาภาพ cue ในภาพจอ -> (x, y, คะแนน) กลาง cue หรือ None ถ้าคะแนนไม่ถึงเกณฑ์
 
-    template matching สเกลเดียว — cue ครอปจากจอเครื่องเดียวกับที่รัน ขนาดจึงตรงกันเสมอ"""
+    ลองหลายสเกลเพื่อให้ใช้ได้กับ "ทุกขนาดจอ" (จำสเกลที่ใช้ได้ไว้ รอบต่อไปลองอันนั้น
+    ก่อน จึงเร็วเท่าเดิมในทางปฏิบัติ) — เจอคะแนนสูงมากก็หยุดหาเลย ไม่ต้องลองครบ"""
     import cv2
-    th, tw = tpl_bgr.shape[:2]
-    if frame_bgr.shape[0] < th or frame_bgr.shape[1] < tw:
+    key = tpl_bgr.shape[:2]
+    scales = cue_scales(frame_bgr.shape[0], key) if multi_scale else (1.0,)
+    good = min(0.92, threshold + 0.06)   # ได้เท่านี้ = มั่นใจพอ ไม่ต้องลองสเกลที่เหลือ
+    best = None
+    for s in scales:
+        tpl = _resize_tpl(tpl_bgr, s)
+        th, tw = tpl.shape[:2]
+        if frame_bgr.shape[0] < th or frame_bgr.shape[1] < tw:
+            continue
+        res = cv2.matchTemplate(frame_bgr, tpl, cv2.TM_CCOEFF_NORMED)
+        _, maxv, _, maxloc = cv2.minMaxLoc(res)
+        if best is None or maxv > best[0]:
+            best = (maxv, maxloc[0] + tw // 2, maxloc[1] + th // 2, s)
+        if maxv >= good:
+            break
+    if best is None or best[0] < threshold:
         return None
-    res = cv2.matchTemplate(frame_bgr, tpl_bgr, cv2.TM_CCOEFF_NORMED)
-    _, maxv, _, maxloc = cv2.minMaxLoc(res)
-    if maxv < threshold:
-        return None
-    return (maxloc[0] + tw // 2, maxloc[1] + th // 2, float(maxv))
+    _cue_scale_cache[key] = best[3]
+    return (best[1], best[2], float(best[0]))
 
 
 def char_row_box(i, sw, sh):
@@ -1340,13 +1447,15 @@ def _map_icon_color_mask(bgr):
     return ((b > 150) & (b - g > 25) & (g - r > 70)).astype("uint8") * 255
 
 
-def minimap_visible(minimap_bgr, min_area=100):
+def minimap_visible(minimap_bgr, min_area=None):
     """เช็คว่าภาพที่แคปมายังเป็นแผนที่ย่อจริงไหม — ดูจากไอคอนปุ่มแผนที่ที่ต้องติดมุมกรอบ
 
     เจอจากการรันจริง: เกมตัดการเชื่อมต่อ (idle นาน) เด้งไปหน้าเมนู แผนที่หายจากจอ
     แต่บอทยังเดิน/กดปุ่มมั่วใส่หน้าเมนูต่อไปเรื่อยๆ — ต้องรู้ตัวว่ามองไม่เห็นแผนที่แล้ว
     """
     import cv2
+    if min_area is None:   # ไอคอนเล็กลงตามจอ (จอ 1080p เหลือพื้นที่ ~56% ของ 1440p)
+        min_area = int(scale_area(100))
     mask = _map_icon_color_mask(minimap_bgr)
     num, _, stats, _c = cv2.connectedComponentsWithStats(mask, connectivity=8)
     return any(int(stats[i, cv2.CC_STAT_AREA]) >= min_area for i in range(1, num))
@@ -1354,7 +1463,7 @@ def minimap_visible(minimap_bgr, min_area=100):
 
 def _blob_is_player(area, w, h):
     """ก้อนสีฟ้าที่เป็น 'วงกลมตัน' = วงตัวผู้เล่น (ก้อนสีบนไอคอน UI รูปร่างเบี้ยว/มีลายแทรก)"""
-    if not (60 <= area <= 2500) or w <= 0 or h <= 0:
+    if not (scale_area(60) <= area <= scale_area(2500)) or w <= 0 or h <= 0:
         return False
     return 0.6 <= w / h <= 1.65 and area / (w * h) >= 0.65
 
@@ -1385,7 +1494,7 @@ def find_player_dot(minimap_bgr):
     for i in range(1, num):
         a = int(stats[i, cv2.CC_STAT_AREA])
         bh = int(stats[i, cv2.CC_STAT_HEIGHT])
-        if not (25 <= a <= 500 and bh >= 7):
+        if not (scale_area(25) <= a <= scale_area(500) and bh >= scale_len(7)):
             continue
         d = (cents[i][0] - cx0) ** 2 + (cents[i][1] - cy0) ** 2
         if d < bestd:
@@ -1393,7 +1502,7 @@ def find_player_dot(minimap_bgr):
     return best if best else (cx0, cy0)
 
 
-def mask_ui_icons(minimap_bgr, pad=10, min_area=100):
+def mask_ui_icons(minimap_bgr, pad=None, min_area=None):
     """ทาดำไอคอน UI ที่ซ้อนอยู่บนแผนที่ย่อ (ปุ่มแผนที่ ฯลฯ) ก่อนตรวจจับจุดมอน/วาร์ป
 
     เจอจากจอจริง: รูปไอคอนปุ่มแผนที่มีหมุดสีแดง+น้ำทะเลสีฟ้าในตัว บอทจับเป็น
@@ -1403,6 +1512,10 @@ def mask_ui_icons(minimap_bgr, pad=10, min_area=100):
     (ยกเว้นวงตัวผู้เล่นที่สีโทนเดียวกัน — ดู _blob_is_player)
     """
     import cv2
+    if pad is None:            # ไอคอน/ขอบเผื่อ เล็กลงตามจอ ไม่งั้นทาดำกินจุดมอนข้างๆ ไปด้วย
+        pad = max(3, int(scale_len(10)))
+    if min_area is None:
+        min_area = int(scale_area(100))
     mask = _map_icon_color_mask(minimap_bgr)
     num, _, stats, _c = cv2.connectedComponentsWithStats(mask, connectivity=8)
     out = minimap_bgr
@@ -1452,7 +1565,7 @@ def find_target_hpbar_width(screen_bgr, region):
     return int(red.sum(axis=1).max())   # แถวแดงยาวสุด = ความกว้างหลอด
 
 
-def find_map_icon(screen_bgr, min_area=250, max_area=800):
+def find_map_icon(screen_bgr, min_area=None, max_area=None):
     """หาไอคอนปุ่มแผนที่ (สีฟ้าอมเขียวสด อยู่ชิดมุมขวาล่างของแผนที่ย่อในเกม)
     บนภาพหน้าจอ -> (x, y) จุดกึ่งกลางไอคอน หรือ None
 
@@ -1462,6 +1575,12 @@ def find_map_icon(screen_bgr, min_area=250, max_area=800):
     """
     import cv2
     mask = _map_icon_color_mask(screen_bgr)
+    # ภาพที่ส่งเข้ามาคือครึ่งขวาของจอ (สูงเท่าจอ) — ใช้ความสูงคิดสเกลได้ตรง
+    s = ui_scale(screen_bgr.shape[0])
+    if min_area is None:
+        min_area = 250 * s * s
+    if max_area is None:
+        max_area = 800 * s * s
     num, _, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
     w = mask.shape[1]
     best, best_d = None, None
@@ -1470,7 +1589,8 @@ def find_map_icon(screen_bgr, min_area=250, max_area=800):
         bw = int(stats[i, cv2.CC_STAT_WIDTH])
         bh = int(stats[i, cv2.CC_STAT_HEIGHT])
         # ไอคอนปุ่มแผนที่ = แท่งเล็กแนวนอน (กว้างกว่าสูงเล็กน้อย) ขนาดเฉพาะ — กันจับฉาก/UI อื่น
-        if not (min_area <= area <= max_area and 22 <= bw <= 55 and 14 <= bh <= 40):
+        if not (min_area <= area <= max_area and 22 * s <= bw <= 55 * s
+                and 14 * s <= bh <= 40 * s):
             continue
         cx, cy = float(centroids[i][0]), float(centroids[i][1])
         d = (w - cx) ** 2 + cy ** 2   # ระยะถึงมุมขวาบน
@@ -1479,8 +1599,8 @@ def find_map_icon(screen_bgr, min_area=250, max_area=800):
     return best
 
 
-def find_moving_blob(prev_bgr, cur_bgr, org, near, avoid=None, avoid_r=55,
-                     min_area=45, thresh=55):
+def find_moving_blob(prev_bgr, cur_bgr, org, near, avoid=None, avoid_r=None,
+                     min_area=None, thresh=55):
     """หา 'ก้อนที่ขยับ' ระหว่างภาพจอ 2 เฟรม -> พิกัดจอ (x, y) หรือ None
 
     ใช้เล็งเม้าส์ให้แม่น: ตำแหน่งที่ฉายจากแผนที่หยาบ (ซูมจอแกว่งตามมุมกล้อง 3D)
@@ -1490,6 +1610,10 @@ def find_moving_blob(prev_bgr, cur_bgr, org, near, avoid=None, avoid_r=55,
     """
     import cv2
     import numpy as np
+    if avoid_r is None:      # ระยะ/ขนาดมอนบนจอ เล็กลงตามความละเอียดจอ
+        avoid_r = scale_len(55)
+    if min_area is None:
+        min_area = scale_area(45)
     d = np.abs(prev_bgr.astype(np.int16) - cur_bgr.astype(np.int16)).sum(axis=2)
     mask = (d > thresh).astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -1525,7 +1649,9 @@ def find_hp_bar(origin):
     """
     import cv2
     import numpy as np
-    bgr = grab_bgr((origin[0], origin[1], origin[0] + 600, origin[1] + 300))
+    s = ui_scale()   # แถบเลือด/โซนค้นหา เล็กลงตามจอ (จอ 1080p = 0.75 เท่า)
+    bgr = grab_bgr((origin[0], origin[1],
+                    origin[0] + int(600 * s), origin[1] + int(300 * s)))
     m = _hp_green_mask(bgr).astype(np.uint8) * 255
     num, _, stats, _c = cv2.connectedComponentsWithStats(m, connectivity=8)
     # แถบเลือด = แท่งนอนแบนๆ ชิดซ้ายบน (ฉากหลังเกมมีหญ้า/ต้นไม้สีเขียวโทนเดียวกัน
@@ -1533,8 +1659,8 @@ def find_hp_bar(origin):
     cands = []
     for i in range(1, num):
         x, y, w, h, a = (int(stats[i, k]) for k in range(5))
-        if 10 <= h <= 35 and 30 <= w <= 350 and x <= 60 + 300 and y <= 150 \
-                and a / (w * h) >= 0.5:
+        if 10 * s <= h <= 35 * s and 30 * s <= w <= 350 * s and x <= 360 * s \
+                and y <= 150 * s and a / (w * h) >= 0.5:
             cands.append((x, y, w, h))
     if not cands:
         return None
@@ -1545,14 +1671,15 @@ def find_hp_bar(origin):
     for c in cands:
         if c in seen:
             continue
-        band = [d for d in cands if abs(d[1] - c[1]) <= 8]
+        band = [d for d in cands if abs(d[1] - c[1]) <= 8 * s]
         seen.update(band)
         x1 = min(d[0] for d in band)
         y1 = min(d[1] for d in band)
         x2 = max(d[0] + d[2] for d in band)
         y2 = max(d[1] + d[3] for d in band)
-        if 60 <= x2 - x1 <= 400 and x1 <= 60 and y2 - y1 <= 35:
-            full_x2 = min(600, x1 + int((x2 - x1) * 1.7))   # เผื่อขวา — แถบอาจไม่เต็ม
+        if 60 * s <= x2 - x1 <= 400 * s and x1 <= 60 * s and y2 - y1 <= 35 * s:
+            # เผื่อขวา — แถบอาจไม่เต็ม
+            full_x2 = min(int(600 * s), x1 + int((x2 - x1) * 1.7))
             return [origin[0] + max(0, x1 - 2), origin[1] + max(0, y1 - 2),
                     origin[0] + full_x2, origin[1] + y2 + 3]
     return None
@@ -1566,7 +1693,7 @@ def hp_green_width(bar_bgr, max_gap=15):
     ออกไปจะไม่ถูกนับ (ช่องว่างกว้างกว่า) — เจอจากจอจริงว่าหญ้าหลอกการวัดได้"""
     cols = _hp_green_mask(bar_bgr).any(axis=0)
     xs = [i for i, v in enumerate(cols) if v]
-    if not xs or xs[0] > 40:
+    if not xs or xs[0] > scale_len(40):
         return 0   # เขียวไม่เริ่มจากฝั่งซ้าย = ไม่ใช่เนื้อแถบเลือด (เลือดหมด/หญ้าล้วน)
     end = xs[0]
     for x in xs[1:]:
@@ -1591,14 +1718,16 @@ def find_mp_bar(origin):
     ใต้แถบ HP มีตัวหนังสือขาว "MP xxxx / xxxx" คั่นกลาง"""
     import cv2
     import numpy as np
-    bgr = grab_bgr((origin[0], origin[1], origin[0] + 600, origin[1] + 300))
+    s = ui_scale()
+    bgr = grab_bgr((origin[0], origin[1],
+                    origin[0] + int(600 * s), origin[1] + int(300 * s)))
     m = _mp_blue_mask(bgr).astype(np.uint8) * 255
     num, _, stats, _c = cv2.connectedComponentsWithStats(m, connectivity=8)
     cands = []
     for i in range(1, num):
         x, y, w, h, a = (int(stats[i, k]) for k in range(5))
-        if 10 <= h <= 35 and 30 <= w <= 360 and x <= 60 and y <= 220 \
-                and a / (w * h) >= 0.5:
+        if 10 * s <= h <= 35 * s and 30 * s <= w <= 360 * s and x <= 60 * s \
+                and y <= 220 * s and a / (w * h) >= 0.5:
             cands.append((x, y, w, h))
     if not cands:
         return None
@@ -1607,14 +1736,14 @@ def find_mp_bar(origin):
     for c in cands:
         if c in seen:
             continue
-        band = [d for d in cands if abs(d[1] - c[1]) <= 8]
+        band = [d for d in cands if abs(d[1] - c[1]) <= 8 * s]
         seen.update(band)
         x1 = min(d[0] for d in band)
         y1 = min(d[1] for d in band)
         x2 = max(d[0] + d[2] for d in band)
         y2 = max(d[1] + d[3] for d in band)
-        if 60 <= x2 - x1 <= 400 and x1 <= 60 and y2 - y1 <= 35:
-            full_x2 = min(600, x1 + int((x2 - x1) * 1.7))
+        if 60 * s <= x2 - x1 <= 400 * s and x1 <= 60 * s and y2 - y1 <= 35 * s:
+            full_x2 = min(int(600 * s), x1 + int((x2 - x1) * 1.7))
             return [origin[0] + max(0, x1 - 2), origin[1] + max(0, y1 - 2),
                     origin[0] + full_x2, origin[1] + y2 + 3]
     return None
@@ -1624,7 +1753,7 @@ def mp_blue_width(bar_bgr, max_gap=15):
     """ความกว้าง (px) ของส่วนฟ้าในกรอบแถบมานา (ช่วงต่อเนื่องจากขอบซ้าย) — เหมือน hp_green_width"""
     cols = _mp_blue_mask(bar_bgr).any(axis=0)
     xs = [i for i, v in enumerate(cols) if v]
-    if not xs or xs[0] > 40:
+    if not xs or xs[0] > scale_len(40):
         return 0
     end = xs[0]
     for x in xs[1:]:
@@ -1820,6 +1949,14 @@ def pick_target(dots, prev, cx, cy, reach, search):
     if ((cand[0] - cx) ** 2 + (cand[1] - cy) ** 2) ** 0.5 <= reach * 1.6:
         return cand
     return None
+
+
+def map_scale(rw):
+    """สเกลของ "พิกัดบนแผนที่ย่อ" เทียบมาตรฐาน 320px (จอ 2560x1440) — rw = ความกว้างกรอบจริง
+
+    แผนที่ย่อในเกมเล็กลงตามจอ (จอ 1080p เหลือ ~240px) ระยะทุกค่าที่วัดบนแผนที่จึงต้อง
+    ย่อตาม ไม่งั้นเกณฑ์ "ติดกำแพง/ระยะตี/ตัวเดิม" ผิดหมดบนเครื่องอื่น"""
+    return max(0.35, min(2.0, (rw or 320) / 320.0))
 
 
 def find_monster_cluster(dots, cx, cy, group_r=45):
@@ -2117,7 +2254,10 @@ class EasyMacroApp(ctk.CTk):
         self._pv_tracker = PetTracker()                # ตัวจับตาแยกของหน้าต่างทดสอบ
         self.macro_playing = threading.Event()
         sw0 = self.winfo_screenwidth()
-        self.aim_region = [sw0 - 270, 60, sw0 - 20, 320]   # กรอบแผนที่ย่อ (เริ่มต้น: มุมขวาบน)
+        # กรอบแผนที่ย่อเริ่มต้น (มุมขวาบน) — ย่อตามจอ ไม่งั้นบนโน้ตบุ๊กกรอบใหญ่เกินแผนที่จริง
+        _s0 = ui_scale()
+        self.aim_region = [sw0 - int(270 * _s0), int(60 * _s0),
+                           sw0 - int(20 * _s0), int(320 * _s0)]
         # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
         self._walk_at_rest = threading.Event()    # ตั้ง = เดินออโต้ไม่ได้กดปุ่มค้างอยู่
@@ -2125,7 +2265,8 @@ class EasyMacroApp(ctk.CTk):
         self._anchor_img = None                   # ภาพแผนที่อ้างอิงของจุดยืนที่มาร์คไว้
         self._anchor_dot = None                   # ตำแหน่งวงฟ้าตัวเราตอนมาร์คจุดยืน (วิธีหลัก)
         sw = self.winfo_screenwidth()
-        self.anchor_region = [sw - 270, 20, sw - 20, 270]   # กรอบแผนที่เริ่มต้น: มุมขวาบน
+        self.anchor_region = [sw - int(270 * _s0), int(20 * _s0),
+                             sw - int(20 * _s0), int(270 * _s0)]   # กรอบเริ่มต้น: มุมขวาบน
 
         # หน้าต่างลอยบนสุด + โหมดย่อ
         self.topmost_on = True
@@ -3274,6 +3415,12 @@ class EasyMacroApp(ctk.CTk):
     # กรอบครอบแผนที่เรดาร์เต็ม 320×320 โดยตัวเรา(ธง)อยู่กลางกรอบพอดี ไอคอนปุ่มอยู่มุมล่างขวา
     MAP_ICON_TO_REGION = (244, 292, 320, 320)   # (offset x, offset y, กว้าง, สูง)
 
+    def map_icon_to_region(self):
+        """ค่าข้างบนย่อ/ขยายตามจอเครื่องนี้ — แผนที่ย่อในเกมเล็กลงตามความสูงจอ
+        (จอ 1080p แผนที่เหลือ ~240px ไม่ใช่ 320px) ถ้าไม่ย่อกรอบจะกินฉากรอบแผนที่เข้ามา"""
+        s = ui_scale()
+        return tuple(max(8, int(round(v * s))) for v in self.MAP_ICON_TO_REGION)
+
     def _auto_find_map_region(self):
         """หาแผนที่ย่อบนจอให้อัตโนมัติ: สแกนหาไอคอนปุ่มแผนที่สีฟ้า แล้วคำนวณกรอบจากมัน
         ตั้งให้ทั้งฟาร์มมอนและเฝ้าจุดยืนพร้อมกัน เสร็จแล้วเปิดหน้าต่างทดสอบให้ดูเลย"""
@@ -3324,7 +3471,7 @@ class EasyMacroApp(ctk.CTk):
         hit = find_map_icon(full[:, half:])
         if hit is None:
             return False
-        ox, oy, w, h = self.MAP_ICON_TO_REGION
+        ox, oy, w, h = self.map_icon_to_region()
         x1 = max(0, min(int(hit[0] + half) - ox, sw - w))
         y1 = max(0, min(int(hit[1]) - oy, sh - h))
         new_region = [x1, y1, x1 + w, y1 + h]
@@ -3364,7 +3511,7 @@ class EasyMacroApp(ctk.CTk):
                 return False
             ax1, ay1 = self.winfo_rootx(), self.winfo_rooty()
             ax2, ay2 = ax1 + self.winfo_width(), ay1 + self.winfo_height()
-            r = 340   # กล่องรอบกลางจอที่ตัวละคร/เป้าเล็งมักอยู่
+            r = int(scale_len(340))   # กล่องรอบกลางจอที่ตัวละคร/เป้าเล็งมักอยู่ (ย่อตามจอ)
             return (ax1 < cen[0] + r and ax2 > cen[0] - r
                     and ay1 < cen[1] + r and ay2 > cen[1] - r)
         except Exception:
@@ -3376,7 +3523,7 @@ class EasyMacroApp(ctk.CTk):
                 text="⚠️ หาไอคอนแผนที่ไม่เจอ — เปิดเกมให้เห็นแผนที่ หรือใช้ 🖱 ลากกรอบเอง",
                 text_color=ORANGE)
             return
-        ox, oy, w, h = self.MAP_ICON_TO_REGION
+        ox, oy, w, h = self.map_icon_to_region()
         x1 = max(0, min(int(icon_pos[0]) - ox, sw - w))
         y1 = max(0, min(int(icon_pos[1]) - oy, sh - h))
         self.aim_region = [x1, y1, x1 + w, y1 + h]
@@ -3712,10 +3859,11 @@ class EasyMacroApp(ctk.CTk):
                 ax = -ax
             if cfg["swap_ud"]:
                 ay = -ay
-            px = center[0] + ax * 8.0
-            py = center[1] + ay * 8.0
+            k = 8.0 * ui_scale()   # ค่าประมาณวัดจากจอ 1440p — จอเล็กระยะบนจอสั้นลงตาม
+            px = center[0] + ax * k
+            py = center[1] + ay * k
         # ตำแหน่งที่ฉายได้คือ 'เท้า' ของมอนบนพื้น — เล็งสูงขึ้นนิดให้ชี้กลางลำตัว
-        return px, py - 30
+        return px, py - scale_len(30)
 
     def _read_hpbar(self, hpbar_reg):
         """อ่านความกว้างหลอดเลือดมอนเป้าหมาย (แถบแดงกลางบนจอ) -> px (0 = ไม่ได้เล็งโดนมอน)"""
@@ -3742,15 +3890,17 @@ class EasyMacroApp(ctk.CTk):
             checked[0] += 1
             self.mouse_ctl.position = (int(sx), int(sy))
             self._sleep_unless_stopped(self.aim_running, 0.02)
-            return self._read_hpbar(hpbar_reg) > 80
+            return self._read_hpbar(hpbar_reg) > scale_len(80)
 
         if hit(bx, by):
             return True   # ฉายตรงเลย — cal ดี ไม่ต้องกวาด
         # กวาดเป็นวงขยายจากจุดที่ฉาย (เจอตัวใกล้จุดฉายสุดก่อน = น่าจะเป้าที่ตั้งใจ)
         # จำกัดจำนวนจุด กันช้าเกิน — พอ cal เข้าที่แล้วรอบหน้าจะไม่ต้องกวาดอีก
-        r = 55
-        while r <= 640 and checked[0] < 140:
-            steps = max(6, int(2 * _m.pi * r / 60))
+        step_r = max(20, int(scale_len(55)))   # รัศมี/ระยะกวาด ย่อตามจอ
+        r = step_r
+        r_max = scale_len(640)
+        while r <= r_max and checked[0] < 140:
+            steps = max(6, int(2 * _m.pi * r / max(20, scale_len(60))))
             for i in range(steps):
                 if not self.aim_running.is_set():
                     return False
@@ -3758,9 +3908,10 @@ class EasyMacroApp(ctk.CTk):
                 sx, sy = bx + r * _m.cos(a), by + r * _m.sin(a)
                 if hit(sx, sy):
                     # ค่อยๆ จูน cal: อยากให้ฉาย offset นี้ไปตรงตำแหน่งที่เจอ
-                    self._learn_aim(cfg, ax, ay, sx - center[0], sy - center[1] + 30)
+                    self._learn_aim(cfg, ax, ay, sx - center[0],
+                                    sy - center[1] + scale_len(30))
                     return True
-            r += 55
+            r += step_r
         self.mouse_ctl.position = (int(bx), int(by))   # ไม่เจอ กลับไปจุดที่ฉาย
         return False
 
@@ -3851,7 +4002,7 @@ class EasyMacroApp(ctk.CTk):
                 bars[kind] = None
                 continue
             peaks[kind] = max(peaks.get(kind, 1), w)
-            if peaks[kind] >= 40:
+            if peaks[kind] >= scale_len(40):
                 pcts[kind] = w / peaks[kind] * 100
         return pcts
 
@@ -3891,6 +4042,10 @@ class EasyMacroApp(ctk.CTk):
     AIM_LOST_SECS = 0.5  # เป้าหายนานเกินนี้ = มอนตายแล้ว เลิกตี
     AIM_REFINE_R = 170   # ครึ่งกว้างหน้าต่างเล็งละเอียดบนจอ (จับก้อนที่ขยับ = ตัวมอนจริง)
 
+    def aim_refine_r(self):
+        """AIM_REFINE_R ย่อตามจอ — 340px บนจอสูง 768 คือ 44% ของจอ (ดูดฉาก/UI เข้ามา)"""
+        return max(60, int(scale_len(self.AIM_REFINE_R)))
+
     def _farm_attack_aimed(self, cfg):
         """โหมดเล็งตัว: ล็อคเป้ามอนตัวเดิม เล็งเม้าส์ตาม ~20 ครั้ง/วิ พร้อมเล็งดักหน้า
         มอนที่กำลังวิ่ง แล้วกดสกิลตามรอบของมันโดยไม่หยุดเล็ง — แม่นและไวสุดที่ทำได้
@@ -3902,6 +4057,9 @@ class EasyMacroApp(ctk.CTk):
         region = cfg["region"]
         rx1, ry1 = region[0], region[1]
         rw, rh = region[2] - rx1, region[3] - ry1
+        ms = map_scale(rw)               # ระยะบนแผนที่ย่อ ย่อตามขนาดแผนที่จริงของจอนี้
+        self_px = 9 * ms                 # รัศมีจุดตัวเรา (ตัดออกจากรายชื่อมอน)
+        search_px = max(8, int(self.AIM_SEARCH * ms))   # หน้าต่างเกาะเป้าเดิม
         # ตัวเราบนแผนที่ — ระหว่างตีเรายืนกับที่ หาครั้งเดียวตอนเริ่มพอ
         pdot = find_player_dot(grab_bgr(region))
         cx, cy = pdot if pdot else (rw / 2, rh / 2)
@@ -3949,11 +4107,11 @@ class EasyMacroApp(ctk.CTk):
                 found = []
             # แปลงกลับเป็นพิกัดเต็มกรอบ + ตัดไอคอนตัวเรากลางแผนที่ทิ้ง
             dots = [(x + off[0], y + off[1], a) for x, y, a in found
-                    if abs(x + off[0] - cx) > 9 or abs(y + off[1] - cy) > 9]
+                    if abs(x + off[0] - cx) > self_px or abs(y + off[1] - cy) > self_px]
             # ตัดสัตว์เลี้ยงตามตำแหน่งที่จับตาไว้ (ภาพนี้เป็นแค่ส่วนเล็กๆ ไม่พออัปเดตสถานะ)
             dots = self._pet_tracker.filter(dots)
             now = time.time()
-            pick = pick_target(dots, tgt, cx, cy, cfg["reach"], self.AIM_SEARCH)
+            pick = pick_target(dots, tgt, cx, cy, cfg["reach"], search_px)
             if pick is None:
                 if lost_since is None:
                     lost_since = now
@@ -3975,7 +4133,7 @@ class EasyMacroApp(ctk.CTk):
                 px, py = self._aim_screen_point(cfg, center, ax, ay)
                 # เล็งละเอียด: ทุก ~0.12 วิ เทียบภาพรอบจุดเล็ง 2 เฟรม หา "ก้อนที่ขยับ"
                 # (ตรึงกรอบบนกริด 32px ให้สองเฟรมแคปตำแหน่งเดียวกันเป๊ะ ถึงจะเทียบได้)
-                R = self.AIM_REFINE_R
+                R = self.aim_refine_r()
                 gx = max(0, min(sw - 2 * R, ((int(px) >> 5) << 5) - R))
                 gy = max(0, min(sh - 2 * R, ((int(py) >> 5) << 5) - R))
                 org = (gx, gy)
@@ -4013,6 +4171,13 @@ class EasyMacroApp(ctk.CTk):
     def _farm_loop(self, cfg):
         region = cfg["region"]
         rw, rh = region[2] - region[0], region[3] - region[1]
+        # ระยะบน "พิกัดแผนที่ย่อ" ทุกค่าวัดจากแผนที่กว้าง 320px (จอ 2560x1440) —
+        # จอเล็กแผนที่เล็กตาม เดินเท่ากันแต่จุดบนแผนที่เลื่อนน้อย px ลง ถ้าไม่ย่อเกณฑ์
+        # บอทจะเข้าใจว่า "ติดกำแพง" ตลอดและระยะตี/หลบกว้างเกินจริง
+        ms = map_scale(rw)
+        stuck_px = 2 * ms         # ขยับน้อยกว่านี้ใน 1 ช่วง = ติดกำแพง
+        self_px = 9 * ms          # รัศมีจุดตัวเราบนแผนที่ (ตัดออกจากรายชื่อมอน)
+        near_px2 = (12 * ms) ** 2   # ระยะถือว่า "มอนตัวเดิม" (blacklist)
         center = window_center(cfg["hwnd"]) if cfg["hwnd"] else None
         if center is None:
             center = (self.winfo_screenwidth() // 2, self.winfo_screenheight() // 2)
@@ -4085,6 +4250,9 @@ class EasyMacroApp(ctk.CTk):
         portal_trk = PortalTracker()   # ยืนยันจุดวาร์ปจริง กันเอฟเฟกต์สกิลฟ้าหลอกให้หนีรัวๆ
         # กรอบหลอดเลือด 'มอนเป้าหมาย' (แถบแดงกลางบนจอ) — ยืนยันว่าเล็งโดนมอนจริง
         hpbar_reg = target_hpbar_region(self.winfo_screenwidth(), self.winfo_screenheight())
+        # เกณฑ์ความกว้างหลอดเลือดมอน (px) — ย่อตามจอ ไม่งั้นบนจอเล็กหลอดเต็มยังไม่ถึงเกณฑ์
+        hp_on = scale_len(80)    # กว้างกว่านี้ = เล็งโดนมอนจริง
+        hp_off = scale_len(20)   # แคบกว่านี้ = หลอดหาย (มอนตาย)
 
         def unstick(cur_keys):
             """ติดสิ่งกีดขวาง: ถอยนิด + 'เลียบกำแพง' (เดินตั้งฉากทิศที่จะไป) ให้อ้อมสิ่งกีดขวาง
@@ -4263,7 +4431,7 @@ class EasyMacroApp(ctk.CTk):
                 if blacklist:   # ข้ามมอนที่พิสูจน์แล้วว่าเดินไม่ถึง/ตีไม่เข้า (มีหมดอายุ)
                     blacklist[:] = [b for b in blacklist if b[2] > now]
                     dots = [d for d in dots
-                            if all((d[0] - b[0]) ** 2 + (d[1] - b[1]) ** 2 > 12 ** 2
+                            if all((d[0] - b[0]) ** 2 + (d[1] - b[1]) ** 2 > near_px2
                                    for b in blacklist)]
                 # โหมดปักหลัก: ยืนจุดเริ่ม เดินหามอนแค่รอบๆ ในรัศมี แล้วกลับจุดเดิม
                 # (ไม่ไล่มอนไกล/หลังกำแพง — แก้ปัญหาเดินติดขอบ)
@@ -4376,7 +4544,7 @@ class EasyMacroApp(ctk.CTk):
                         if roam_pc and pdot:
                             moved = max(moved, ((pdot[0] - roam_pc[0]) ** 2
                                                 + (pdot[1] - roam_pc[1]) ** 2) ** 0.5)
-                        if moved < 2:
+                        if moved < stuck_px:
                             unstick(tuple(held))
                             roam_dir = None
                         roam_gray, roam_pc, roam_t = None, None, 0.0
@@ -4406,10 +4574,10 @@ class EasyMacroApp(ctk.CTk):
                     if cfg["aim_mode"]:
                         self._aim_search(cfg, center, tgt, pc, hpbar_reg)
                     hp_w = self._read_hpbar(hpbar_reg)   # หลอดเลือดมอนเป้าหมาย (กลางบนจอ)
-                    if hp_w > 80:
+                    if hp_w > hp_on:
                         hp_seen = True
                     # จับคิลแม่นจากหลอด: เคยเห็นหลอด แล้วหาย = มอนตายจริง -> เปลี่ยนเป้าทันที
-                    if hp_seen and hp_w < 20:
+                    if hp_seen and hp_w < hp_off:
                         atk_pos, atk_rounds, hp_seen = None, 0, False
                         stat_kills += 1
                         tuner.record("kill")
@@ -4424,7 +4592,7 @@ class EasyMacroApp(ctk.CTk):
                             "🛡 มอนอึด/หลอดไม่ลด — ข้ามไปก่อน" if hp_seen
                             else "🙅 ตีไม่เข้า/เอื้อมไม่ถึง — ข้ามไปหาตัวอื่น", ORANGE)
                         continue
-                    tag = "✅ เลือดมอนขึ้น (เล็งโดน)" if hp_w > 80 else "(ยังไม่เห็นหลอด)"
+                    tag = "✅ เลือดมอนขึ้น (เล็งโดน)" if hp_w > hp_on else "(ยังไม่เห็นหลอด)"
                     self._set_aim_status(
                         f"⚔️ กำลังตี {tag} ({len(dots)} ตัวรอบตัว)", GREEN)
                     self._farm_attack(cfg)
@@ -4453,7 +4621,7 @@ class EasyMacroApp(ctk.CTk):
                         if prog_pc and pdot:
                             moved = max(moved, ((pdot[0] - prog_pc[0]) ** 2
                                                 + (pdot[1] - prog_pc[1]) ** 2) ** 0.5)
-                        if moved < 2:
+                        if moved < stuck_px:
                             stuck_n += 1
                             tuner.record("stuck")
                             unstick(tuple(held))   # ครั้งแรกเลียบฝั่งหนึ่ง ครั้งสองสลับอีกฝั่ง
@@ -4607,6 +4775,9 @@ class EasyMacroApp(ctk.CTk):
         region = cfg["region"]
         rx1, ry1 = region[0], region[1]
         rw, rh = region[2] - rx1, region[3] - ry1
+        ms = map_scale(rw)               # ระยะบนแผนที่ย่อ ย่อตามขนาดแผนที่จริงของจอนี้
+        self_px = 9 * ms
+        search_px = max(8, int(self.AIM_SEARCH * ms))
         center = window_center(cfg["hwnd"]) if cfg["hwnd"] else None
         if center is None:
             center = (self.winfo_screenwidth() // 2, self.winfo_screenheight() // 2)
@@ -4668,10 +4839,10 @@ class EasyMacroApp(ctk.CTk):
                     frame = mask_ui_icons(frame)
                 found = find_red_dots(frame, sensitivity=cfg["sens"], center_ignore=0)
                 dots = [(x + off[0], y + off[1], a) for x, y, a in found
-                        if abs(x + off[0] - cx) > 9 or abs(y + off[1] - cy) > 9]
+                        if abs(x + off[0] - cx) > self_px or abs(y + off[1] - cy) > self_px]
                 dots = self._point_tracker.update(dots, cx, cy, t0) if off == (0, 0) \
                     else self._point_tracker.filter(dots)
-                pick = pick_target(dots, tgt, cx, cy, cfg["reach"], self.AIM_SEARCH)
+                pick = pick_target(dots, tgt, cx, cy, cfg["reach"], search_px)
                 now = time.time()
                 if pick is None:
                     if lost_since is None:
@@ -4693,7 +4864,7 @@ class EasyMacroApp(ctk.CTk):
                     px, py = self._aim_screen_point(cfg, center,
                                                     tgt[0] + lx - cx, tgt[1] + ly - cy)
                     # เล็งละเอียดด้วยภาพจอ (ก้อนที่ขยับ = ตัวมอนจริง)
-                    R = self.AIM_REFINE_R
+                    R = self.aim_refine_r()
                     gx = max(0, min(sw - 2 * R, ((int(px) >> 5) << 5) - R))
                     gy = max(0, min(sh - 2 * R, ((int(py) >> 5) << 5) - R))
                     org = (gx, gy)
@@ -5580,22 +5751,6 @@ class EasyMacroApp(ctk.CTk):
         st("⚠️ กดปุ่มกลับแล้วไม่ถึงหน้าเลือกเซิฟเวอร์", RED)
         return False
 
-    def _locked_char_on_screen(self):
-        """ตัวละครที่ล็อคไว้อยู่ในรายชื่อหน้าเลือกตัวละครที่เห็นอยู่ตอนนี้ไหม
-
-        ใช้ยืนยันว่า 'อยู่เซิฟถูกแล้ว' — เจอชื่อ = ไม่ต้องเสียเวลาย้อนไปเลือกเซิฟใหม่
-        ไม่ได้ล็อคตัวละครไว้ = ตอบใช่ (ไม่มีข้อมูลให้เช็ค ก็ไม่ต้องย้อน)"""
-        tpl = None
-        try:
-            import numpy as np
-            from PIL import Image
-            img = Image.open(LOGIN_CHAR_FILE).convert("RGB")
-            tpl = np.array(img)[:, :, ::-1].copy()
-        except Exception:
-            return True
-        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        return find_cue(grab_bgr((0, 0, int(sw * 0.26), sh)), tpl, 0.70) is not None
-
     def _login_server_tpl(self):
         """ภาพชื่อเซิฟที่ล็อคไว้ (สแกนเองจากจอ) หรือ None ถ้ายังไม่เคยล็อค
 
@@ -5716,7 +5871,10 @@ class EasyMacroApp(ctk.CTk):
             if menu is not None:
                 st("🔌 ไม่ได้อยู่ในเกม (ค้างหน้าเมนู) — คลิกล็อกอินกลับเข้าเกมแทน", ORANGE)
                 if menu == "char":
-                    return self._login_char_screen_to_game(rev, st)
+                    # ค้างหน้าเลือกตัวละคร: ถอยไปหน้าเซิฟก่อน (ตัดการเชื่อมต่อจริง)
+                    # ไม่งั้นเข้าเกมได้แต่เลือดไม่ฟื้น
+                    if not self._login_goto_server_screen(rev, st):
+                        return False
                 return self._login_server_screen_to_game(rev, st)
             st("🚪 ตายแล้ว — ออกจากระบบทันที (ใช้บั๊กเกิดจุดเดิมเลือดเต็ม)", ORANGE)
             hit = None
@@ -5740,16 +5898,13 @@ class EasyMacroApp(ctk.CTk):
                 st("⚠️ ออกจากระบบแล้วแต่ไม่เจอหน้าเลือกตัวละคร", RED)
                 return False
             time.sleep(0.5)
-            # อยู่หน้าเลือกตัวละครแล้ว — ปกติเป็นเซิฟเดิมที่เพิ่งเล่นอยู่ เข้าเกมต่อได้เลย
-            # (ทางนี้ไวสุด ~8 วิ) ย้อนไปหน้าเลือกเซิฟเฉพาะตอน "ล็อคเซิฟไว้แต่ดูแล้ว
-            # ไม่ใช่เซิฟนั้น" — ดูจากตัวละครที่ล็อคว่ายังอยู่ในรายชื่อหน้านี้ไหม
-            if self._login_server_tpl() is not None and not self._locked_char_on_screen():
-                st("🌏 ไม่เจอตัวละครที่ล็อค — ย้อนไปเลือกเซิฟที่ล็อคไว้", ORANGE)
-                if not self._login_goto_server_screen(rev, st):
-                    return False
-                if not self._login_server_screen_to_game(rev, st):
-                    return False
-            elif not self._login_char_screen_to_game(rev, st):
+            # ต้องย้อนถึง "หน้าเลือกเซิฟเวอร์" เสมอ แล้วค่อยเชื่อมต่อกลับเข้าไปใหม่
+            # (ยืนยันจากการใช้จริง 2026-07-27): แค่ออกมาหน้าเลือกตัวละครแล้วกดเล่นซ้ำ
+            # เซิฟยังถือเซสชันเดิมอยู่ — เลือดไม่ฟื้น. ถอยถึงหน้าเซิฟ = ตัดการเชื่อมต่อจริง
+            # เข้าใหม่ถึงได้เกิดจุดเดิมเลือดเต็ม
+            if not self._login_goto_server_screen(rev, st):
+                return False
+            if not self._login_server_screen_to_game(rev, st):
                 return False
             wins = find_game_windows(title)
             if wins:
@@ -5796,7 +5951,9 @@ class EasyMacroApp(ctk.CTk):
             self.walk_paused.clear()
 
     def _login_menu_recover(self, cfg, rev, st, at_char_screen):
-        """หลุดมาค้างหน้าเมนู (เลือกเซิฟ/ตัวละคร) ทั้งที่ไม่ได้ตาย — คลิกล็อกอินกลับเข้าเกมให้"""
+        """หลุดมาค้างหน้าเมนู (เลือกเซิฟ/ตัวละคร) ทั้งที่ไม่ได้ตาย — คลิกล็อกอินกลับเข้าเกมให้
+
+        กรณีนี้ไม่ได้ตาย จึงเข้าเกมจากหน้าที่ค้างอยู่ได้เลย (ไม่ต้องถอยไปตัดการเชื่อมต่อ)"""
         self.relog_active.set()
         self.walk_paused.set()
         try:
@@ -6497,7 +6654,7 @@ class EasyMacroApp(ctk.CTk):
                         bars[kind] = None   # แถบหาย — หาใหม่รอบหน้า
                         continue
                     peaks[kind] = max(peaks[kind], w)
-                    if peaks[kind] >= 40:
+                    if peaks[kind] >= scale_len(40):
                         pcts[kind] = w / peaks[kind] * 100
                 if miss:
                     self._set_heal_status(f"🔍 หาแถบ{'/'.join(miss)}ไม่เจอ — เปิดเกมให้เห็น (ลองใหม่ทุก 5 วิ)", ORANGE)
@@ -8020,6 +8177,30 @@ start "" /d "{exe_dir}" "{exe_path}"
         self.after(0, self._on_close)
 
     # ---------------------------------------------- บันทึก/โหลดค่า ----
+    def _fit_region(self, reg, saved_screen, min_side):
+        """ตรวจ+ปรับกรอบที่บันทึกไว้ให้ใช้กับจอเครื่องนี้ได้ — คืน None ถ้าใช้ไม่ได้เลย
+
+        ย้ายเครื่อง/เปลี่ยนความละเอียดแล้วกรอบเดิมมักหลุดนอกจอ (เช่นกรอบ x=2212 บนจอ
+        กว้าง 1920) แคปแล้วได้ภาพดำ — บอทมองไม่เห็นอะไรเลยตั้งแต่เปิดโปรแกรม
+        ถ้ารู้ขนาดจอตอนบันทึกก็ย่อตามสัดส่วนให้ ไม่รู้ก็ใช้ค่าเริ่มต้นของจอนี้แทน"""
+        if not (isinstance(reg, list) and len(reg) == 4
+                and all(isinstance(v, (int, float)) for v in reg)):
+            return None
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        x1, y1, x2, y2 = (int(v) for v in reg)
+        if (isinstance(saved_screen, list) and len(saved_screen) == 2
+                and all(isinstance(v, int) and v > 0 for v in saved_screen)
+                and tuple(saved_screen) != (sw, sh)):
+            fx, fy = sw / saved_screen[0], sh / saved_screen[1]
+            x1, x2 = int(x1 * fx), int(x2 * fx)
+            y1, y2 = int(y1 * fy), int(y2 * fy)
+        w, h = x2 - x1, y2 - y1
+        if w < min_side or h < min_side or w > sw or h > sh:
+            return None
+        x1 = max(0, min(x1, sw - w))
+        y1 = max(0, min(y1, sh - h))
+        return [x1, y1, x1 + w, y1 + h]
+
     def _load_config(self):
         try:
             with open(CONFIG_FILE, encoding="utf-8") as f:
@@ -8056,15 +8237,15 @@ start "" /d "{exe_dir}" "{exe_path}"
             self.click_mode.set(cfg.get("click_mode", "ตามเม้าส์"))
             if cfg.get("walk_pattern") in WALK_PATTERNS:
                 self.walk_pattern.set(cfg["walk_pattern"])
-            reg = cfg.get("anchor_region")
-            if (isinstance(reg, list) and len(reg) == 4
-                    and all(isinstance(v, int) for v in reg)
-                    and reg[2] - reg[0] >= 40 and reg[3] - reg[1] >= 40):
+            # กรอบแผนที่จาก config: ถ้าเป็นค่าที่ตั้งไว้บนจอความละเอียดอื่น (ย้ายเครื่อง/
+            # เปลี่ยนความละเอียด) กรอบจะหลุดออกนอกจอ = แคปได้ภาพดำ บอทตาบอดทั้งระบบ
+            # จึงย่อ-ย้ายให้พอดีจอนี้ก่อนใช้ (ทำครั้งเดียวตอนโหลด)
+            saved_screen = cfg.get("screen_size")
+            reg = self._fit_region(cfg.get("anchor_region"), saved_screen, 40)
+            if reg:
                 self.anchor_region = reg
-            areg = cfg.get("aim_region")
-            if (isinstance(areg, list) and len(areg) == 4
-                    and all(isinstance(v, int) for v in areg)
-                    and areg[2] - areg[0] >= 60 and areg[3] - areg[1] >= 60):
+            areg = self._fit_region(cfg.get("aim_region"), saved_screen, 60)
+            if areg:
                 self.aim_region = areg
             saved_heal = cfg.get("heal_rows")
             if not saved_heal and cfg.get("heal_key"):
@@ -8190,6 +8371,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "walk_step": self.walk_step.get(),
             "walk_pause": self.walk_pause.get(),
             "anchor_region": self.anchor_region,
+            # จำขนาดจอที่ตั้งกรอบไว้ — เปิดบนเครื่อง/ความละเอียดอื่นจะได้ย่อกรอบให้พอดีเอง
+            "screen_size": [self.winfo_screenwidth(), self.winfo_screenheight()],
             "anchor_interval": self.anchor_interval.get(),
             "anchor_tol": self.anchor_tol.get(),
             "aim_region": self.aim_region,
