@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.25.0"
+APP_VERSION = "1.25.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -716,11 +716,22 @@ def bg_mouse_move(hwnd, screen_x, screen_y):
 # แนวทางเดียวกับโปรเจกต์ fARMER — ใช้ทำ auto-aim เอาเม้าส์ไปชี้มอนที่ใกล้กลางจอสุด
 
 def grab_bgr(bbox):
-    """แคปหน้าจอในกรอบที่กำหนด คืนเป็นภาพ BGR (numpy) สำหรับ OpenCV"""
+    """แคปหน้าจอในกรอบที่กำหนด คืนเป็นภาพ BGR (numpy) สำหรับ OpenCV
+
+    ลองซ้ำเมื่อ Windows ไม่ให้แคปชั่วคราว — เกิดได้จริงตอนฟาร์มยาว: จอล็อก/จอหลับ,
+    ไดรเวอร์จอรีเซ็ตตอนเกมสลับ fullscreen, หน้ายืนยันสิทธิ์ของ Windows บังจอ
+    (เจอปัญหาจริง: พลาดครั้งเดียวทำให้ลูปเฝ้าตายจบเงียบทั้งคืน)"""
     from PIL import ImageGrab
     import numpy as np
-    img = ImageGrab.grab(bbox=tuple(bbox))
-    return np.array(img)[:, :, ::-1].copy()   # RGB -> BGR
+    last = None
+    for i in range(3):
+        try:
+            img = ImageGrab.grab(bbox=tuple(bbox))
+            return np.array(img)[:, :, ::-1].copy()   # RGB -> BGR
+        except Exception as e:
+            last = e
+            time.sleep(0.2 * (i + 1))
+    raise last
 
 
 def find_monsters(frame_bgr, templates, threshold):
@@ -1697,12 +1708,15 @@ def buff_zone(origin=(0, 0), mp_bar=None):
 
     วัดจากเกมจริง 2026-07-27: ไอคอนบัพเรียงแนวนอนใต้แถบ MP ขนาดช่องละ ~40px
     ห่างกัน ~43px กรอบไอคอนเป็นเส้นขอบสีขาว — เกาะตำแหน่งจากแถบ MP ที่หาเจอจริง
-    (แถบ MP หาไม่เจอ = ใช้ระยะประมาณจากมุมจอ)"""
+    (แถบ MP หาไม่เจอ = ใช้ระยะประมาณจากมุมจอ)
+
+    บัพเยอะจนล้นเป็นหลายบรรทัด (เจอจากผู้ใช้ 2026-07-28: สาย Wizard บัพ 5 ตัว
+    ขึ้น 2 บรรทัด) — โซนจึงสูงพอครอบ 3 บรรทัด ไม่งั้นนับได้แค่บรรทัดแรก"""
     if mp_bar:
         x1, y1 = mp_bar[0] - int(scale_len(4)), mp_bar[3] + int(scale_len(4))
     else:
         x1, y1 = origin[0] + int(scale_len(16)), origin[1] + int(scale_len(149))
-    return [x1, y1, x1 + int(scale_len(464)), y1 + int(scale_len(58))]
+    return [x1, y1, x1 + int(scale_len(464)), y1 + int(scale_len(150))]
 
 
 def find_buff_icons(zone_bgr):
@@ -1732,11 +1746,13 @@ def find_buff_icons(zone_bgr):
         if a / float(w * h) > 0.35:
             continue   # ตัน = ก้อนขาวในรูปไอคอน ไม่ใช่กรอบ
         out.append((x, y, w, h))
-    out.sort(key=lambda t: t[0])
-    # ตัดกรอบที่ทับกันเอง (ก้อนเดียวถูกนับซ้ำ)
+    # เรียงบน→ล่าง แล้วซ้าย→ขวา (บัพเยอะจะขึ้นหลายบรรทัด)
+    out.sort(key=lambda t: (t[1] // max(1, int(scale_len(30))), t[0]))
+    # ตัดกรอบที่ทับกันเอง (ก้อนเดียวถูกนับซ้ำ) — ต้องเทียบทั้งแกน x และ y
     kept = []
     for it in out:
-        if all(abs(it[0] - k[0]) > scale_len(20) for k in kept):
+        if all(abs(it[0] - k[0]) > scale_len(20) or abs(it[1] - k[1]) > scale_len(20)
+               for k in kept):
             kept.append(it)
     return kept
 
@@ -2781,18 +2797,22 @@ class EasyMacroApp(ctk.CTk):
         self.buff_btn.pack(fill="x", pady=(14, 6))
 
     def count_buff_icons(self):
-        """นับไอคอนสถานะบัพบนจอตอนนี้ -> จำนวน (หาแถบมานาเป็นหลักอ้างอิงตำแหน่ง)"""
-        origin = (0, 0)
-        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
-        if wins:
-            origin = window_origin(wins[0][0])
-        mp = find_mp_bar(origin)
-        if mp is None:
-            mp = find_hp_bar(origin)
-            if mp is not None:   # ไม่เจอแถบมานา — ใช้แถบเลือดแล้วเลื่อนลงมา 1 แถว
-                mp = [mp[0], mp[1] + (mp[3] - mp[1]), mp[2], mp[3] + (mp[3] - mp[1])]
-        zone = buff_zone(origin, mp)
+        """นับไอคอนสถานะบัพบนจอตอนนี้ -> จำนวน (หาแถบมานาเป็นหลักอ้างอิงตำแหน่ง)
+
+        ห้าม raise ออกไปเด็ดขาด — ถูกเรียกจากลูปเฝ้าตาย/กดบัพ ถ้าแคปจอพลาดแล้วเด้ง
+        ออกไปจะลากให้ระบบทั้งลูปหยุด (บทเรียนจริง 2026-07-28)"""
+        zone = buff_zone((0, 0), None)
         try:
+            origin = (0, 0)
+            wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+            if wins:
+                origin = window_origin(wins[0][0])
+            mp = find_mp_bar(origin)
+            if mp is None:
+                mp = find_hp_bar(origin)
+                if mp is not None:   # ไม่เจอแถบมานา — ใช้แถบเลือดแล้วเลื่อนลงมา 1 แถว
+                    mp = [mp[0], mp[1] + (mp[3] - mp[1]), mp[2], mp[3] + (mp[3] - mp[1])]
+            zone = buff_zone(origin, mp)
             return len(find_buff_icons(grab_bgr(zone))), zone
         except Exception:
             return 0, zone
@@ -6080,29 +6100,60 @@ class EasyMacroApp(ctk.CTk):
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         death_times = []
         wst = {}   # ตัวนับของระบบเฝ้าหลุดเซิฟ/เกมหาย (นับข้ามรอบ)
-        try:
-            while self.revive_running.is_set():
-                if find_respawn_button(grab_bgr((0, 0, sw, sh))) is not None:
-                    now = time.time()
+        errs = 0   # จำนวนรอบที่สะดุดติดกัน (แคปจอไม่ได้ ฯลฯ)
+        stop_msg = None
+        while self.revive_running.is_set():
+            # กันทั้งลูปตายเพราะสะดุดรอบเดียว: ห่อทีละรอบ สะดุดก็ข้ามไปรอบหน้า
+            # (เดิมห่อทั้งลูป — แคปจอพลาดครั้งเดียวตอนจอล็อก = ระบบดับเงียบทั้งคืน)
+            try:
+                now = time.time()
+                if wst.get("retry_at") and now >= wst["retry_at"]:
+                    # ถึงเวลาลองกู้เกมใหม่ — ปลดธงพักให้ระบบตรวจกลับมาทำงาน
+                    wst["retry_at"] = 0
+                    self.relog_active.clear()
+                    self.walk_paused.clear()
+                if now < wst.get("retry_at", 0):
+                    # กำลังรอลองกู้เกมใหม่ — ระบบอื่นพักอยู่ (relog_active ค้างไว้)
+                    left = int(wst["retry_at"] - now)
+                    self._set_revive_status(
+                        f"⏳ กู้เกมไม่สำเร็จ (ครั้งที่ {wst.get('fail', 0)}) — "
+                        f"รออีก {left} วิ แล้วลองใหม่", ORANGE)
+                elif find_respawn_button(grab_bgr((0, 0, sw, sh))) is not None:
                     death_times[:] = [t for t in death_times if now - t < 60]
                     death_times.append(now)
                     if len(death_times) >= 5:
-                        self._set_revive_status(
-                            "🛑 ตายซ้ำถี่เกินไป (5 ครั้ง/นาที) — จุดฟาร์มอันตรายไป? หยุดเฝ้าแล้ว", RED)
+                        stop_msg = ("🛑 ตายซ้ำถี่เกินไป (5 ครั้ง/นาที) — "
+                                    "จุดฟาร์มอันตรายไป? หยุดเฝ้าแล้ว")
                         break
-                    self._revive_do(cfg)
+                    if self._revive_do(cfg) is not False:
+                        death_times.clear()   # จัดการรอบนี้ผ่าน — เริ่มนับใหม่
                 elif (bool(self.autoopen_on.get()) and not self.relog_active.is_set()
                         and not self._login_busy.is_set()
                         and not self._watch_disconnect(cfg, wst)):
-                    break   # เกมหาย/หลุดเซิฟแล้วกู้กลับไม่สำเร็จ — หยุดเฝ้า (แจ้งเตือนแล้ว)
+                    stop_msg = ("🛑 กู้เกมกลับไม่สำเร็จหลายครั้งติดกัน — หยุดเฝ้าแล้ว "
+                                "(เกมปิด/เซิฟล่มนาน?)")
+                    break
                 elif self._revive_home is None:
                     self._set_revive_status(
                         "👀 เฝ้าอยู่ — ยังไม่มาร์คจุดฟาร์ม (ตายจะเกิดใหม่แต่ไม่เดินกลับ)", ORANGE)
                 else:
                     self._set_revive_status("👀 เฝ้าอยู่ — ตัวละครยังไม่ตาย", GREEN)
-                self._sleep_unless_stopped(self.revive_running, 1.0)
-        except Exception as e:
-            self._set_revive_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+                errs = 0
+            except Exception as e:
+                errs += 1
+                msg = str(e) or type(e).__name__
+                self._set_revive_status(
+                    f"⚠️ สะดุดชั่วคราว {errs}/15 ({msg}) — ยังเฝ้าต่ออยู่", ORANGE)
+                if errs >= 15:   # สะดุดติดกันนานจริง (จอดับ/เกมปิด) ค่อยยอมหยุด
+                    stop_msg = f"🛑 แคปหน้าจอไม่ได้ติดกัน 15 ครั้ง ({msg}) — หยุดเฝ้าแล้ว"
+                    break
+                self._sleep_unless_stopped(self.revive_running, 2.0)
+            self._sleep_unless_stopped(self.revive_running, 1.0)
+        if stop_msg:
+            # หยุดเองเมื่อไหร่ต้องบอกให้รู้เสมอ — ทั้งบนจอ, Discord และ log ในโปรแกรม
+            self._set_revive_status(stop_msg, RED)
+            self._push_mini_log(stop_msg)
+            self._notify(stop_msg)
         self.revive_running.clear()
         self.after(0, self._update_revive_ui)
 
@@ -6562,11 +6613,10 @@ class EasyMacroApp(ctk.CTk):
                 return True
             wst["miss"] = 0
             if self._game_open_do(cfg, self.revive_running, self._set_revive_status):
+                wst["fail"] = 0
                 self._resume_after_login()
                 return True
-            self._notify("⚠️ เกมหาย/หลุดเซิฟ แล้วเปิดเกมกลับไม่สำเร็จ — หยุดทำงานแล้ว มาดูหน่อย")
-            self.after(0, self._stop_all_actions)   # หยุดทุกระบบ กันกดปุ่มใส่จอที่ไม่ใช่เกม
-            return False
+            return self._retry_later(wst, "เปิดเกมกลับไม่สำเร็จ")
         wst["miss"] = 0
         if now < wst.get("menu_next", 0):
             return True
@@ -6581,11 +6631,35 @@ class EasyMacroApp(ctk.CTk):
         at_char = menu == "char"
         self._set_revive_status("🔌 หลุดจากเกมมาหน้าเมนู — กำลังคลิกล็อกอินกลับเข้าเกม...", ORANGE)
         if self._login_menu_recover(cfg, self.revive_running, self._set_revive_status, at_char):
+            wst["fail"] = 0
             self._resume_after_login()
             return True
-        self._notify("⚠️ หลุดเซิฟแล้วล็อกอินกลับไม่สำเร็จ — หยุดทำงานแล้ว มาดูหน่อย")
-        self.after(0, self._stop_all_actions)   # หยุดทุกระบบ กันกดปุ่มใส่หน้าเมนูต่อ
-        return False
+        return self._retry_later(wst, "ล็อกอินกลับไม่สำเร็จ")
+
+    RETRY_WAIT = 60.0     # กู้ไม่สำเร็จ รอเท่านี้แล้วลองใหม่ (เซิฟรีสตาร์ท/แพตช์ ใช้เวลา)
+    RETRY_MAX = 10        # ลองซ้ำได้กี่ครั้งก่อนยอมหยุด (~10-20 นาที)
+
+    def _retry_later(self, wst, why):
+        """กู้เกมไม่สำเร็จ — อย่าเพิ่งหยุดทั้งระบบ ตั้งเวลาลองใหม่แทน
+
+        เดิมพลาดครั้งเดียวหยุดถาวร ซึ่งเจอบ่อยมากตอนเซิฟรีสตาร์ท/แพตช์กลางดึก
+        (ล็อกอินไม่ได้ชั่วคราวไม่กี่นาที แต่บอทดับทั้งคืน) — คืน True = เฝ้าต่อ,
+        False = ยอมแพ้จริงหลังลองครบ  ระหว่างรอคง relog_active ไว้ให้ระบบอื่นพัก
+        (ไม่งั้นบัพ/กดรัว/เดิน จะกดปุ่มใส่หน้าเมนู)"""
+        wst["fail"] = wst.get("fail", 0) + 1
+        if wst["fail"] >= self.RETRY_MAX:
+            self._notify(f"⚠️ {why} — ลองแล้ว {wst['fail']} ครั้ง หยุดทำงานแล้ว มาดูหน่อย")
+            self.after(0, self._stop_all_actions)
+            return False
+        wst["retry_at"] = time.time() + self.RETRY_WAIT
+        self.relog_active.set()   # ยังไม่ได้อยู่ในเกม — ระบบอื่นห้ามกดปุ่ม
+        self._set_revive_status(
+            f"⏳ {why} (ครั้งที่ {wst['fail']}/{self.RETRY_MAX}) — "
+            f"รอ {int(self.RETRY_WAIT)} วิ แล้วลองใหม่", ORANGE)
+        self._push_mini_log(f"⏳ {why} — รอลองใหม่ ({wst['fail']}/{self.RETRY_MAX})")
+        if wst["fail"] == 1:
+            self._notify(f"⏳ {why} — บอทจะลองกู้เองทุก {int(self.RETRY_WAIT)} วิ")
+        return True
 
     def _resume_after_login(self):
         """กลับเข้าเกมแล้ว — เปิดฟังก์ชันที่ติ๊ก 'เข้าเกมแล้วเปิดต่อ' ให้ (บัพ/กดรัว/เดิน)
@@ -6952,13 +7026,15 @@ class EasyMacroApp(ctk.CTk):
                 st("⚠️ วิธีปิดเกมเปิดใหม่ต้องอัดมาโครล็อกอินก่อน — ใช้วิธีกดเกิดใหม่แทน", ORANGE)
                 self._sleep_unless_stopped(rev, 1.5)
             if ok is False:
-                # ล็อกอินกลับไม่ผ่าน — หยุด "ทุกระบบ" จริงๆ (บัพ/กดรัว/เดิน/ฮีล/คลิก)
-                # แค่ rev.clear() ไม่พอ: relog_active ถูกเคลียร์ใน finally ไปแล้ว
-                # เธรดอื่นจะกลับมากดปุ่มใส่หน้าเมนูค้างไว้เป็นชั่วโมง
-                self._notify("⚠️ ตายแล้วออกเกมเข้าใหม่ไม่สำเร็จ — หยุดทำงานแล้ว มาดูหน่อย")
-                rev.clear()
-                self.after(0, self._stop_all_actions)
-                return
+                # ล็อกอินกลับไม่ผ่านรอบนี้ — ห้ามหยุดถาวร (เซิฟรีสตาร์ท/โหลดช้า เดี๋ยวก็กลับมา)
+                # คงธง relog_active ไว้ให้ระบบอื่นพัก (กันกดปุ่มใส่หน้าเมนู) แล้วให้ลูป
+                # เฝ้าตายเป็นคนลองกู้ใหม่เอง (_watch_disconnect → _retry_later)
+                self.relog_active.set()
+                self.walk_paused.set()
+                st("⏳ ล็อกอินกลับไม่สำเร็จรอบนี้ — พักระบบไว้ก่อน เดี๋ยวลองกู้ใหม่ให้เอง",
+                   ORANGE)
+                self._push_mini_log("⏳ ล็อกอินกลับไม่สำเร็จ — จะลองใหม่เอง")
+                return False
             relogged = bool(ok)
         if not relogged:
             # 1) กดปุ่มเกิดใหม่จนป๊อปอัพหาย (กดพลาด/โหลดช้าก็กดซ้ำ สูงสุด ~15 วิ)
