@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.24.1"
+APP_VERSION = "1.24.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -827,16 +827,19 @@ class MonsterLearner:
             self.items.sort(key=lambda it: (bool(it.get("manual")), it["last"], it["hits"]))
             self.items.pop(0)
         if save:
-            self._save(crop)
+            self._save(crop, manual)
         return True
 
-    def _save(self, crop):
-        """เก็บรูปที่เรียนได้ลงโฟลเดอร์ให้ผู้ใช้เปิดดูได้ว่าบอทเห็นมอนเป็นแบบไหน"""
+    def _save(self, crop, manual=False):
+        """เก็บรูปที่เรียนได้ลงโฟลเดอร์ให้ผู้ใช้เปิดดูได้ว่าบอทเห็นมอนเป็นแบบไหน
+
+        ชื่อไฟล์บอกที่มา: mine_* = ผู้ใช้กดเก็บเอง, auto_* = บอทเรียนเองตอนตีมอน"""
         import cv2
         try:
             os.makedirs(AUTO_MON_DIR, exist_ok=True)
             self.saved += 1
-            cv2.imwrite(os.path.join(AUTO_MON_DIR, f"mon_{self.saved:02d}.png"), crop)
+            tag = "mine" if manual else "auto"
+            cv2.imwrite(os.path.join(AUTO_MON_DIR, f"{tag}_{self.saved:02d}.png"), crop)
         except Exception:
             pass
 
@@ -3357,7 +3360,10 @@ class EasyMacroApp(ctk.CTk):
         self.learn_mon_label.pack(side="left", padx=8)
         ctk.CTkButton(r_learn, text="🗑 ล้างรูป", width=84, fg_color="#444444",
                       hover_color="#555555",
-                      command=self._clear_learned_monsters).pack(side="right", padx=8)
+                      command=self._clear_learned_monsters).pack(side="right", padx=(4, 8))
+        ctk.CTkButton(r_learn, text="🖼 ดูรูปมอน", width=100, fg_color="#444444",
+                      hover_color="#555555",
+                      command=self._show_monster_gallery).pack(side="right", padx=4)
         ctk.CTkLabel(box, text="ระหว่างตีมอน (หลอดเลือดมอนขึ้น = โดนตัวจริง) บอทจะเก็บภาพมอนที่เจอไว้เป็นต้นแบบ\n"
                               "แล้วใช้เทียบภาพช่วยเล็ง 'ตอนมอนยืนนิ่ง' ที่วิธีจับการเคลื่อนไหวมองไม่เห็น\n"
                               "เปลี่ยนแมพก็เรียนใหม่เอง — ยังเป็นรุ่นทดลอง ปิดไว้ = เล็งแบบเดิมทุกอย่าง",
@@ -3575,6 +3581,70 @@ class EasyMacroApp(ctk.CTk):
         """ล้างคลังรูปมอนที่เรียนไว้ (เช่น ย้ายแมพแล้วอยากให้เริ่มเรียนใหม่ทันที)"""
         self._mon_learner.clear()
         self._refresh_learn_mon_label()
+
+    def _show_monster_gallery(self):
+        """หน้าต่างดูรูปมอนที่มีอยู่ทั้งหมด — เช็คได้ว่าบอทเก็บอะไรไว้ ลบตัวที่ผิดได้
+
+        รูปที่บอทเรียนเองอยู่ในหน่วยความจำ (ไม่ได้ค้างในไฟล์) — หน้านี้คือทางเดียว
+        ที่จะเห็นว่ามันเรียนอะไรมา เจอรูปที่ไม่ใช่มอน (พื้น/เอฟเฟกต์/สัตว์เลี้ยง) ก็ลบทิ้งได้เลย"""
+        from PIL import Image
+        items = list(self._mon_learner.items)
+        win = ctk.CTkToplevel(self)
+        win.title("รูปมอนที่บอทมีอยู่")
+        win.attributes("-topmost", True)
+        win.geometry("560x520")
+        head = ctk.CTkLabel(
+            win, wraplength=520, justify="left",
+            text=(f"มีรูปมอน {len(items)} แบบ — 👤 = คุณเก็บเอง (กด {self._hk('grabmon')}), "
+                  "🤖 = บอทเรียนเองตอนตีมอน\n"
+                  "'เจอซ้ำ' คือจำนวนครั้งที่รูปนี้ถูกใช้หาตัวมอนได้จริง — ยิ่งมากยิ่งเป็นรูปที่ดี\n"
+                  "เจอรูปที่ไม่ใช่มอน (พื้น/เอฟเฟกต์/สัตว์เลี้ยง) กด 🗑 ลบได้เลย"))
+        head.pack(padx=10, pady=(10, 6))
+        if not items:
+            ctk.CTkLabel(win, text="ยังไม่มีรูป — เปิดสวิตช์ 🧠 แล้วฟาร์มสักพัก\n"
+                                   f"หรือชี้เม้าส์ที่ตัวมอนแล้วกด {self._hk('grabmon')} เก็บเอง",
+                         text_color="#888888").pack(pady=30)
+        fr = ctk.CTkScrollableFrame(win, width=520, height=380)
+        fr.pack(fill="both", expand=True, padx=10, pady=4)
+        self._gallery_imgs = []   # กันภาพโดนเก็บกวาดหาย
+        for idx, it in enumerate(items):
+            row = ctk.CTkFrame(fr)
+            row.pack(fill="x", pady=3)
+            pil = Image.fromarray(it["img"][:, :, ::-1])
+            side = max(48, min(96, int(pil.height * 1.0)))
+            cimg = ctk.CTkImage(light_image=pil, dark_image=pil,
+                                size=(int(pil.width * side / max(1, pil.height)), side))
+            self._gallery_imgs.append(cimg)
+            ctk.CTkLabel(row, image=cimg, text="").pack(side="left", padx=8, pady=6)
+            tag = "👤 คุณเก็บเอง" if it.get("manual") else "🤖 บอทเรียนเอง"
+            age = max(0, int(time.time() - it["born"]))
+            ctk.CTkLabel(row, justify="left", text=f"{tag}\nเจอซ้ำ {it['hits']} ครั้ง\n"
+                                                   f"เก็บมา {age // 60} นาที {age % 60} วิ"
+                         ).pack(side="left", padx=8)
+            ctk.CTkButton(row, text="🗑 ลบ", width=64, fg_color="#8a3b34",
+                          hover_color="#6f2f29",
+                          command=lambda i=it, r=row: self._del_learned_monster(i, r)
+                          ).pack(side="right", padx=10)
+        btm = ctk.CTkFrame(win, fg_color="transparent")
+        btm.pack(fill="x", padx=10, pady=(0, 10))
+        ctk.CTkButton(btm, text="📂 เปิดโฟลเดอร์รูป (auto_monsters)", fg_color="#444444",
+                      hover_color="#555555", command=self._open_monster_dir).pack(side="left")
+        ctk.CTkButton(btm, text="ปิด", width=80, fg_color="#444444", hover_color="#555555",
+                      command=win.destroy).pack(side="right")
+
+    def _del_learned_monster(self, item, row):
+        """ลบรูปนี้ออกจากคลัง (ใช้ตอนเห็นว่าบอทเก็บรูปผิดมา)"""
+        self._mon_learner.items = [i for i in self._mon_learner.items if i is not item]
+        row.destroy()
+        self._refresh_learn_mon_label()
+
+    def _open_monster_dir(self):
+        """เปิดโฟลเดอร์ที่เก็บไฟล์รูปมอนด้วย File Explorer"""
+        try:
+            os.makedirs(AUTO_MON_DIR, exist_ok=True)
+            os.startfile(AUTO_MON_DIR)
+        except Exception as e:
+            self._set_aim_status(f"⚠️ เปิดโฟลเดอร์ไม่ได้: {e}", RED)
 
     def _grab_monster_now(self):
         """ปุ่มลัด 'เก็บรูปมอน': ครอปภาพตรงจุดที่เม้าส์ชี้อยู่ เก็บเข้าคลังทันที
@@ -4442,7 +4512,7 @@ class EasyMacroApp(ctk.CTk):
                                 # ต้องเห็นแผนที่ย่อด้วย = อยู่หน้าเกมจริง ไม่ใช่หน้าร้าน/
                                 # เมนูบังจอ (เจอจริงตอนทดสอบ: เรียนภาพไอเทมในร้านมาแทนมอน)
                                 learn_next = t0 + 0.5
-                                if self._mon_learner.learn(curf, org, hit, box=mbox):
+                                if self._mon_learner.learn(curf, org, hit, box=mbox, save=True):
                                     stable_n = 0
                         ref_frame, ref_org, ref_t = curf, org, t0
                     except Exception:
@@ -5225,7 +5295,7 @@ class EasyMacroApp(ctk.CTk):
                                         and self._read_hpbar(hpbar_reg) > hp_on
                                         and minimap_visible(grab_bgr(region))):
                                     learn_next = t0 + 0.5
-                                    if self._mon_learner.learn(curf, org, hit, box=mbox):
+                                    if self._mon_learner.learn(curf, org, hit, box=mbox, save=True):
                                         stable_n = 0
                             ref_frame, ref_org, ref_t = curf, org, t0
                         except Exception:
