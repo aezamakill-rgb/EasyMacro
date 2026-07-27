@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.23.0"
+APP_VERSION = "1.24.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -337,12 +337,13 @@ HOTKEY_ACTIONS = [
     ("point", "🎯 เล็งมอน"),
     ("revive", "☠️ ตายเกิดใหม่"),
     ("heal", "💚 ฮีลเลือด"),
+    ("grabmon", "🧠 เก็บรูปมอน (ชี้มอนแล้วกด)"),
     ("combo", "🎛 ปุ่มรวม"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
                    "play": "key:f9", "buff": "key:f10", "walk": "key:f11",
                    "anchor": "key:f12", "aim": None, "point": None, "revive": None,
-                   "heal": None, "combo": None}
+                   "heal": None, "grabmon": "key:f4", "combo": None}
 
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
@@ -739,6 +740,150 @@ def find_monsters(frame_bgr, templates, threshold):
             hits.sort(key=lambda h: h[2], reverse=True)
             hits = hits[:300]
     return hits
+
+
+AUTO_MON_DIR = os.path.join(APP_DIR, "auto_monsters")   # รูปมอนที่บอทเรียนเองระหว่างฟาร์ม
+
+
+class MonsterLearner:
+    """เรียน 'รูปมอนในแมพนี้' จากจอเองระหว่างฟาร์ม แล้วใช้เล็งให้ตรงตัวมอน
+
+    แนวคิดจากโปรเจกต์ fARMER (เทียบภาพมอนหาตำแหน่งบนจอ) แต่ตรงนั้นต้องครอปรูปมอน
+    เองทีละแมพ — ที่นี่ทำอัตโนมัติได้เพราะมี 'ครู' ที่ fARMER ไม่มี: หลอดเลือดมอน
+    เป้าหมาย (แถบแดงกลางบนจอ) ขึ้นเมื่อเม้าส์ชี้โดนตัวมอนจริงเท่านั้น จังหวะนั้น
+    ภาพรอบเม้าส์คือรูปมอนตัวจริงของแมพนี้ — เก็บไว้เป็นต้นแบบ
+
+    ได้อะไร: จุดที่ฉายจากแผนที่ย่อเป็นแค่ตำแหน่ง 'หยาบ' (กล้อง 3D ซูม/เอียงตลอด)
+    เดิมชดเชยด้วยการจับ 'ก้อนที่ขยับ' ซึ่งติดเอฟเฟกต์สกิล/ผู้เล่นอื่นได้ พอมีรูปมอน
+    จริงก็เล็งเข้าตัวมอนได้ตรงกว่ามาก  เปลี่ยนแมพ = มอนคนละตัว รูปเก่าเลิกแมตช์
+    ระบบทิ้งเองแล้วเรียนใหม่ภายในไม่กี่ครั้งที่ตี (ไม่ต้องตั้งค่าอะไรเลย)
+    """
+
+    def __init__(self, max_n=8, ttl=180.0, thresh=0.62):
+        self.max_n = max_n        # เก็บรูปพร้อมใช้กี่แบบ (มากไป = เทียบภาพช้า)
+        self.ttl = ttl            # รูปที่ไม่ได้ใช้เกินกี่วิ = ของแมพเก่า ทิ้งได้
+        self.thresh = thresh      # คะแนนเทียบภาพขั้นต่ำที่ถือว่าเจอตัวมอน
+        self.items = []           # [{"img","hits","last","born"}]
+        self.learned = 0          # นับรูปที่เรียนมาทั้งหมด (ไว้โชว์ให้ผู้ใช้ดู)
+        self.saved = 0            # บันทึกลงไฟล์ไปแล้วกี่รูป
+
+    def size(self):
+        return len(self.items)
+
+    def clear(self):
+        self.items = []
+        self.learned = 0
+
+    def learn(self, frame_bgr, org, pt, half=None, save=False, box=None, manual=False):
+        """เก็บภาพรอบจุด pt (พิกัดจอ) จากภาพ frame_bgr ที่มุมซ้ายบนอยู่ที่ org
+
+        box = กรอบตัวมอนในภาพ (x1,y1,x2,y2) ถ้ารู้ — ครอปตามตัวจริงดีกว่ากรอบตายตัว
+        เพราะกรอบตายตัวติดพื้นมาเยอะจนไปแมตช์พื้นที่อื่นทั้งแมพ (เจอจากทดสอบจริง)
+        เรียกเมื่อ 'ยืนยันแล้วว่ากำลังตีมอนอยู่' เท่านั้น คืน True ถ้าเก็บรูปใหม่จริง"""
+        import cv2
+        import numpy as np
+        h, w = frame_bgr.shape[:2]
+        if box is not None:
+            bx1, by1, bx2, by2 = (int(v) for v in box)
+            bw, bh = bx2 - bx1, by2 - by1
+            lo, hi = scale_len(26), scale_len(190)
+            if not (lo <= bw <= hi and lo <= bh <= hi):
+                return False   # ก้อนเล็ก/ใหญ่ผิดขนาดตัวมอน (เศษเอฟเฟกต์/ฉากทั้งแถบ)
+            pad = int(max(bw, bh) * 0.18)
+            x1, y1 = max(0, bx1 - pad), max(0, by1 - pad)
+            x2, y2 = min(w, bx2 + pad), min(h, by2 + pad)
+        else:
+            if half is None:
+                half = max(24, int(scale_len(48)))
+            x = int(pt[0] - org[0])
+            y = int(pt[1] - org[1])
+            x1, y1 = max(0, x - half), max(0, y - half)
+            x2, y2 = min(w, x + half), min(h, y + half)
+            if x2 - x1 < half or y2 - y1 < half:
+                return False   # ตกขอบภาพ ครอปได้ไม่ครบตัว
+        if x2 - x1 < 12 or y2 - y1 < 12:
+            return False
+        crop = frame_bgr[y1:y2, x1:x2].copy()
+        if float(np.std(crop)) < 12:
+            return False   # ภาพเรียบเกินไป (พื้น/ฟ้าล้วน) ใช้เป็นต้นแบบไม่ได้
+        if float(np.mean(crop)) > 205:
+            return False   # สว่างจ้าทั้งภาพ = เอฟเฟกต์สกิลบัง ไม่ใช่ตัวมอน
+        now = time.time()
+        for it in self.items:   # ซ้ำกับที่มีอยู่แล้วไหม — ซ้ำก็แค่ต่ออายุให้
+            t = it["img"]
+            if t.shape[0] <= crop.shape[0] and t.shape[1] <= crop.shape[1]:
+                r = cv2.matchTemplate(crop, t, cv2.TM_CCOEFF_NORMED)
+                if float(r.max()) >= 0.80:
+                    it["last"] = now
+                    it["hits"] += 1
+                    it["manual"] = it.get("manual") or manual
+                    return False
+        self.items.append({"img": crop, "hits": 1, "last": now, "born": now,
+                           "manual": manual})
+        self.learned += 1
+        if len(self.items) > self.max_n:
+            # เต็มแล้ว — ทิ้งตัวที่ไม่ได้ใช้นานสุด (รูปมอนแมพเก่า/ที่จับไม่ค่อยติด)
+            # รูปที่ผู้ใช้เก็บเองไว้ท้ายสุด (ถือว่าเชื่อถือได้กว่าที่บอทเดาเอง)
+            self.items.sort(key=lambda it: (bool(it.get("manual")), it["last"], it["hits"]))
+            self.items.pop(0)
+        if save:
+            self._save(crop)
+        return True
+
+    def _save(self, crop):
+        """เก็บรูปที่เรียนได้ลงโฟลเดอร์ให้ผู้ใช้เปิดดูได้ว่าบอทเห็นมอนเป็นแบบไหน"""
+        import cv2
+        try:
+            os.makedirs(AUTO_MON_DIR, exist_ok=True)
+            self.saved += 1
+            cv2.imwrite(os.path.join(AUTO_MON_DIR, f"mon_{self.saved:02d}.png"), crop)
+        except Exception:
+            pass
+
+    def find(self, frame_bgr, org, near, max_r):
+        """หาตัวมอนในภาพนี้ที่ใกล้จุด near (พิกัดจอ) สุด -> (x, y, คะแนน) หรือ None"""
+        import cv2
+        if not self.items:
+            return None
+        best = None
+        now = time.time()
+        fh, fw = frame_bgr.shape[:2]
+        for it in self.items:
+            t = it["img"]
+            th, tw = t.shape[:2]
+            if fh < th or fw < tw:
+                continue
+            res = cv2.matchTemplate(frame_bgr, t, cv2.TM_CCOEFF_NORMED)
+            _mn, mx, _ml, ml = cv2.minMaxLoc(res)
+            if mx < self.thresh:
+                continue
+            x = org[0] + ml[0] + tw / 2.0
+            y = org[1] + ml[1] + th / 2.0
+            d2 = (x - near[0]) ** 2 + (y - near[1]) ** 2
+            if d2 > max_r ** 2:
+                continue
+            # ใกล้จุดที่ฉายจากแผนที่ไว้ก่อน คะแนนเป็นตัวตัดสินรอง
+            key = (d2, -mx)
+            if best is None or key < best[0]:
+                best = (key, x, y, float(mx), it)
+        if best is None:
+            return None
+        best[4]["last"] = now
+        best[4]["hits"] += 1
+        return (best[1], best[2], best[3])
+
+    def prune(self):
+        """ทิ้งรูปที่ใช้ไม่ได้: หมดอายุ (เปลี่ยนแมพ) หรือเรียนมาแล้วไม่เคยเจอซ้ำเลย
+
+        'ไม่เคยเจอซ้ำใน 20 วิแรก' = ไม่ใช่ตัวมอน (เอฟเฟกต์สกิล/ฉากที่หลุดเข้ามา)
+        — ตัวคัดกรองชั้นสุดท้าย รูปพวกนี้จะไม่ค้างในคลังจนทำให้เล็งเพี้ยน"""
+        now = time.time()
+        n = len(self.items)
+        self.items = [it for it in self.items
+                      if it.get("manual")   # รูปที่ผู้ใช้เก็บเอง = ยืนยันแล้ว ไม่ต้องพิสูจน์
+                      or (now - it["last"] <= self.ttl
+                          and not (it["hits"] <= 1 and now - it["born"] > 20))]
+        return n - len(self.items)
 
 
 def find_red_dots(minimap_bgr, min_area=2, center_ignore=10, sensitivity=3):
@@ -1599,6 +1744,48 @@ def find_map_icon(screen_bgr, min_area=None, max_area=None):
     return best
 
 
+def _avoid_list(avoid):
+    """แปลง avoid ที่รับมาเป็นรายการจุด — รับได้ทั้งจุดเดียว (x, y) และหลายจุด"""
+    if not avoid:
+        return ()
+    if isinstance(avoid[0], (int, float)):
+        return (avoid,)
+    return tuple(a for a in avoid if a)
+
+
+def find_moving_box(prev_bgr, cur_bgr, org, near, avoid=None, avoid_r=None,
+                    min_area=None, thresh=55):
+    """เหมือน find_moving_blob แต่คืนกรอบตัวมอนด้วย -> (x, y, x1, y1, x2, y2) หรือ None
+
+    (x, y) = กลางก้อนบนพิกัดจอ, (x1..y2) = กรอบก้อนในภาพ cur_bgr (พิกัดในภาพ)
+    ใช้ตอนเก็บรูปมอน: ครอปตามขนาดตัวจริงที่ขยับ ดีกว่ากรอบตายตัวที่ติดพื้นมาเยอะ"""
+    import cv2
+    import numpy as np
+    if avoid_r is None:
+        avoid_r = scale_len(55)
+    if min_area is None:
+        min_area = scale_area(45)
+    d = np.abs(prev_bgr.astype(np.int16) - cur_bgr.astype(np.int16)).sum(axis=2)
+    mask = (d > thresh).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    num, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    avoids = _avoid_list(avoid)
+    best, bestd = None, None
+    for i in range(1, num):
+        if int(stats[i, cv2.CC_STAT_AREA]) < min_area:
+            continue
+        x = org[0] + float(cents[i][0])
+        y = org[1] + float(cents[i][1])
+        if any((x - a[0]) ** 2 + (y - a[1]) ** 2 < avoid_r ** 2 for a in avoids):
+            continue
+        dd = (x - near[0]) ** 2 + (y - near[1]) ** 2
+        if bestd is None or dd < bestd:
+            bx, by = int(stats[i, cv2.CC_STAT_LEFT]), int(stats[i, cv2.CC_STAT_TOP])
+            bw, bh = int(stats[i, cv2.CC_STAT_WIDTH]), int(stats[i, cv2.CC_STAT_HEIGHT])
+            best, bestd = (x, y, bx, by, bx + bw, by + bh), dd
+    return best
+
+
 def find_moving_blob(prev_bgr, cur_bgr, org, near, avoid=None, avoid_r=None,
                      min_area=None, thresh=55):
     """หา 'ก้อนที่ขยับ' ระหว่างภาพจอ 2 เฟรม -> พิกัดจอ (x, y) หรือ None
@@ -1618,13 +1805,14 @@ def find_moving_blob(prev_bgr, cur_bgr, org, near, avoid=None, avoid_r=None,
     mask = (d > thresh).astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     num, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    avoids = _avoid_list(avoid)
     best, bestd = None, None
     for i in range(1, num):
         if int(stats[i, cv2.CC_STAT_AREA]) < min_area:
             continue
         x = org[0] + float(cents[i][0])
         y = org[1] + float(cents[i][1])
-        if avoid and (x - avoid[0]) ** 2 + (y - avoid[1]) ** 2 < avoid_r ** 2:
+        if any((x - a[0]) ** 2 + (y - a[1]) ** 2 < avoid_r ** 2 for a in avoids):
             continue
         dd = (x - near[0]) ** 2 + (y - near[1]) ** 2
         if bestd is None or dd < bestd:
@@ -2250,6 +2438,7 @@ class EasyMacroApp(ctk.CTk):
         self._pv = {}                                  # ค่าที่หน้าต่างทดสอบใช้ (อ่านจาก UI ฝั่งเธรดหลัก)
         self._aim_cal = None                           # ผลจูนเล็งอัตโนมัติ {"kx","ky"} (px จอ/px แผนที่)
         self._tuning = False
+        self._mon_learner = MonsterLearner()           # เรียนรูปมอนของแมพนี้เอง (เล็งแม่นขึ้น)
         self._pet_tracker = PetTracker()               # จับตาสัตว์เลี้ยงเก็บของ (จุดแดงที่ตามเรา)
         self._pv_tracker = PetTracker()                # ตัวจับตาแยกของหน้าต่างทดสอบ
         self.macro_playing = threading.Event()
@@ -3157,6 +3346,23 @@ class EasyMacroApp(ctk.CTk):
             font=ctk.CTkFont(size=14), command=self._save_config)
         self.cam_search.pack(side="left", padx=(12, 4), pady=6)
 
+        # เรียนรูปมอนของแมพนี้เอง แล้วใช้เทียบภาพช่วยเล็ง (แนวเป้าหมายของ fARMER แต่อัตโนมัติ)
+        r_learn = ctk.CTkFrame(box)
+        r_learn.pack(fill="x", pady=4)
+        self.learn_mon = ctk.CTkSwitch(
+            r_learn, text="🧠 เรียนรูปมอนเองระหว่างฟาร์ม (ทดลอง — ช่วยตอนมอนยืนนิ่ง)",
+            font=ctk.CTkFont(size=14, weight="bold"), command=self._save_config)
+        self.learn_mon.pack(side="left", padx=(12, 4), pady=6)
+        self.learn_mon_label = ctk.CTkLabel(r_learn, text="ยังไม่มีรูป", text_color="#888888")
+        self.learn_mon_label.pack(side="left", padx=8)
+        ctk.CTkButton(r_learn, text="🗑 ล้างรูป", width=84, fg_color="#444444",
+                      hover_color="#555555",
+                      command=self._clear_learned_monsters).pack(side="right", padx=8)
+        ctk.CTkLabel(box, text="ระหว่างตีมอน (หลอดเลือดมอนขึ้น = โดนตัวจริง) บอทจะเก็บภาพมอนที่เจอไว้เป็นต้นแบบ\n"
+                              "แล้วใช้เทียบภาพช่วยเล็ง 'ตอนมอนยืนนิ่ง' ที่วิธีจับการเคลื่อนไหวมองไม่เห็น\n"
+                              "เปลี่ยนแมพก็เรียนใหม่เอง — ยังเป็นรุ่นทดลอง ปิดไว้ = เล็งแบบเดิมทุกอย่าง",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 4))
+
         r4 = ctk.CTkFrame(box)
         r4.pack(fill="x", pady=4)
         ctk.CTkLabel(r4, text="ถ้าเดินผิดทาง สลับแกน:", font=ctk.CTkFont(size=13)).pack(side="left", padx=(12, 8), pady=6)
@@ -3364,6 +3570,52 @@ class EasyMacroApp(ctk.CTk):
 
     def _load_monsters(self):
         pass   # โหมดฟาร์มใช้จุดแดงบนแผนที่ ไม่ต้องโหลดภาพมอนแล้ว
+
+    def _clear_learned_monsters(self):
+        """ล้างคลังรูปมอนที่เรียนไว้ (เช่น ย้ายแมพแล้วอยากให้เริ่มเรียนใหม่ทันที)"""
+        self._mon_learner.clear()
+        self._refresh_learn_mon_label()
+
+    def _grab_monster_now(self):
+        """ปุ่มลัด 'เก็บรูปมอน': ครอปภาพตรงจุดที่เม้าส์ชี้อยู่ เก็บเข้าคลังทันที
+
+        ใช้ระหว่างฟาร์มได้เลย — เห็นบอทเล็งโดนตัวมอนพอดีก็กด (เม้าส์คือจุดเล็ง)
+        หรือหยุดบอทแล้วเลื่อนเม้าส์ไปชี้มอนเองก็ได้ รูปที่เก็บด้วยมือ = ผู้ใช้ยืนยันเอง
+        ระบบจะไม่คัดทิ้งอัตโนมัติ (ต่างจากรูปที่บอทเรียนเองซึ่งต้องพิสูจน์ตัวเอง)"""
+        try:
+            mx, my = self.mouse_ctl.position
+            half = max(30, int(scale_len(60)))
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            x1, y1 = max(0, mx - half), max(0, my - half)
+            x2, y2 = min(sw, mx + half), min(sh, my + half)
+            frame = grab_bgr((x1, y1, x2, y2))
+            ok = self._mon_learner.learn(frame, (x1, y1), (mx, my),
+                                         half=half, save=True, manual=True)
+        except Exception as e:
+            self._set_aim_status(f"⚠️ เก็บรูปมอนไม่ได้: {str(e) or type(e).__name__}", RED)
+            return
+        n = self._mon_learner.size()
+        if ok:
+            self._set_aim_status(f"🧠 เก็บรูปมอนแล้ว (มีทั้งหมด {n} แบบ) — "
+                                 f"บันทึกไว้ที่โฟลเดอร์ auto_monsters", GREEN)
+            self._push_mini_log(f"🧠 เก็บรูปมอน (+1 รวม {n})")
+        else:
+            self._set_aim_status(f"🧠 รูปนี้มีอยู่แล้ว/ใช้ไม่ได้ (คลังมี {n} แบบ) — "
+                                 f"ลองชี้กลางตัวมอนแล้วกดใหม่", ORANGE)
+        self._refresh_learn_mon_label()
+
+    def _refresh_learn_mon_label(self):
+        n = self._mon_learner.size()
+        man = sum(1 for it in self._mon_learner.items if it.get("manual"))
+        hk = self._hk("grabmon")
+        if n:
+            self.learn_mon_label.configure(
+                text=f"🧠 มีรูปมอน {n} แบบ" + (f" (คุณเก็บเอง {man})" if man else ""),
+                text_color=GREEN)
+        else:
+            self.learn_mon_label.configure(
+                text=f"ยังไม่มีรูป — ชี้เม้าส์ที่มอนแล้วกด {hk} เก็บเองได้",
+                text_color="#888888")
 
     # ---- ตั้งกรอบแผนที่: ลากคลุมครั้งเดียว (แบบเครื่องมือแคปหน้าจอ) หรือหาอัตโนมัติ ----
     def _select_region_overlay(self, on_done):
@@ -3615,6 +3867,7 @@ class EasyMacroApp(ctk.CTk):
                    "aoe_group": bool(self.aoe_group.get()),
                    "avoid_boss": bool(self.avoid_boss.get()),
                    "cam_search": bool(self.cam_search.get()),
+                   "learn_mon": bool(self.learn_mon.get()),
                    "leash_r": self._leash_r_val(),
                    "flee_hp": self._flee_hp_val(),
                    "rebuff": bool(self.rebuff_on.get()),
@@ -4084,6 +4337,16 @@ class EasyMacroApp(ctk.CTk):
         ref_org = None
         ref_t = 0.0
         aim_off = (0.0, 0.0)  # ระยะเยื้อง จุดฉายแผนที่ -> ตัวมอนจริงบนจอ (EMA)
+        # เรียนรูปมอนเอง: เช็คหลอดเลือดมอนเป็นระยะ หลอดขึ้น = ชี้โดนตัวมอนจริง
+        # จังหวะนั้นเก็บภาพรอบเม้าส์ไว้เป็นต้นแบบ (ดู MonsterLearner)
+        learn_on = cfg.get("learn_mon", False)
+        hpbar_reg = target_hpbar_region(self.winfo_screenwidth(), self.winfo_screenheight())
+        hp_on = scale_len(80)
+        learn_next = 0.0
+        last_hit = None       # จุดที่ตรวจเจอตัวมอนรอบก่อน (ไว้ดูว่าอยู่นิ่งจริงไหม)
+        stable_n = 0
+        hp_ok_t = -9.0        # เวลาล่าสุดที่ 'หลอดเลือดมอนขึ้น' = กำลังตีมอนตัวจริงอยู่
+        hp_next = 0.0
         # เช็ค relog_active ด้วย — ลูปนี้เขียนตำแหน่งเม้าส์ ~20 ครั้ง/วิ ถ้าไม่หยุด
         # จะแย่งเม้าส์กับ _login_click ตอนเธรดเกิดใหม่เริ่มออกจากระบบ ทำคลิกหลุดเป้า
         while (self.aim_running.is_set() and not self.relog_active.is_set()
@@ -4139,14 +4402,51 @@ class EasyMacroApp(ctk.CTk):
                 org = (gx, gy)
                 if t0 - ref_t >= 0.12:
                     hit = None
+                    from_learned = False
                     try:
                         curf = grab_bgr((gx, gy, gx + 2 * R, gy + 2 * R))
+                        # จุดห้ามเล็ง/ห้ามเรียน: ตัวเรา (กลางจอ) + 'สัตว์เลี้ยงเก็บของ'
+                        # สัตว์เลี้ยงกลิ้งไปมาตลอด = ก้อนที่ขยับเด่นสุด ถ้าไม่กันไว้บอทจะ
+                        # เล็ง/เรียนรูปสัตว์เลี้ยงตัวเองแทนมอน (เจอจริงจากผู้ใช้ 2026-07-27)
+                        avoid_pts = [center]
+                        pet = self._pet_tracker.pet
+                        if pet:
+                            avoid_pts.append(self._aim_screen_point(
+                                cfg, center, pet[0] - cx, pet[1] - cy))
+                        mbox = None
                         if ref_org == org and ref_frame is not None and t0 - ref_t <= 0.8:
-                            hit = find_moving_blob(ref_frame, curf, org, (px, py),
-                                                   avoid=center)
+                            # 1) จับ 'ก้อนที่ขยับ' — วิธีหลัก (มอนมีอนิเมชันตลอด ฉากนิ่ง)
+                            mv = find_moving_box(ref_frame, curf, org, (px, py),
+                                                 avoid=avoid_pts)
+                            if mv:
+                                hit, mbox = (mv[0], mv[1]), mv[2:]
+                        if hit is None:
+                            # 2) ไม่เจอก้อนขยับ (มอนยืนนิ่ง/เฟรมกระตุก) — ใช้รูปมอนที่เรียนไว้
+                            #    เป็นตัวช่วยรอง เกณฑ์เข้มและต้องใกล้จุดที่ฉายจากแผนที่
+                            m = self._mon_learner.find(curf, org, (px, py), R * 0.6)
+                            if m is not None and m[2] >= 0.75:
+                                hit, from_learned = (m[0], m[1]), True
+                        # เรียนรูปมอน: ครอปรอบ 'จุดที่ตรวจเจอตัวมอน' (ไม่ใช่รอบเม้าส์ ซึ่งชี้
+                        # พื้นใต้ตัวมอน) เฉพาะช่วงที่ 'กำลังตีมอนอยู่จริง' — ดูจากหลอดเลือด
+                        # มอนที่เพิ่งขึ้นภายใน 1 วิ (เช็คแยกรอบ ไม่ต้องบังเอิญตรงเฟรมเดียวกัน)
+                        if hit is not None and not from_learned:
+                            if last_hit and ((hit[0] - last_hit[0]) ** 2
+                                             + (hit[1] - last_hit[1]) ** 2) < (R * 0.35) ** 2:
+                                stable_n += 1
+                            else:
+                                stable_n = 0
+                            last_hit = hit
+                            if (learn_on and stable_n >= 1 and t0 >= learn_next
+                                    and t0 - hp_ok_t < 1.0
+                                    and minimap_visible(grab_bgr(region))):
+                                # ต้องเห็นแผนที่ย่อด้วย = อยู่หน้าเกมจริง ไม่ใช่หน้าร้าน/
+                                # เมนูบังจอ (เจอจริงตอนทดสอบ: เรียนภาพไอเทมในร้านมาแทนมอน)
+                                learn_next = t0 + 0.5
+                                if self._mon_learner.learn(curf, org, hit, box=mbox):
+                                    stable_n = 0
                         ref_frame, ref_org, ref_t = curf, org, t0
                     except Exception:
-                        pass
+                        curf = None
                     if hit is not None and ((hit[0] - px) ** 2
                                             + (hit[1] - py) ** 2) <= (R * 0.95) ** 2:
                         aim_off = (0.5 * aim_off[0] + 0.5 * (hit[0] - px),
@@ -4158,12 +4458,21 @@ class EasyMacroApp(ctk.CTk):
                 py += aim_off[1]
                 sm = (px, py) if sm is None else (0.3 * sm[0] + 0.7 * px,
                                                   0.3 * sm[1] + 0.7 * py)
-                self.mouse_ctl.position = (int(round(sm[0])), int(round(sm[1])))
+                mx_, my_ = int(round(sm[0])), int(round(sm[1]))
+                self.mouse_ctl.position = (mx_, my_)
                 # กดสกิลตามรอบของมัน — เม้าส์ชี้เป้าค้างอยู่แล้ว ไม่ต้องรอเล็งใหม่
                 if now >= next_press:
                     self._press_attack_key(keys[i % len(keys)])
                     i += 1
                     next_press = now + 0.22 + random.random() * 0.1
+                # อ่านหลอดเลือดมอนเป็นระยะ — ใช้เป็น 'ครู' ยืนยันว่ากำลังตีมอนตัวจริง
+                if learn_on and now >= hp_next:
+                    hp_next = now + 0.25
+                    try:
+                        if self._read_hpbar(hpbar_reg) > hp_on:
+                            hp_ok_t = now
+                    except Exception:
+                        pass
             elapsed = time.time() - t0
             self._sleep_unless_stopped(self.aim_running,
                                        max(0.01, self.AIM_HZ - elapsed))
@@ -4328,13 +4637,17 @@ class EasyMacroApp(ctk.CTk):
                     self._sleep_unless_stopped(self.aim_running, dur)
                     break_next = time.time() + random.uniform(900, 1500)
                     continue
-                # อัปเดตสถิติทุก ~2 วิ
+                # อัปเดตสถิติทุก ~2 วิ + เก็บกวาดรูปมอนที่ไม่ได้ใช้แล้ว (เปลี่ยนแมพ)
                 if now - stat_ui_t > 2:
                     stat_ui_t = now
                     mn = (now - farm_start) / 60
-                    self.after(0, lambda k=stat_kills, d=stat_deaths, m=mn:
+                    nmon = self._mon_learner.size()
+                    self._mon_learner.prune()
+                    self.after(0, lambda k=stat_kills, d=stat_deaths, m=mn, nm=nmon:
                                self.farm_stat_label.configure(
-                                   text=f"📊 ฟาร์มมา {m:.0f} นาที | ตีมอน {k} ครั้ง | ตาย {d} ครั้ง"))
+                                   text=f"📊 ฟาร์มมา {m:.0f} นาที | ตีมอน {k} ครั้ง | ตาย {d} ครั้ง"
+                                        + (f" | 🧠 รูปมอน {nm}" if nm else "")))
+                    self.after(0, self._refresh_learn_mon_label)
                 if self.relog_active.is_set():
                     # กำลังออก-เข้าเกม (ตาย/หลุดเซิฟ) — ปล่อยปุ่มทั้งหมด หยุดฟาร์มรอกลับเข้าเกม
                     release()
@@ -4759,6 +5072,7 @@ class EasyMacroApp(ctk.CTk):
         cfg = {"region": list(self.aim_region), "sens": int(round(self.aim_sens.get())),
                "cal": self._aim_cal, "reach": reach,
                "hwnd": wins[0][0] if wins else None,
+               "learn_mon": bool(self.learn_mon.get()),
                "swap_lr": bool(self.walk_swap_lr.get()),
                "swap_ud": bool(self.walk_swap_ud.get())}
         if not cfg["cal"]:
@@ -4795,6 +5109,13 @@ class EasyMacroApp(ctk.CTk):
         aim_off = (0.0, 0.0)
         last_full = 0.0
         last_ui = 0.0
+        # เรียนรูปมอนเอง (เหมือนโหมดฟาร์ม) — ยืนยันด้วยหลอดเลือดมอนกลางบนจอ
+        learn_on = cfg.get("learn_mon", False)
+        hpbar_reg = target_hpbar_region(self.winfo_screenwidth(), self.winfo_screenheight())
+        hp_on = scale_len(80)
+        learn_next = 0.0
+        last_hit = None
+        stable_n = 0
         try:
             while self.point_running.is_set():
                 if self.relog_active.is_set():
@@ -4872,9 +5193,40 @@ class EasyMacroApp(ctk.CTk):
                         hit = None
                         try:
                             curf = grab_bgr((gx, gy, gx + 2 * R, gy + 2 * R))
-                            if ref_org == org and ref_frame is not None and t0 - ref_t <= 0.8:
-                                hit = find_moving_blob(ref_frame, curf, org, (px, py),
-                                                       avoid=center)
+                            # กันเล็ง/เรียนโดนตัวเรา + สัตว์เลี้ยงเก็บของ (กลิ้งไปมาตลอด)
+                            avoid_pts = [center]
+                            pet = self._point_tracker.pet
+                            if pet:
+                                avoid_pts.append(self._aim_screen_point(
+                                    cfg, center, pet[0] - cx, pet[1] - cy))
+                            mbox = None
+                            from_learned = False
+                            if ref_org == org and ref_frame is not None \
+                                    and t0 - ref_t <= 0.8:
+                                mv = find_moving_box(ref_frame, curf, org, (px, py),
+                                                     avoid=avoid_pts)
+                                if mv:
+                                    hit, mbox = (mv[0], mv[1]), mv[2:]
+                            if hit is None:
+                                m = self._mon_learner.find(curf, org, (px, py), R * 0.6)
+                                if m is not None and m[2] >= 0.75:
+                                    hit, from_learned = (m[0], m[1]), True
+                            # เรียนรูปมอนจากก้อนที่ตรวจเจอ (นิ่งพอ = ตัวมอนจริง ไม่ใช่
+                            # เอฟเฟกต์แวบเดียว) + หลอดเลือดมอนขึ้น + เห็นแผนที่ (อยู่ในเกมจริง)
+                            if hit is not None and not from_learned:
+                                if last_hit and ((hit[0] - last_hit[0]) ** 2
+                                                 + (hit[1] - last_hit[1]) ** 2) \
+                                        < (R * 0.35) ** 2:
+                                    stable_n += 1
+                                else:
+                                    stable_n = 0
+                                last_hit = hit
+                                if (learn_on and stable_n >= 1 and t0 >= learn_next
+                                        and self._read_hpbar(hpbar_reg) > hp_on
+                                        and minimap_visible(grab_bgr(region))):
+                                    learn_next = t0 + 0.5
+                                    if self._mon_learner.learn(curf, org, hit, box=mbox):
+                                        stable_n = 0
                             ref_frame, ref_org, ref_t = curf, org, t0
                         except Exception:
                             pass
@@ -4892,8 +5244,10 @@ class EasyMacroApp(ctk.CTk):
                     if now - last_ui >= 0.4:
                         last_ui = now
                         d = ((tgt[0] - cx) ** 2 + (tgt[1] - cy) ** 2) ** 0.5
+                        nmon = self._mon_learner.size()
                         self._set_point_status(
-                            f"🎯 เล็งมอนอยู่ (ห่าง {d:.0f}px บนแผนที่, มอนแถวนี้ {len(dots)})",
+                            f"🎯 เล็งมอนอยู่ (ห่าง {d:.0f}px บนแผนที่, มอนแถวนี้ {len(dots)})"
+                            + (f" | 🧠 รูปมอนที่เรียนไว้ {nmon}" if nmon else ""),
                             GREEN)
                 elif now - last_ui >= 0.4:
                     last_ui = now
@@ -7233,7 +7587,8 @@ class EasyMacroApp(ctk.CTk):
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
                   "anchor": "จุดยืน", "aim": "ฟาร์มมอน", "point": "เล็งมอน",
-                  "revive": "ตายเกิดใหม่", "heal": "ฮีลเลือด", "combo": "ปุ่มรวม"}
+                  "revive": "ตายเกิดใหม่", "heal": "ฮีลเลือด", "grabmon": "เก็บรูปมอน",
+                  "combo": "ปุ่มรวม"}
         # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
             f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS if self.hotkeys.get(a)))
@@ -7662,7 +8017,8 @@ class EasyMacroApp(ctk.CTk):
                     "buff": self.toggle_buff, "walk": self.toggle_walk,
                     "anchor": self.toggle_anchor, "aim": self.toggle_aim,
                     "point": self.toggle_point, "revive": self.toggle_revive,
-                    "heal": self.toggle_heal, "combo": self.toggle_combo}
+                    "heal": self.toggle_heal, "grabmon": self._grab_monster_now,
+                    "combo": self.toggle_combo}
         for action, bound in self.hotkeys.items():
             if bound == hid:
                 self.after(0, handlers[action])
@@ -8278,6 +8634,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.avoid_boss.select()
             if cfg.get("cam_search"):
                 self.cam_search.select()
+            if cfg.get("learn_mon"):   # ค่าเริ่มต้นปิด (รุ่นทดลอง) — เปิดเฉพาะที่ผู้ใช้เปิดเอง
+                self.learn_mon.select()
             if cfg.get("flee_hp_on"):
                 self.flee_hp_on.select()
             if cfg.get("rebuff_on"):
@@ -8395,6 +8753,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "leash_r": self.leash_r.get(),
             "avoid_boss": bool(self.avoid_boss.get()),
             "cam_search": bool(self.cam_search.get()),
+            "learn_mon": bool(self.learn_mon.get()),
             "flee_hp_on": bool(self.flee_hp_on.get()),
             "flee_hp_pct": self.flee_hp_pct.get(),
             "rebuff_on": bool(self.rebuff_on.get()),
