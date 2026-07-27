@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.24.2"
+APP_VERSION = "1.25.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1692,6 +1692,55 @@ def target_hpbar_region(sw, sh):
     return (xc - xr, int(sh * 0.045), xc + xr, int(sh * 0.105))
 
 
+def buff_zone(origin=(0, 0), mp_bar=None):
+    """กรอบโซน 'ไอคอนสถานะบัพ' มุมซ้ายบน (แถวใต้แถบมานา) -> [x1,y1,x2,y2]
+
+    วัดจากเกมจริง 2026-07-27: ไอคอนบัพเรียงแนวนอนใต้แถบ MP ขนาดช่องละ ~40px
+    ห่างกัน ~43px กรอบไอคอนเป็นเส้นขอบสีขาว — เกาะตำแหน่งจากแถบ MP ที่หาเจอจริง
+    (แถบ MP หาไม่เจอ = ใช้ระยะประมาณจากมุมจอ)"""
+    if mp_bar:
+        x1, y1 = mp_bar[0] - int(scale_len(4)), mp_bar[3] + int(scale_len(4))
+    else:
+        x1, y1 = origin[0] + int(scale_len(16)), origin[1] + int(scale_len(149))
+    return [x1, y1, x1 + int(scale_len(464)), y1 + int(scale_len(58))]
+
+
+def find_buff_icons(zone_bgr):
+    """หาไอคอนสถานะบัพในภาพโซนที่ให้มา -> [(x, y, w, h), ...] เรียงจากซ้ายไปขวา
+
+    จับที่ 'กรอบขาว' รอบไอคอน: ขาวจริง (ทุกช่องสีสว่างพอกัน) ต่างจากฉากในเกมที่เป็น
+    สีทอง/เขียว/ฟ้า (ช่องสีต่างกันมาก) — วัดจริงแล้วแยกได้สะอาดแม้ฉากหลังสว่างจ้า
+    กรอบเป็นเส้นขอบ (กลวง) จึงกรองด้วย fill ต่ำ ตัดก้อนขาวตันข้างในไอคอนออก
+    """
+    import cv2
+    import numpy as np
+    b = zone_bgr[:, :, 0].astype(int)
+    g = zone_bgr[:, :, 1].astype(int)
+    r = zone_bgr[:, :, 2].astype(int)
+    mx = np.maximum(np.maximum(b, g), r)
+    mn = np.minimum(np.minimum(b, g), r)
+    mask = ((mn > 190) & (mx - mn < 40)).astype(np.uint8) * 255
+    num, _, stats, _c = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    lo, hi = scale_len(24), scale_len(60)
+    out = []
+    for i in range(1, num):
+        x, y, w, h, a = (int(stats[i, k]) for k in range(5))
+        if not (lo <= w <= hi and lo <= h <= hi):
+            continue
+        if not (0.75 <= w / max(1, h) <= 1.35):
+            continue
+        if a / float(w * h) > 0.35:
+            continue   # ตัน = ก้อนขาวในรูปไอคอน ไม่ใช่กรอบ
+        out.append((x, y, w, h))
+    out.sort(key=lambda t: t[0])
+    # ตัดกรอบที่ทับกันเอง (ก้อนเดียวถูกนับซ้ำ)
+    kept = []
+    for it in out:
+        if all(abs(it[0] - k[0]) > scale_len(20) for k in kept):
+            kept.append(it)
+    return kept
+
+
 def find_target_hpbar_width(screen_bgr, region):
     """ความกว้างแถบแดงยาวสุดในกรอบ (px) — หลอดเลือด 'มอนเป้าหมาย' บนสุดกลางจอ
     0/น้อย = ไม่ได้เล็งโดนมอน. ใช้ยืนยันเล็งแม่น + จับคิล (แดงยาว -> หาย = มอนตาย)
@@ -2696,12 +2745,99 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(box, text="ติ๊ก ✔ เฉพาะช่องที่จะใช้  เริ่มทำงานแล้วจะกดทีละตัวตามคิว เว้นช่วงตามหน่วงที่ตั้ง แล้วนับเวลารอบถัดไป",
                      text_color="#888888").pack(anchor="w", padx=4, pady=(6, 0))
 
+        # ---- เช็คสถานะบัพจากไอคอนมุมซ้ายบน (ใต้แถบเลือด/มานา) ----
+        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(10, 4))
+        ctk.CTkLabel(box, text="🔍 เช็คสถานะบัพจากไอคอนมุมซ้ายบน (แถวใต้หลอดเลือด/มานา)",
+                     font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=8)
+        bs1 = ctk.CTkFrame(box)
+        bs1.pack(fill="x", pady=4)
+        ctk.CTkButton(bs1, text="🔍 เช็คตอนนี้", width=120, fg_color="#444444",
+                      hover_color="#555555",
+                      command=self._check_buffs_now).pack(side="left", padx=(10, 6), pady=8)
+        ctk.CTkLabel(bs1, text="บัพครบ =", font=ctk.CTkFont(size=14)).pack(side="left", padx=(8, 4))
+        self.buff_full_n = ctk.CTkEntry(bs1, width=52, justify="center")
+        self.buff_full_n.insert(0, "0")
+        self.buff_full_n.pack(side="left")
+        ctk.CTkLabel(bs1, text="ไอคอน").pack(side="left", padx=(4, 8))
+        ctk.CTkButton(bs1, text="📌 จำค่าตอนนี้", width=130, fg_color="#444444",
+                      hover_color="#555555",
+                      command=self._mark_buff_full).pack(side="left", padx=4)
+        self.buff_check_label = ctk.CTkLabel(box, text="กด 🔍 เช็คตอนนี้ เพื่อดูว่าตอนนี้มีบัพกี่ตัว",
+                                             text_color="#888888", justify="left")
+        self.buff_check_label.pack(anchor="w", padx=12, pady=(2, 2))
+        self.buff_smart = ctk.CTkSwitch(
+            box, text="⏭ ข้ามการกดบัพถ้าไอคอนครบแล้ว (ไม่ร่ายซ้ำ ประหยัดมานา ไม่ขัดจังหวะตี)",
+            font=ctk.CTkFont(size=14), command=self._save_config)
+        self.buff_smart.pack(anchor="w", padx=12, pady=(2, 4))
+        ctk.CTkLabel(box, text="วิธีใช้: ร่ายบัพให้ครบเองก่อน แล้วกด 📌 จำค่าตอนนี้ (บอทจะจำว่าครบ = กี่ไอคอน)\n"
+                              "จากนั้นเปิดสวิตช์ ⏭ — บอทจะกดบัพเฉพาะตอนไอคอนหาย (บัพหมดอายุ/ตายแล้วเกิดใหม่)",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 4))
+
         self.buff_btn = ctk.CTkButton(
             box, text="▶  เริ่มกดบัพ  (F10)", height=52,
             font=ctk.CTkFont(size=17, weight="bold"),
             fg_color=GREEN, hover_color="#268c60",
             command=self.toggle_buff)
         self.buff_btn.pack(fill="x", pady=(14, 6))
+
+    def count_buff_icons(self):
+        """นับไอคอนสถานะบัพบนจอตอนนี้ -> จำนวน (หาแถบมานาเป็นหลักอ้างอิงตำแหน่ง)"""
+        origin = (0, 0)
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        if wins:
+            origin = window_origin(wins[0][0])
+        mp = find_mp_bar(origin)
+        if mp is None:
+            mp = find_hp_bar(origin)
+            if mp is not None:   # ไม่เจอแถบมานา — ใช้แถบเลือดแล้วเลื่อนลงมา 1 แถว
+                mp = [mp[0], mp[1] + (mp[3] - mp[1]), mp[2], mp[3] + (mp[3] - mp[1])]
+        zone = buff_zone(origin, mp)
+        try:
+            return len(find_buff_icons(grab_bgr(zone))), zone
+        except Exception:
+            return 0, zone
+
+    def _buff_full_n(self):
+        try:
+            return max(0, int(self.buff_full_n.get()))
+        except ValueError:
+            return 0
+
+    def _check_buffs_now(self):
+        """ปุ่มเช็คสถานะบัพ — บอกว่าตอนนี้มีไอคอนกี่อัน ครบตามที่จำไว้ไหม"""
+        def work():
+            n, zone = self.count_buff_icons()
+            need = self._buff_full_n()
+            if need and n >= need:
+                txt, col = f"✅ บัพครบ ({n}/{need} ไอคอน)", GREEN
+            elif need:
+                txt, col = f"⚠️ บัพไม่ครบ — มี {n} จาก {need} ไอคอน (บางตัวหมดอายุแล้ว)", ORANGE
+            elif n:
+                txt, col = (f"🔍 ตอนนี้มี {n} ไอคอน — ถ้านี่คือครบแล้ว กด 📌 จำค่าตอนนี้", GREEN)
+            else:
+                txt, col = ("🔍 ไม่เจอไอคอนบัพเลย — ยังไม่ได้ร่ายบัพ หรือมองไม่เห็น "
+                            "(ต้องเปิดเกมให้เห็นมุมซ้ายบน ไม่มีอะไรบัง)"), ORANGE
+            self.after(0, lambda: self.buff_check_label.configure(text=txt, text_color=col))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _mark_buff_full(self):
+        """จำว่า 'บัพครบ' = จำนวนไอคอนที่เห็นตอนนี้"""
+        def work():
+            n, _z = self.count_buff_icons()
+            def apply():
+                self.buff_full_n.delete(0, tk.END)
+                self.buff_full_n.insert(0, str(n))
+                self._save_config()
+                if n:
+                    self.buff_check_label.configure(
+                        text=f"📌 จำแล้ว: บัพครบ = {n} ไอคอน — เปิดสวิตช์ ⏭ ให้บอทเช็คก่อนกดบัพได้เลย",
+                        text_color=GREEN)
+                else:
+                    self.buff_check_label.configure(
+                        text="⚠️ ไม่เห็นไอคอนบัพเลย — ร่ายบัพให้ครบก่อนแล้วค่อยกดจำค่า",
+                        text_color=ORANGE)
+            self.after(0, apply)
+        threading.Thread(target=work, daemon=True).start()
 
     def toggle_buff(self):
         if self.buff_running.is_set():
@@ -2749,6 +2885,9 @@ class EasyMacroApp(ctk.CTk):
             b["next"] = now   # รอบแรกทุกตัวเข้าคิวทันที (ทยอยกดตามหน่วง)
         last_press = 0.0
         last_ui = 0.0
+        # โหมดเช็คไอคอน: กดบัพเฉพาะตอนไอคอนไม่ครบ (0 = ปิด / ยังไม่ได้จำค่า)
+        smart_need = self._buff_full_n() if bool(self.buff_smart.get()) else 0
+        check_next = 0.0
         while self.buff_running.is_set():
             if self.relog_active.is_set():
                 # กำลังออกเกมเข้าใหม่ — ห้ามกดปุ่ม (จะไปพิมพ์ใส่หน้าล็อกอิน) รอจนกลับเข้าเกม
@@ -2769,6 +2908,24 @@ class EasyMacroApp(ctk.CTk):
                 break
             now = time.time()
             due = [b for b in buffs if now >= b["next"]]
+            if due and smart_need and now >= check_next:
+                # โหมดเช็คไอคอน: ถึงเวลาแล้วก็ยังไม่กด ถ้าไอคอนบัพยังครบอยู่
+                # (บัพยังไม่หมดอายุจริง) — ไม่ร่ายซ้ำ ประหยัดมานาและไม่ขัดจังหวะตี
+                check_next = now + 2.0
+                try:
+                    have, _z = self.count_buff_icons()
+                except Exception:
+                    have = 0
+                if have >= smart_need:
+                    for b in due:
+                        b["next"] = now + 3.0   # ครบอยู่ — เลื่อนไปเช็คใหม่อีก 3 วิ
+                    due = []
+                    if now - last_ui >= 0.5:
+                        last_ui = now
+                        for b in buffs:
+                            self.after(0, self._set_buff_status, b["idx"],
+                                       f"✅ บัพครบอยู่ ({have}/{smart_need} ไอคอน) — ยังไม่ต้องร่าย",
+                                       GREEN)
             if due and now - last_press >= gap:
                 b = due[0]   # กดตัวเดียวต่อรอบหน่วง เรียงตามลำดับช่องบนจอ
                 try:
@@ -6842,6 +6999,16 @@ class EasyMacroApp(ctk.CTk):
                         return
                     self._press_attack_key(k)
                     self._sleep_unless_stopped(rev, 0.6)
+                # ยืนยันจากไอคอนมุมซ้ายบนว่าบัพขึ้นจริง (กดแล้วไม่ติดก็จะได้รู้)
+                need = self._buff_full_n()
+                if need:
+                    self._sleep_unless_stopped(rev, 1.0)
+                    have, _z = self.count_buff_icons()
+                    if have >= need:
+                        st(f"🛡 บัพครบแล้ว ({have}/{need} ไอคอน) — ฟาร์มต่อได้", GREEN)
+                    else:
+                        st(f"⚠️ ร่ายบัพแล้วแต่ไอคอนไม่ครบ ({have}/{need}) — มานาไม่พอ/สกิลติดคูลดาวน์?",
+                           ORANGE)
         if relogged:
             # รอให้โหลดเข้าโลกเกมจริงก่อน (สูงสุด 20 วิ) — บัพที่ร่ายใส่จอโหลดจะหายเปล่า
             for _ in range(20):
@@ -8635,6 +8802,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.spam_keys, "spam_keys"),
                                (self.spam_interval, "spam_interval"),
                                (self.buff_gap, "buff_gap"),
+                               (self.buff_full_n, "buff_full_n"),
                                (self.macro_loops, "macro_loops"),
                                (self.walk_step, "walk_step"),
                                (self.walk_pause, "walk_pause"),
@@ -8706,6 +8874,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.cam_search.select()
             if cfg.get("learn_mon"):   # ค่าเริ่มต้นปิด (รุ่นทดลอง) — เปิดเฉพาะที่ผู้ใช้เปิดเอง
                 self.learn_mon.select()
+            if cfg.get("buff_smart"):
+                self.buff_smart.select()
             if cfg.get("flee_hp_on"):
                 self.flee_hp_on.select()
             if cfg.get("rebuff_on"):
@@ -8793,6 +8963,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "spam_keys": self.spam_keys.get(),
             "spam_interval": self.spam_interval.get(),
             "buff_gap": self.buff_gap.get(),
+            "buff_full_n": self.buff_full_n.get(),
+            "buff_smart": bool(self.buff_smart.get()),
             "macro_loops": self.macro_loops.get(),
             "record_moves": bool(self.record_moves.get()),
             "walk_pattern": self.walk_pattern.get(),
