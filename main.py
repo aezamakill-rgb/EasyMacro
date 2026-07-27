@@ -18,6 +18,14 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
               เกิดใหม่คนละแมพ = อัดมาโครวาร์ปไว้ (เปิดแผนที่→คลิกโซน→วาร์ป) ระบบเล่นซ้ำให้
               เกิดใหม่จุดเดิม = เดินกลับจุดฟาร์มที่มาร์คไว้ (เทียบวงฟ้าบนแผนที่)
               ทำงานคู่กับฟาร์มได้ (คนละระบบ) — มีกันลูปตายซ้ำถี่เกิน 5 ครั้ง/นาที
+              🔁 โหมดออกเกมเข้าใหม่: ตายแล้วไม่กดเกิดใหม่ — ออกเกมแล้วล็อกอินกลับ
+              → เกิดจุดเดิมเลือดเต็ม บัพแล้วฟาร์มต่อ  เลือกวิธีออกได้ 2 แบบ:
+              🚪 ออกจากระบบในเกม (ใหม่ แนะนำ): Esc → ออกจากระบบ → เซิฟ SEA → ตัวละคร
+              → เล่นตัวละคร — หาปุ่มจากภาพจอเองทุกขั้น ไม่ต้องอัดมาโคร และสแกนรายชื่อ
+              ตัวละครทั้งหมดมาให้เลือกล็อคได้ว่าจะเข้าตัวไหน
+              🔌 ปิดเกมเปิดใหม่ (แบบเดิม): ฆ่าโปรเซสเกมแล้วเปิดใหม่ เล่นมาโครที่อัดไว้
+              🚀 เกมหาย/หลุดเซิฟ: เปิดเกมใหม่ผ่าน Steam แล้วล็อกอินกลับเอง (แนวโปรเจกต์
+              fARMER) — กลับเข้าเกมแล้วเปิดฟังก์ชันที่ติ๊กไว้ต่อให้ (บัพ/กดรัว/เดิน)
   🎯 เล็งมอน = แท็บแยก: เม้าส์เล็งชี้มอนอย่างเดียว (เรากดสกิลเอง) เล็ง 2 ชั้นแม่นและไว
   📍 เฝ้าจุดยืน = จำตำแหน่งวงฟ้าตัวเราบนแผนที่ขวาบน (ซูมแผนที่ใกล้สุดยิ่งแม่น)
               หลุดจุดเดินกลับอัตโนมัติ — แมพแผนที่นิ่ง/เลื่อนตามตัว รองรับทั้งคู่
@@ -67,9 +75,13 @@ CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโครวาร์ปกลับจุดฟาร์ม
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
+RELOG_MACRO_FILE = os.path.join(APP_DIR, "relog_macro.json")   # มาโครล็อกอิน (เลือกเซิฟ+ตัวละคร)
+STEAM_APPID = "3767850"        # SpiritVale บน Steam — เปิดเกมใหม่ผ่าน steam:// ตอนเกมปิด/หลุดเซิฟ
+LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่อตัวละครที่ล็อคไว้ใช้ล็อกอินกลับ
+LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.20.2"
+APP_VERSION = "1.22.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -577,7 +589,11 @@ def find_game_windows(title_part):
             if n:
                 buf = ctypes.create_unicode_buffer(n + 1)
                 _user32.GetWindowTextW(hwnd, buf, n + 1)
-                if title_part.lower() in buf.value.lower():
+                low = buf.value.lower()
+                # กันจับหน้าต่างเครื่องมืออื่นที่มีชื่อเกมปนอยู่ (เช่น 'fARMER — SpiritVale
+                # Assistant') — ไม่ใช่เกมจริง เผลอส่งคีย์/เช็คว่าเกมยังเปิดผิดตัว
+                if (title_part.lower() in low
+                        and "assistant" not in low and "farmer" not in low):
                     pid = ctypes.wintypes.DWORD()
                     _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                     if pid.value != my_pid:
@@ -585,7 +601,45 @@ def find_game_windows(title_part):
         return True
 
     _user32.EnumWindows(cb, 0)
+    # ชื่อตรงเป๊ะมาก่อนชื่อที่แค่มีคำปน — ให้ [0] เป็นหน้าต่างเกมจริงเสมอ
+    result.sort(key=lambda w: 0 if w[1].strip().lower() == title_part.strip().lower() else 1)
     return result
+
+
+def get_hwnd_exe(hwnd):
+    """หา path ไฟล์ .exe ของโปรเซสเจ้าของหน้าต่างนี้ (ไว้เปิดเกมใหม่หลังปิด) หรือ None"""
+    pid = ctypes.wintypes.DWORD()
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return None
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000, False, pid.value)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.wintypes.DWORD(1024)
+        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value
+        return None
+    finally:
+        k32.CloseHandle(h)
+
+
+def kill_hwnd_process(hwnd):
+    """ปิดโปรเซสเจ้าของหน้าต่างทันที (force close) — ตัดการเชื่อมต่อเกมก่อนเซิฟบันทึกการตาย"""
+    pid = ctypes.wintypes.DWORD()
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return False
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x0001, False, pid.value)   # PROCESS_TERMINATE
+    if not h:
+        return False
+    try:
+        return bool(k32.TerminateProcess(h, 0))
+    finally:
+        k32.CloseHandle(h)
 
 
 def bg_key_press(hwnd, name):
@@ -843,6 +897,439 @@ def find_respawn_button(screen_bgr, min_area=10000):
                 and 0.6 * h < cents[i][1] < 0.9 * h):     # ครึ่งล่างของจอ
             return (float(cents[i][0]), float(cents[i][1]))
     return None
+
+
+# ==================== ล็อกอินกลับอัตโนมัติ: ออกจากระบบ / เปิดเกมผ่าน Steam ====================
+# ปุ่ม/แถวบนหน้าเมนูหาโดยเทียบภาพ cue ที่ครอปจากจอจริง 2560x1440 (แนวโปรเจกต์ fARMER)
+# วัดจริง 2026-07-27: หน้าจอถูกต้องคะแนน ~1.00 หน้าอื่นสูงสุด ~0.53 — เกณฑ์ 0.66-0.78 ห่างพอ
+# cue ฝังในโค้ดเป็น base64 PNG — ปล่อยอัพเดทเป็นไฟล์ .exe เดียวได้ ไม่ต้องแนบโฟลเดอร์รูป
+
+LOGIN_TPL_B64 = {
+    "quit": (
+        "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"),
+    "logout": (
+        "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"),
+    "back": (
+        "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"
+        "TkSuQmCC"),
+    "sea": (
+        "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"),
+    "connect": (
+        "iVBORw0KGgoAAAANSUhEUgAAAMwAAAA3CAIAAADPFTJ/AAAITElEQVR42u2cyXMcVx3HP71Mz75qGS2RNLK8xg62yy6HxE4wkFRM"
+        "ETAFBZccOYUDB/4PuHIBikpRVEFRhEqRiiEkEBvK4F2Ol0RBtjOWbc2iGY1m6dFM9zQH9XimpYktRRrFNu9z6nq96L1+33m/5f1a"
+        "UnImA1gWH2SDp0tuBIKN4FBg8au9RVkCkJeazs/7hcIEG8iZkvv8vH/pWLYgpat/KwiFCTaY9wrulK5aIJsN3syGLEsWL0WwsViW"
+        "/Kds0GwgTxa8eUO8EEFXyBnSZMEr/eiUaSGWMUG3kGjIQmGC7hpNZKEwQdcRIhMIkQmEyAQCITKBEJng/wD1yR7es1E0GWCywMIj"
+        "lnNOeBnxAVRNzs4LkT22jAd5cRQgffGRE9mAhx/sQJE5c1eI7HHj+Ri7YwAn7+Fz2Y1B16PYVUUWPtljO6R9A2yLIYMi0dzcEIiV"
+        "bB34FQ73MB62fzGShARelaND9PvFFAuRbYTCfrKbwVAHS/RMXMyvENlGUDaZLjBd6Hx2OGD7PYXaI9fzWoOTSYBS7QkXmfT6KUv8"
+        "1ARiJVuV0YwoSDLzdUqm41RQAbBY3r6ESyKsIoNhketajiOooEq0F4dGVIB54yFzE1JRJRqQq9MQItscfrwTVQZ4J8n1kt34/RH2"
+        "9OB3o8gUdP5zj3dSrXTGK2NIUKjx06ut57zQw5YQvT7CGm4VWcZsUFzkTolzGa4Ul//dQ1GODNrHP7u2/OxrY8T9ADMlfp90nNoT"
+        "4MUhBgNoCoVFLqQoGRweJOpFgjmdyxlOpBy37AuzM0y/j4gbn4YsYVlUamR0Ppzj1JwQWZfxqCQi1ExH6qVSpy9gH/cHeG6Iczky"
+        "dYCQiz4/wFy1df0uP9/djltZ/vCQm+EQO2K8n+Td9LLyTsYjKDLJjs6fxNYYwN2So3nCx/e2Em/2LejG76Ju0t/W0u+n1uD9TOuu"
+        "Y6OMhleshW7iQbb3MD7LGzeFyDadqwW8n5KvcmSIeJAeHwk/mXlU2NKcrXTFccuiQc3gXol8Fd1EhpBGIkzES9jDywlKBqdz6+3Y"
+        "kbitsLzOR3NEPezsBbiaZr7GRJiBID4XO6IOkZkWiyazRbI65Tqmhd/FUwGGQmgKXx6mYvCH20Jkm8stnVu3AXb3EA9iQcPitQTD"
+        "ARIRgHsL/MtpkibTnMvwiVN5uwJ8K0EiQkDjUHy9IgsqjDUTK6dmOJEirvG6B+C3N8gbHIvz7SBAQHPcmNP5+wznnBtNvS6Oj3Jg"
+        "EGB/P+ey3NKFyDadPQGGAgD3ilxbYE/MVlhe58ocyTZzeb3M9XKHJ1wvEbnDcBCXwliYfUEuFT9/f4Y9hL0Ac2XO5QBSNX4zhdyM"
+        "AKrNQERxbkf8crrD07J1/nyboQCDQaJe9kYeJ5HJT0x0+fIoIQ/ApTS6xek0b31CsUbUy9FRno+t6jmn88yWbOdvZH27BQNevCpA"
+        "sU62bjf+t8JU+XM+MFVr+XxxvzCXm85LA2yLAXw8x9uzAFNlpsoMBzgwiEth2A+5VsjpXeH1v9f0ihZqrThgXTFK808smmu4a7vf"
+        "rv9p53zeTnbkqq04QIhss5loOviXM472ejO55GpbsrdHODTkuGw63xLZotGKZNfDfSPYWEu2e0uAb044qjMWqnxatkWmN/umKUJk"
+        "m0tUpc8HUK6Rqj78+vvLWF7HMFd+J7gx3NeWvJYKEE22FVauUakBGA1Exv+LR5GomQANMK1VfdS8xMUUH6SWC0ttriLVTmZu9YrR"
+        "m7e7lTV9b22TXOB303bHMk2Xzt2cLsMUIuOL+iJ+VXVjLRuqtObvPqFmQqFc73BvSGPcy029s2V0+OlVFg3cKj4VTaK2uhXSsFpa"
+        "T6/sm+tBfRPRZRfJ1bEsAK/aksiyZclom+P7rn1khfu8O2CXoNVN7nQKA0Me9vessNeeDj5+apFCFaDXz8HoqsdSs8cS0uh1LZ+q"
+        "geZWQVoXIuv+itUumkZz10iR2duDW2pFaqNB+3i+zVdLFm3zmohwMOLw7Y4M4tcA7hY/s+7+0CCvxFtL5jfibG1qKKM7pL+UcZAl"
+        "nh1gSFvV0D4skCoBxAMc7nWcOj7MeASgVON6XpjLrrG0VLgUvj7McwZXc7YUpnLs6gXYP0DMQ1ZHkRn223ua6RKX2xTz7zwHczzd"
+        "R1DjO1vYv0CxhlthKMBIGKBqcCHduQMnpjk2wfFtHIhTruNVGQ7arnqywD+dmwQXs0zECGpsi/HDnaQqmBaaws+nPnOAJZNrOQaC"
+        "AEcTjISYqyJL9HmZaEr5SoarJSGyrpFcYEcPwJ5+gFTTov0lTdzP/gHcCmMRxtrWp7zOu0lmnYWBf53BrTIRJeYj5sxLFRc5O7t8"
+        "g7zdnT9zlwMDPOWsxc2WOXln+cVn5+lP8sIIITeDIbt899bDPkz6421CLnssT/c5TpkNJtO8dRsRXXaRN+8gS0xE0GQqhiMqfOMm"
+        "txbYGSXmxS1jgW6QqnAmzUcrvKupMr/4mK/0MRoi7EaVaVhUDDIVLmW5XOwQK0ym7fT9r28wU2R7lIgHGRZNUhXOpjtvVb09S6rK"
+        "l2L0+tBkGlCuIYEFhsWFWYCGM0nRgF/d4OgC2yL0eHErYFFtkNeZmucfWVEZu4k/jgcU/HklAH11I1NAkzBZbQDY7hoqD+zGyj43"
+        "WHPtoVfCgqol8mSbzoOnVl/LlJhrvJ62tK2xcX3ekLGI6FKA+IcrAoEQmUCITCAQIhMIkQmEyAQCITKBEJlAiEwgECITPLYiG9VM"
+        "8RYE3WNUM+VX+wsuqSHehaAbuKTGq/0FOaQ2nvHVxesQdIO9vnpIbciSxEt9xYQwmoKNZtxT/1pfUZL4H5gmvc5VnNwMAAAAAElF"
+        "TkSuQmCC"),
+    "play": (
+        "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"
+        "AABJRU5ErkJggg=="),
+}
+
+_login_tpl_cache = {}
+
+
+def login_tpl(name):
+    """ถอดรหัสภาพ cue หน้าเมนู/ล็อกอิน (base64 PNG) เป็นภาพ BGR — แคชไว้ใช้ซ้ำ"""
+    import base64
+    import io
+    import numpy as np
+    from PIL import Image
+    if name not in _login_tpl_cache:
+        raw = base64.b64decode(LOGIN_TPL_B64[name])
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+        _login_tpl_cache[name] = np.array(img)[:, :, ::-1].copy()
+    return _login_tpl_cache[name]
+
+
+def find_cue(frame_bgr, tpl_bgr, threshold=0.75):
+    """หาภาพ cue ในภาพจอ -> (x, y, คะแนน) กลาง cue หรือ None ถ้าคะแนนไม่ถึงเกณฑ์
+
+    template matching สเกลเดียว — cue ครอปจากจอเครื่องเดียวกับที่รัน ขนาดจึงตรงกันเสมอ"""
+    import cv2
+    th, tw = tpl_bgr.shape[:2]
+    if frame_bgr.shape[0] < th or frame_bgr.shape[1] < tw:
+        return None
+    res = cv2.matchTemplate(frame_bgr, tpl_bgr, cv2.TM_CCOEFF_NORMED)
+    _, maxv, _, maxloc = cv2.minMaxLoc(res)
+    if maxv < threshold:
+        return None
+    return (maxloc[0] + tw // 2, maxloc[1] + th // 2, float(maxv))
+
+
+def char_row_box(i, sw, sh):
+    """กรอบช่องตัวละครที่ i (0-9) บนหน้าเลือกตัวละคร (สัดส่วนวัดจากจอจริง 2560x1440)
+
+    รายชื่ออยู่แถบซ้ายบน เริ่ม y~159 สูงช่องละ ~92 ห่างกัน ~114 — 10 ช่องเห็นครบไม่ต้องเลื่อน"""
+    x1 = int(sw * 92 / 2560)
+    x2 = int(sw * 623 / 2560)
+    y1 = int(sh * (159 + 114 * i) / 1440)
+    return x1, y1, x2, y1 + int(sh * 92 / 1440)
+
+
+def char_name_box(i, sw, sh):
+    """กรอบเฉพาะแถบชื่อของช่องที่ i — เว้นรูปหน้า/เลเวล และหลบกรอบขาวตอนช่องถูกเลือกอยู่"""
+    _x1, y1, _x2, _y2 = char_row_box(i, sw, sh)
+    return (int(sw * 185 / 2560), y1 + int(sh * 18 / 1440),
+            int(sw * 560 / 2560), y1 + int(sh * 52 / 1440))
+
+
+def char_row_used(name_bgr):
+    """ช่องตัวละครนี้มีตัวละครไหม — นับพิกเซลตัวหนังสือสีขาวในแถบชื่อ (ช่องว่างพื้นมืดล้วน)"""
+    import numpy as np
+    px = name_bgr.astype(int)
+    white = (px[:, :, 0] > 170) & (px[:, :, 1] > 170) & (px[:, :, 2] > 170)
+    return int(np.count_nonzero(white)) >= 60
+
+
+def server_row_box(i, sw, sh):
+    """แถวเซิฟเวอร์ที่ i (0-4: SEA/OCE/EU/NA/SA) บนหน้าเลือกเซิฟ (สัดส่วนจอจริง 2560x1440)
+
+    รายชื่อเซิฟเป็นตาราง 5 แถวคงที่กลางจอ เริ่มกลางแถวแรก y~685 ห่างกันแถวละ ~87.7"""
+    cy = (685 + 87.7 * i) * sh / 1440.0
+    return (int(sw * 947 / 2560), int(cy - sh * 31 / 1440),
+            int(sw * 1613 / 2560), int(cy + sh * 31 / 1440))
+
+
+def server_name_box(i, sw, sh):
+    """เฉพาะช่วงชื่อภูมิภาคของแถวที่ i — ไม่รวม ping/จำนวนคน (ตัวเลขเปลี่ยนตลอด เทียบภาพไม่ได้)"""
+    cy = (685 + 87.7 * i) * sh / 1440.0
+    return (int(sw * 977 / 2560), int(cy - sh * 17 / 1440),
+            int(sw * 1240 / 2560), int(cy + sh * 17 / 1440))
 
 
 def _map_icon_color_mask(bgr):
@@ -1611,6 +2098,15 @@ class EasyMacroApp(ctk.CTk):
         self._channel_macro = []                       # มาโครเปลี่ยนห้อง/แชนแนล (มอนหมดนาน)
         self._channel_recording = False
         self._channel_rec_listeners = []
+        self._relog_macro = []                         # มาโครล็อกอิน: เลือกเซิฟ Asia + ตัวละคร
+        self._relog_recording = False
+        self._relog_rec_listeners = []
+        self.relog_active = threading.Event()          # กำลังออกเกมเข้าใหม่ — ระบบอื่นห้ามกดปุ่ม
+        self._relog_char_idx = -1                      # ช่องตัวละครที่ล็อคไว้ (-1 = ตัวล่าสุดที่เล่น)
+        self._relog_server_idx = 0                     # ช่องเซิฟที่ล็อคไว้ (0 = SEA แถวบนสุด)
+        self._login_busy = threading.Event()           # กำลังสแกนตัวละคร/เซิฟ — กันกดซ้ำ/ชนเฝ้าตาย
+        self._login_char_img = None                    # ภาพชื่อตัวละครบน label (เก็บอ้างอิงกันภาพหาย)
+        self._login_server_img = None                  # ภาพชื่อเซิฟบน label (เก็บอ้างอิงกันภาพหาย)
         self.heal_running = threading.Event()          # เฝ้าหลอดเลือด+ฮีลอัตโนมัติ
         self.aim_preview_running = threading.Event()   # หน้าต่างทดสอบการมองเห็น
         self._preview_win = None
@@ -1653,6 +2149,7 @@ class EasyMacroApp(ctk.CTk):
         self._load_macro_file()
         self._load_warp_macro()
         self._load_channel_macro()
+        self._load_relog_macro()
         self._load_monsters()
         self._refresh_anchor_region_label()
         self._refresh_hotkey_ui()
@@ -1920,6 +2417,20 @@ class EasyMacroApp(ctk.CTk):
         last_press = 0.0
         last_ui = 0.0
         while self.buff_running.is_set():
+            if self.relog_active.is_set():
+                # กำลังออกเกมเข้าใหม่ — ห้ามกดปุ่ม (จะไปพิมพ์ใส่หน้าล็อกอิน) รอจนกลับเข้าเกม
+                while self.relog_active.is_set() and self.buff_running.is_set():
+                    time.sleep(0.3)
+                if bg_hwnd:   # หน้าต่างเกมเปิดใหม่ = hwnd เดิมตายแล้ว ต้องหาใหม่
+                    wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                    if wins:
+                        bg_hwnd = wins[0][0]
+                # ตายแล้วบัพหลุดหมด — ถ้าเปิดร่ายบัพใหม่ไว้ ระบบเกิดใหม่ร่ายให้แล้ว นับรอบใหม่
+                now = time.time()
+                recast = bool(self.rebuff_on.get())
+                for b in buffs:
+                    b["next"] = now + (b["secs"] if recast else 0)
+                continue
             if bg_hwnd and not _user32.IsWindow(bg_hwnd):
                 self.buff_running.clear()   # หน้าต่างเกมถูกปิด — หยุดเอง
                 break
@@ -2071,7 +2582,8 @@ class EasyMacroApp(ctk.CTk):
                 # โหมดสุ่มเดิน (seq=None): จับสลากเส้นทางใหม่ทุกรอบ — ขากลับย้อนทางเดิมเสมอ
                 for keys in (seq if seq is not None else _random_walk_cycle()):
                     # ระบบเฝ้าจุดยืนกำลังใช้ปุ่ม WASD อยู่ — พักเดินจนกว่าจะเสร็จ
-                    while self.walk_paused.is_set() and self.walk_running.is_set():
+                    while ((self.walk_paused.is_set() or self.relog_active.is_set())
+                            and self.walk_running.is_set()):
                         time.sleep(0.05)
                     if not self.walk_running.is_set():
                         break
@@ -2263,6 +2775,8 @@ class EasyMacroApp(ctk.CTk):
             self._sleep_unless_stopped(self.anchor_running, interval)
             if not self.anchor_running.is_set():
                 break
+            if self.relog_active.is_set():
+                continue   # กำลังออก-เข้าเกม — งดเดินแก้จุด (เดี๋ยวกด WASD ใส่หน้าเมนู)
             self._correct_position(tol, swap_lr, swap_ud)
         self.after(0, self._update_anchor_ui)
 
@@ -2294,12 +2808,14 @@ class EasyMacroApp(ctk.CTk):
 
     def _correct_position(self, tol, swap_lr=False, swap_ud=False):
         """เทียบแผนที่กับภาพจุดยืน ถ้าหลุดจุดให้เดิน WASD กลับ เช็คซ้ำทุกก้าวจนตรง"""
+        if self.relog_active.is_set():
+            return   # กำลังออก-เข้าเกม — ห้ามกด WASD และห้ามไปยุ่งธง walk_paused
         self.walk_paused.set()               # ขอให้เดินออโต้พัก จะได้ไม่แย่งปุ่มกัน
         self._walk_at_rest.wait(timeout=3)
         held = []
         try:
             for _ in range(60):              # กันลูปค้าง: แก้ได้มากสุด ~60 ก้าวต่อรอบ
-                if not self.anchor_running.is_set():
+                if not self.anchor_running.is_set() or self.relog_active.is_set():
                     return
                 dx, dy = self._anchor_offset()
                 if abs(dx) <= tol and abs(dy) <= tol:
@@ -2334,7 +2850,10 @@ class EasyMacroApp(ctk.CTk):
                     pydirectinput.keyUp(k)
                 except Exception:
                     pass
-            self.walk_paused.clear()
+            # ระหว่าง relog ธง walk_paused เป็นของระบบล็อกอินกลับ — ห้ามเคลียร์ทับ
+            # (relog เคลียร์เองตอนจบ) ไม่งั้นเดินออโต้ตื่นมากดปุ่มกลางหน้าเมนู
+            if not self.relog_active.is_set():
+                self.walk_paused.clear()
 
     def _update_anchor_ui(self):
         hk = self._hk("anchor")
@@ -2786,13 +3305,16 @@ class EasyMacroApp(ctk.CTk):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _relocate_map_region(self):
+    def _relocate_map_region(self, commit=True):
         """หากรอบแผนที่ใหม่ให้อัตโนมัติเมื่อกรอบเดิมมองไม่เห็นแผนที่ (หน้าต่างเกม/จอขยับ)
 
         แผนที่ในเกมย้ายตำแหน่งบนจอได้ (ผู้ใช้ย้ายหน้าต่าง/เปลี่ยนความละเอียด) ทำให้
         กรอบใน config ล้าสมัย โหมดฟาร์ม/เล็งจึงมองไม่เห็นแผนที่แล้วหยุดทำงาน — ฟังก์ชันนี้
         สแกนหาไอคอนปุ่มแผนที่ใหม่แล้วขยับกรอบให้ตรง คืน True ถ้าหาเจอและปรับแล้ว
-        เรียกได้จากเธรด loop (ไม่แตะ UI นอกจากผ่าน after)"""
+        เรียกได้จากเธรด loop (ไม่แตะ UI นอกจากผ่าน after)
+
+        commit=False = แค่ตรวจว่าหาแผนที่เจอไหม ไม่ย้ายกรอบ/ไม่ล้างจุดยึด/ไม่เซฟ config
+        (ใช้ตอนอยากรู้แค่ว่า 'อยู่ในเกมไหม' — กันย้ายกรอบมั่วจากจอโหลด/ป๊อปอัพ)"""
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         try:
             full = grab_bgr((0, 0, sw, sh))
@@ -2809,6 +3331,8 @@ class EasyMacroApp(ctk.CTk):
         # ยืนยันว่ากรอบใหม่เห็นแผนที่จริงก่อนค่อยใช้ (กันย้ายไปทับ UI สีคล้ายผิดตัว)
         if not minimap_visible(grab_bgr(new_region)):
             return False
+        if not commit:
+            return True
         self.aim_region = new_region
         self.anchor_region = list(new_region)
         self._anchor_img = self._anchor_dot = None
@@ -3260,6 +3784,8 @@ class EasyMacroApp(ctk.CTk):
         """หมุนมุมกล้อง: คลิกขวาค้าง + ลากเม้าส์ — dx แนวนอน (หมุนรอบมองหามอน)
         / dy แนวตั้ง (ก้ม-เงย ดูด้านหน้า/ด้านบน). ปล่อยคลิกขวาเสมอ (finally) กันกล้องค้างโหมดหมุน"""
         import pydirectinput
+        if self.relog_active.is_set():
+            return   # กำลังออก-เข้าเกม — ห้ามคลิกขวาลากเม้าส์แทรกหน้าเมนู
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         try:
             pydirectinput.moveTo(sw // 2, sh // 2)
@@ -3268,7 +3794,7 @@ class EasyMacroApp(ctk.CTk):
             self._sleep_unless_stopped(self.aim_running, 0.06)
             n = max(1, max(abs(dx), abs(dy)) // 30)   # ลากเป็นก้าวย่อยให้หมุนลื่น
             for _ in range(n):
-                if not self.aim_running.is_set():
+                if not self.aim_running.is_set() or self.relog_active.is_set():
                     break
                 pydirectinput.moveRel(int(dx / n), int(dy / n), relative=True)
                 self._sleep_unless_stopped(self.aim_running, 0.015)
@@ -3299,7 +3825,9 @@ class EasyMacroApp(ctk.CTk):
         deadline = time.time() + cfg["atk_secs"]
         keys = cfg["keys"]
         i = 0
-        while self.aim_running.is_set() and time.time() < deadline:
+        # เช็ค relog_active ด้วย — ตายกลางตีแล้วเธรดเกิดใหม่เริ่มล็อกอิน ห้ามกดปุ่มแทรก
+        while (self.aim_running.is_set() and not self.relog_active.is_set()
+                and time.time() < deadline):
             self._press_attack_key(keys[i % len(keys)])
             i += 1
             # เว้นจังหวะแบบสุ่มเล็กน้อย — จังหวะเป๊ะเกินไปมักชนรอบรับคำสั่งของเกมเอง
@@ -3335,7 +3863,8 @@ class EasyMacroApp(ctk.CTk):
         need = {r["bar"] for r in rows}
         nf = {"hp": 0.0, "mp": 0.0}
         t0 = time.time()
-        while self.aim_running.is_set() and time.time() - t0 < 8:
+        while (self.aim_running.is_set() and not self.relog_active.is_set()
+                and time.time() - t0 < 8):
             now = time.time()
             pcts = self._read_heal_pcts(rows, bars, peaks, nf, origin, now)
             if not pcts:
@@ -3397,7 +3926,10 @@ class EasyMacroApp(ctk.CTk):
         ref_org = None
         ref_t = 0.0
         aim_off = (0.0, 0.0)  # ระยะเยื้อง จุดฉายแผนที่ -> ตัวมอนจริงบนจอ (EMA)
-        while self.aim_running.is_set() and time.time() < deadline:
+        # เช็ค relog_active ด้วย — ลูปนี้เขียนตำแหน่งเม้าส์ ~20 ครั้ง/วิ ถ้าไม่หยุด
+        # จะแย่งเม้าส์กับ _login_click ตอนเธรดเกิดใหม่เริ่มออกจากระบบ ทำคลิกหลุดเป้า
+        while (self.aim_running.is_set() and not self.relog_active.is_set()
+                and time.time() < deadline):
             t0 = time.time()
             # แคปแคบๆ รอบเป้าเดิมถ้ามี (เร็วกว่าแคปทั้งแผนที่หลายเท่า)
             if tgt is not None:
@@ -3568,7 +4100,7 @@ class EasyMacroApp(ctk.CTk):
             # ถอยหลุดจากกำแพงสั้นๆ แล้วเดินเลียบตั้งฉากยาวขึ้น (อ้อมสิ่งกีดขวาง)
             # ระยะเวลาเลียบปรับเองตามความถี่การติด (FarmTuner)
             for k, dur in ((back, 0.2), (side, tuner.side_dur)):
-                if not self.aim_running.is_set():
+                if not self.aim_running.is_set() or self.relog_active.is_set():
                     return
                 try:
                     pydirectinput.keyDown(k)
@@ -3635,6 +4167,19 @@ class EasyMacroApp(ctk.CTk):
                     self.after(0, lambda k=stat_kills, d=stat_deaths, m=mn:
                                self.farm_stat_label.configure(
                                    text=f"📊 ฟาร์มมา {m:.0f} นาที | ตีมอน {k} ครั้ง | ตาย {d} ครั้ง"))
+                if self.relog_active.is_set():
+                    # กำลังออก-เข้าเกม (ตาย/หลุดเซิฟ) — ปล่อยปุ่มทั้งหมด หยุดฟาร์มรอกลับเข้าเกม
+                    release()
+                    prog_gray = None
+                    idle_t = roam_dir = roam_gray = roam_pc = None
+                    axis_key = axis_gray = axis_pc = None
+                    while self.relog_active.is_set() and self.aim_running.is_set():
+                        time.sleep(0.3)
+                    # เกมอาจถูกเปิดหน้าต่างใหม่ระหว่างออก-เข้าเกม — hwnd เดิมใช้ไม่ได้แล้ว
+                    wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                    if wins:
+                        cfg["hwnd"] = wins[0][0]
+                    continue
                 if not minimap_visible(frame):
                     # หลุดจากเกม/แผนที่ถูกปิด/มีหน้าต่างบัง — หยุดกดปุ่มทันที รอเห็นอีกครั้ง
                     release()
@@ -3787,7 +4332,9 @@ class EasyMacroApp(ctk.CTk):
                         if cfg["hwnd"]:
                             focus_window(cfg["hwnd"])
                             time.sleep(0.2)
-                        self._play_events(self._channel_macro, self.aim_running.is_set)
+                        self._play_events(self._channel_macro,
+                                          lambda: (self.aim_running.is_set()
+                                                   and not self.relog_active.is_set()))
                         self._sleep_unless_stopped(self.aim_running, 2.5)   # รอโหลดห้องใหม่
                         if not minimap_visible(grab_bgr(region)):
                             self._relocate_map_region()
@@ -4079,6 +4626,10 @@ class EasyMacroApp(ctk.CTk):
         last_ui = 0.0
         try:
             while self.point_running.is_set():
+                if self.relog_active.is_set():
+                    # กำลังออก-เข้าเกม — หยุดขยับเม้าส์ (เดี๋ยวแย่งเม้าส์กับตัวคลิกล็อกอิน)
+                    self._sleep_unless_stopped(self.point_running, 0.3)
+                    continue
                 t0 = time.time()
                 # เกาะเป้าด้วยหน้าต่างแคบ (เร็ว) + แคปเต็มแผนที่เป็นระยะ ไว้อัปเดต
                 # ตำแหน่งวงตัวเรา/หามอนตัวใหม่
@@ -4190,7 +4741,8 @@ class EasyMacroApp(ctk.CTk):
         box = self._tab_box(tab)
         ctk.CTkLabel(box, text="เฝ้าดูว่าตัวละครตายไหม — ตายแล้วกดปุ่ม 'เกิดใหม่ในเมือง' ให้เอง\n"
                               "รอฟื้นเสร็จแล้วเดินกลับ 'จุดฟาร์ม' ที่มาร์คไว้ (เทียบตำแหน่งวงฟ้าตัวเราบนแผนที่)\n"
-                              "แยกจากระบบฟาร์ม — เปิดคู่กับฟาร์มได้ ตายเมื่อไหร่ระบบนี้จัดการ ฟาร์มทำต่อเอง",
+                              "แยกจากระบบฟาร์ม — เปิดคู่กับฟาร์มได้ ตายเมื่อไหร่ระบบนี้จัดการ ฟาร์มทำต่อเอง\n"
+                              "หรือเปิดโหมด 🔁 ด้านล่าง: ตายแล้วออกเกมเข้าใหม่แทน — เกิดจุดเดิมเลือดเต็ม",
                      text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 8))
 
         r1 = ctk.CTkFrame(box)
@@ -4217,6 +4769,116 @@ class EasyMacroApp(ctk.CTk):
                       hover_color="#555555", command=self._clear_warp_macro).pack(side="left", padx=4)
         self.warp_macro_label = ctk.CTkLabel(rw_row, text="", text_color="#888888")
         self.warp_macro_label.pack(side="left", padx=8)
+
+        # ---- โหมดออกเกมเข้าใหม่: ใช้บั๊กเกิดจุดเดิมเลือดเต็ม (ตายแล้วปิดเกมก่อนกดเกิดใหม่) ----
+        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(10, 4))
+        self.relog_on = ctk.CTkSwitch(
+            box, text="🔁 ตายแล้วออกเกมเข้าใหม่แทนกดเกิดใหม่ (เกิดจุดเดิม เลือดเต็ม)",
+            font=ctk.CTkFont(size=14, weight="bold"), command=self._save_config)
+        self.relog_on.pack(anchor="w", padx=8, pady=(4, 2))
+        ctk.CTkLabel(box, text="ตายปุ๊บ: หยุดทุกอย่าง → ออกเกม (ก่อนเซิฟบันทึกการตาย) → ล็อกอินกลับ\n"
+                              "→ เลือกเซิฟ SEA → เลือกตัวละคร → เข้าเกม → เกิดจุดเดิมเลือดเต็ม\n"
+                              "→ ร่ายบัพใหม่ (ถ้าเปิดสวิตช์ 🛡 ด้านล่าง) → เปิดฟังก์ชันที่ติ๊กไว้ → ฟาร์มต่อ",
+                     text_color="#aaaaaa", justify="left").pack(anchor="w", padx=8, pady=(0, 4))
+
+        # วิธีออกเกม: ออกจากระบบในเกม (หาปุ่มจากภาพจอเอง) หรือ ปิดเกมเปิดใหม่ (มาโครที่อัด)
+        self.relog_mode = ctk.StringVar(value="logout")
+        rm_row = ctk.CTkFrame(box)
+        rm_row.pack(fill="x", pady=2)
+        ctk.CTkLabel(rm_row, text="วิธีออกเกม:", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 6), pady=6)
+        ctk.CTkRadioButton(rm_row, text="🚪 ออกจากระบบในเกม (ไว หาปุ่มเอง — แนะนำ)",
+                           variable=self.relog_mode, value="logout",
+                           command=self._save_config).pack(side="left", padx=4)
+        ctk.CTkRadioButton(rm_row, text="🔌 ปิดเกมเปิดใหม่ (ใช้มาโครที่อัดไว้)",
+                           variable=self.relog_mode, value="kill",
+                           command=self._save_config).pack(side="left", padx=4)
+
+        # เลือกตัวละครที่จะใช้ตอนล็อกอินกลับ — สแกนรายชื่อทั้งหมดจากหน้าเลือกตัวละครมาให้เลือก
+        chr_row = ctk.CTkFrame(box)
+        chr_row.pack(fill="x", pady=2)
+        ctk.CTkButton(chr_row, text="👤 สแกน+เลือกตัวละคร", width=170, fg_color="#444444",
+                      hover_color="#555555", command=self._scan_login_chars
+                      ).pack(side="left", padx=(10, 6), pady=6)
+        self.login_char_label = ctk.CTkLabel(chr_row, text="", text_color="#888888")
+        self.login_char_label.pack(side="left", padx=8)
+        # เลือกเซิฟเวอร์ที่จะใช้ตอนล็อกอินกลับ — สแกนตาราง 5 เซิฟมาให้เลือก (เห็น ping/คน)
+        srv_row = ctk.CTkFrame(box)
+        srv_row.pack(fill="x", pady=2)
+        ctk.CTkButton(srv_row, text="🌏 สแกน+เลือกเซิร์ฟ", width=170, fg_color="#444444",
+                      hover_color="#555555", command=self._scan_login_servers
+                      ).pack(side="left", padx=(10, 6), pady=6)
+        self.login_server_label = ctk.CTkLabel(srv_row, text="", text_color="#888888")
+        self.login_server_label.pack(side="left", padx=8)
+        ctk.CTkLabel(box, text="สแกนกดตอนอยู่ในเกมได้เลย — บอทออกไปดูหน้านั้น สแกนเสร็จพากลับที่เดิมเอง\n"
+                              "(เปิดหน้าเลือกตัวละคร/เซิฟค้างไว้แล้วค่อยกดก็ได้)",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=8, pady=(0, 2))
+
+        # เข้าเกมกลับมาแล้วเปิดฟังก์ชันไหนต่อ (ตัวที่เปิดค้างไว้อยู่แล้วกลับมาทำงานเองเสมอ)
+        rs_row = ctk.CTkFrame(box)
+        rs_row.pack(fill="x", pady=2)
+        ctk.CTkLabel(rs_row, text="เข้าเกมแล้วเปิดต่อ:", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 6), pady=6)
+        self.relog_start_buff = ctk.CTkCheckBox(rs_row, text="⏰ กดบัพ", width=90,
+                                                command=self._save_config)
+        self.relog_start_buff.select()
+        self.relog_start_buff.pack(side="left", padx=4)
+        self.relog_start_spam = ctk.CTkCheckBox(rs_row, text="⌨️ กดปุ่มรัว", width=104,
+                                                command=self._save_config)
+        self.relog_start_spam.select()
+        self.relog_start_spam.pack(side="left", padx=4)
+        self.relog_start_walk = ctk.CTkCheckBox(rs_row, text="🚶 เดินออโต้", width=104,
+                                                command=self._save_config)
+        self.relog_start_walk.select()
+        self.relog_start_walk.pack(side="left", padx=4)
+
+        # หลุดเซิฟ/เกมปิดเอง (ไม่ได้ตาย) — เปิดเกมกลับเข้าไปเอง (ระบบเปิดอัตโนมัติแนว fARMER)
+        self.autoopen_on = ctk.CTkSwitch(
+            box, text="🚀 เกมหาย/หลุดเซิฟ → เปิดเกมใหม่ผ่าน Steam แล้วล็อกอินกลับให้เอง",
+            font=ctk.CTkFont(size=14), command=self._save_config)
+        self.autoopen_on.select()
+        self.autoopen_on.pack(anchor="w", padx=8, pady=(4, 2))
+        ctk.CTkLabel(box, text="ทำงานตอนเปิด ▶ เฝ้าตาย อยู่: หน้าต่างเกมหาย = เปิดเกมใหม่ผ่าน Steam |\n"
+                              "เด้งมาค้างหน้าเลือกเซิฟ/ตัวละคร = คลิกล็อกอินกลับเข้าเกมให้เลย",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=8, pady=(0, 4))
+        self._refresh_login_char_label()
+        self._refresh_login_server_label()
+
+        rl_row = ctk.CTkFrame(box)
+        rl_row.pack(fill="x", pady=4)
+        self.relog_rec_btn = ctk.CTkButton(rl_row, text="🔴 อัดมาโครล็อกอิน", width=170,
+                                           fg_color="#444444", hover_color="#555555",
+                                           command=self._toggle_relog_record)
+        self.relog_rec_btn.pack(side="left", padx=(10, 6), pady=8)
+        ctk.CTkButton(rl_row, text="🗑 ล้าง", width=70, fg_color="#444444",
+                      hover_color="#555555", command=self._clear_relog_macro).pack(side="left", padx=4)
+        self.relog_macro_label = ctk.CTkLabel(rl_row, text="", text_color="#888888")
+        self.relog_macro_label.pack(side="left", padx=8)
+        ctk.CTkLabel(box, text="มาโคร/ไฟล์เกมด้านล่างใช้กับวิธี 🔌 ปิดเกมเปิดใหม่เท่านั้น — วิธีอัด: ปิดเกมเอง 1 รอบ\n"
+                              "→ เปิดเกมใหม่ รอจนหน้าแรกขึ้น → กด 🔴 อัด → คลิกเลือกเซิฟ → ตัวละคร → เข้าเกม → ⏹ หยุดอัด",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=8, pady=(0, 4))
+        rl2 = ctk.CTkFrame(box)
+        rl2.pack(fill="x", pady=4)
+        ctk.CTkLabel(rl2, text="🎮 ไฟล์เกม (.exe)", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 6), pady=8)
+        self.relog_exe = ctk.CTkEntry(rl2, placeholder_text="เว้นว่างได้ — จะดึงจากหน้าต่างเกมให้เอง")
+        self.relog_exe.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkButton(rl2, text="🔍 ดึงจากเกมที่เปิดอยู่", width=150, fg_color="#444444",
+                      hover_color="#555555", command=self._detect_relog_exe).pack(side="left", padx=(0, 10))
+        rl3 = ctk.CTkFrame(box)
+        rl3.pack(fill="x", pady=4)
+        ctk.CTkLabel(rl3, text="⏱️ รอเกมเปิดสูงสุด", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 6), pady=8)
+        self.relog_wait = ctk.CTkEntry(rl3, width=56, justify="center")
+        self.relog_wait.insert(0, "90")
+        self.relog_wait.pack(side="left")
+        ctk.CTkLabel(rl3, text="วิ  |  รอหน้าแรกโหลดก่อนคลิก").pack(side="left", padx=6)
+        self.relog_pre = ctk.CTkEntry(rl3, width=56, justify="center")
+        self.relog_pre.insert(0, "8")
+        self.relog_pre.pack(side="left")
+        ctk.CTkLabel(rl3, text="วิ").pack(side="left", padx=6)
+        self._refresh_relog_label()
+        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(6, 4))
 
         r_rb = ctk.CTkFrame(box)
         r_rb.pack(fill="x", pady=4)
@@ -4471,6 +5133,86 @@ class EasyMacroApp(ctk.CTk):
         if hasattr(self, "channel_macro_label"):
             self._refresh_channel_label()
 
+    # ---- มาโครล็อกอิน (โหมดออกเกมเข้าใหม่): เลือกเซิฟ Asia → ตัวละคร → เข้าเกม ----
+    def _toggle_relog_record(self):
+        if self._relog_recording:
+            self._relog_recording = False
+            for lis in self._relog_rec_listeners:
+                lis.stop()
+            self._relog_rec_listeners = []
+            try:
+                with open(RELOG_MACRO_FILE, "w", encoding="utf-8") as f:
+                    json.dump(self._relog_macro, f)
+            except Exception:
+                pass
+            self.relog_rec_btn.configure(text="🔴 อัดมาโครล็อกอิน", fg_color="#444444",
+                                         hover_color="#555555")
+            self._refresh_relog_label()
+            return
+        if self.revive_running.is_set() or self.aim_running.is_set():
+            return
+        self._relog_macro = []
+        self._relog_recording = True
+        self._relog_rec_listeners = self._macro_listeners(self._relog_macro)
+        self.relog_rec_btn.configure(text="⏹ หยุดอัด (คลิกเลือกเซิฟ+ตัวละครให้ครบ)",
+                                     fg_color=ORANGE, hover_color="#c78a2e")
+        self._refresh_relog_label()
+
+    def _clear_relog_macro(self):
+        self._relog_macro = []
+        try:
+            with open(RELOG_MACRO_FILE, "w", encoding="utf-8") as f:
+                json.dump([], f)
+        except Exception:
+            pass
+        self._refresh_relog_label()
+
+    def _refresh_relog_label(self):
+        n = len(self._relog_macro)
+        if self._relog_recording:
+            self.relog_macro_label.configure(text=f"🔴 กำลังอัด... ({n} จังหวะ)",
+                                             text_color=ORANGE)
+        elif n:
+            self.relog_macro_label.configure(text=f"✅ มีมาโครล็อกอิน {n} จังหวะ",
+                                             text_color=GREEN)
+        else:
+            self.relog_macro_label.configure(text="ยังไม่มีมาโครล็อกอิน (ต้องอัดก่อนถึงใช้โหมดนี้ได้)",
+                                             text_color="#888888")
+
+    def _load_relog_macro(self):
+        try:
+            with open(RELOG_MACRO_FILE, encoding="utf-8") as f:
+                self._relog_macro = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            self._relog_macro = []
+        if hasattr(self, "relog_macro_label"):
+            self._refresh_relog_label()
+
+    def _detect_relog_exe(self):
+        """ดึง path ไฟล์เกมจากหน้าต่างเกมที่เปิดอยู่ตอนนี้ ใส่ช่องให้เลย"""
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        exe = get_hwnd_exe(wins[0][0]) if wins else None
+        if exe:
+            self.relog_exe.delete(0, tk.END)
+            self.relog_exe.insert(0, exe)
+            self._save_config()
+        else:
+            self.relog_exe.delete(0, tk.END)
+            self.relog_exe.insert(0, "")
+            self.relog_exe.configure(placeholder_text="❌ ไม่เจอหน้าต่างเกม — เปิดเกมก่อนแล้วกดใหม่")
+
+    def _relog_wait_val(self):
+        try:
+            return max(15, int(self.relog_wait.get()))
+        except ValueError:
+            return 90
+
+    def _relog_pre_val(self):
+        try:
+            return max(0, int(self.relog_pre.get()))
+        except ValueError:
+            return 8
+
     def _mark_revive_home(self):
         pdot = find_player_dot(grab_bgr(self.aim_region))
         if pdot is None:
@@ -4585,6 +5327,7 @@ class EasyMacroApp(ctk.CTk):
         แทนที่จะวนเกิด-ตายเผาเวลาเปล่า (แนวคิด max_attempts จากบอทที่ดี)"""
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         death_times = []
+        wst = {}   # ตัวนับของระบบเฝ้าหลุดเซิฟ/เกมหาย (นับข้ามรอบ)
         try:
             while self.revive_running.is_set():
                 if find_respawn_button(grab_bgr((0, 0, sw, sh))) is not None:
@@ -4596,6 +5339,10 @@ class EasyMacroApp(ctk.CTk):
                             "🛑 ตายซ้ำถี่เกินไป (5 ครั้ง/นาที) — จุดฟาร์มอันตรายไป? หยุดเฝ้าแล้ว", RED)
                         break
                     self._revive_do(cfg)
+                elif (bool(self.autoopen_on.get()) and not self.relog_active.is_set()
+                        and not self._login_busy.is_set()
+                        and not self._watch_disconnect(cfg, wst)):
+                    break   # เกมหาย/หลุดเซิฟแล้วกู้กลับไม่สำเร็จ — หยุดเฝ้า (แจ้งเตือนแล้ว)
                 elif self._revive_home is None:
                     self._set_revive_status(
                         "👀 เฝ้าอยู่ — ยังไม่มาร์คจุดฟาร์ม (ตายจะเกิดใหม่แต่ไม่เดินกลับ)", ORANGE)
@@ -4607,8 +5354,848 @@ class EasyMacroApp(ctk.CTk):
         self.revive_running.clear()
         self.after(0, self._update_revive_ui)
 
+    def _relog_do(self, cfg, rev, st):
+        """ใช้บั๊กเกิดจุดเดิม: ตายแล้วไม่กดเกิดใหม่ — ปิดเกมทันที เปิดใหม่ เล่นมาโครล็อกอิน
+
+        เซิฟยังไม่ทันบันทึกการตาย พอล็อกอินกลับเข้าตัวละครเดิมจะเกิดจุดเดิมเลือดเต็ม
+        คืน True เมื่อกลับเข้าเกมสำเร็จ (เห็นแผนที่ย่อ), False เมื่อล้มเหลว"""
+        title = self.bg_title.get().strip() or "SpiritVale"
+        wins = find_game_windows(title)
+        hwnd = wins[0][0] if wins else cfg.get("hwnd")
+        exe = get_hwnd_exe(hwnd) if hwnd else None
+        if exe:
+            # จำ path จากหน้าต่างจริงใส่ช่องไว้ (รอบหน้าเกมปิดไปแล้วจะได้ยังเปิดถูก)
+            self.after(0, lambda p=exe: (self.relog_exe.delete(0, tk.END),
+                                         self.relog_exe.insert(0, p)))
+        else:
+            exe = self.relog_exe.get().strip()
+        if not exe or not os.path.isfile(exe):
+            st("⚠️ ไม่รู้ path ไฟล์เกม — เปิดเกมแล้วกด 🔍 ดึงจากเกมที่เปิดอยู่ ก่อน", RED)
+            return False
+        self.relog_active.set()   # บอกบัพ/ฮีล/เดิน: พักก่อน ห้ามกดปุ่มระหว่างออก-เข้าเกม
+        self.walk_paused.set()
+        try:
+            # 1) ปิดเกมทันที — ต้องเร็ว ก่อนเซิฟบันทึกว่าตาย
+            st("🔌 ตายแล้ว — ปิดเกมทันที (ใช้บั๊กเกิดจุดเดิมเลือดเต็ม)", ORANGE)
+            if hwnd:
+                kill_hwnd_process(hwnd)
+            for _ in range(20):   # รอหน้าต่างเกมหายจริง (สูงสุด ~10 วิ)
+                if not find_game_windows(title):
+                    break
+                time.sleep(0.5)
+            self._sleep_unless_stopped(rev, 2.0)   # เว้นจังหวะให้เซิฟรับรู้ว่าหลุด
+            if not rev.is_set():
+                return False
+            # 2) เปิดเกมใหม่ รอหน้าต่างขึ้น
+            st("🚀 เปิดเกมใหม่ — รอหน้าต่างเกมขึ้น...", ORANGE)
+            try:
+                subprocess.Popen([exe], cwd=os.path.dirname(exe) or None)
+            except OSError as e:
+                st(f"⚠️ เปิดเกมไม่ได้: {e}", RED)
+                return False
+            new_hwnd = None
+            deadline = time.time() + self._relog_wait_val()
+            while rev.is_set() and time.time() < deadline:
+                wins = find_game_windows(title)
+                if wins:
+                    new_hwnd = wins[0][0]
+                    break
+                time.sleep(1.0)
+            if not new_hwnd:
+                st("⚠️ รอจนหมดเวลาแล้วหน้าต่างเกมก็ไม่ขึ้น", RED)
+                return False
+            cfg["hwnd"] = new_hwnd   # dict ใบเดียวกับที่โหมดฟาร์มถือ — อัปเดตถึงกัน
+            pre = self._relog_pre_val()
+            st(f"⏳ เกมเปิดแล้ว — รอหน้าแรกโหลด {pre} วิ ก่อนเล่นมาโครล็อกอิน", ORANGE)
+            self._sleep_unless_stopped(rev, pre)
+            # 3) เล่นมาโครล็อกอิน (เลือกเซิฟ Asia → ตัวละคร → เข้าเกม) — โหลดช้าคลิกหลุดก็ลองซ้ำ
+            region = cfg["region"]
+            for attempt in range(1, 4):
+                if not rev.is_set():
+                    return False
+                st(f"🖱 เล่นมาโครล็อกอิน (เลือกเซิฟ+ตัวละคร) รอบ {attempt}/3", ORANGE)
+                focus_window(new_hwnd)
+                time.sleep(0.3)
+                self._play_events(self._relog_macro, rev.is_set)
+                deadline = time.time() + 25   # รอจนเห็นแผนที่ย่อ = เข้าเกมแล้วจริง
+                while rev.is_set() and time.time() < deadline:
+                    if minimap_visible(grab_bgr(region)):
+                        st("✅ กลับเข้าเกมแล้ว — เกิดจุดเดิม เลือดเต็ม", GREEN)
+                        time.sleep(1.0)
+                        return True
+                    time.sleep(1.0)
+            st("⚠️ เล่นมาโครล็อกอิน 3 รอบแล้วยังไม่เข้าเกม (จอโหลดช้า/มาโครคลิกพลาด?)", RED)
+            return False
+        finally:
+            self.relog_active.clear()
+            self.walk_paused.clear()   # ขอพักไว้ตอนเริ่ม — คืนให้เดินออโต้ทำงานต่อ
+
+    # -------- ล็อกอินกลับอัตโนมัติ: ออกจากระบบแบบไม่ปิดเกม + เปิดเกมใหม่เมื่อหลุด --------
+    def _login_click(self, x, y):
+        """คลิกซ้ายด้วยเม้าส์จริงที่พิกัดจอ (หน้าเมนู/ล็อกอินต้องคลิกจริง คลิกจำลองไม่ติด)"""
+        self.mouse_ctl.position = (int(x), int(y))
+        time.sleep(0.15)
+        self.mouse_ctl.click(Button.left, 1)
+
+    def _wait_login_cue(self, name, rev, timeout, threshold=0.75):
+        """รอจนเห็นภาพ cue บนจอ -> (x, y) กลาง cue หรือ None (หมดเวลา/ถูกสั่งหยุด)"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        deadline = time.time() + timeout
+        while rev.is_set() and time.time() < deadline:
+            hit = find_cue(grab_bgr((0, 0, sw, sh)), login_tpl(name), threshold)
+            if hit:
+                return hit[0], hit[1]
+            time.sleep(1.0)
+        return None
+
+    def _login_pick_char_row(self, rev, st):
+        """อยู่หน้าเลือกตัวละคร: คลิกช่องตัวละครที่ล็อคไว้ (เทียบภาพชื่อก่อน พลาดค่อยใช้เลขช่อง)"""
+        idx = self._relog_char_idx
+        if idx is None or idx < 0:
+            return   # ไม่ได้ล็อค — เกมเลือกตัวล่าสุดที่เล่นให้อยู่แล้ว
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        tpl = None
+        try:
+            import numpy as np
+            from PIL import Image
+            img = Image.open(LOGIN_CHAR_FILE).convert("RGB")
+            tpl = np.array(img)[:, :, ::-1].copy()
+        except Exception:
+            pass
+        if tpl is not None:
+            # เทียบภาพชื่อในแถบรายชื่อฝั่งซ้าย — ทนต่อการเพิ่ม/ลบตัวละครจนลำดับช่องเลื่อน
+            hit = find_cue(grab_bgr((0, 0, int(sw * 0.26), sh)), tpl, 0.70)
+            if hit:
+                self._login_click(hit[0], hit[1])
+                time.sleep(0.8)
+                return
+            st(f"⚠️ ไม่เจอชื่อตัวละครที่ล็อคไว้บนจอ — คลิกช่องที่ {idx + 1} ตามเดิมแทน", ORANGE)
+        x1, y1, x2, y2 = char_row_box(idx, sw, sh)
+        self._login_click((x1 + x2) // 2, (y1 + y2) // 2)
+        time.sleep(0.8)
+
+    def _login_char_screen_to_game(self, rev, st, load_secs=45):
+        """หน้าเลือกตัวละคร -> เข้าเกม: เลือกตัวละครที่ล็อค -> เล่นตัวละคร -> รอเห็นแผนที่ย่อ"""
+        hit = self._wait_login_cue("play", rev, 30, threshold=0.78)
+        if not hit:
+            st("⚠️ ไม่เจอปุ่มเล่นตัวละคร (ไม่ได้อยู่หน้าเลือกตัวละคร?)", RED)
+            return False
+        self._login_pick_char_row(rev, st)
+        st("▶️ กดเล่นตัวละคร — รอโหลดเข้าเกม...", ORANGE)
+        self._login_click(hit[0], hit[1])
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        t0 = time.time()
+        deadline = t0 + load_secs
+        relocated = False
+        off_menu_since = None   # เวลาที่พ้นหน้าเมนูล็อกอิน (= โหลดเข้าโลกในเกมแล้ว)
+        while rev.is_set() and time.time() < deadline:
+            if minimap_visible(grab_bgr(self.aim_region)):
+                time.sleep(1.0)
+                return True
+            frame = grab_bgr((0, 0, sw, sh))
+            at_menu = (find_cue(frame, login_tpl("play"), 0.78)
+                       or find_cue(frame, login_tpl("connect"), 0.78))
+            now = time.time()
+            if at_menu:
+                off_menu_since = None
+            else:
+                if off_menu_since is None:
+                    off_menu_since = now
+                # พ้นหน้าเมนูแล้ว (เข้าเกมอยู่) แต่มองไม่เห็นแผนที่ในกรอบเดิม —
+                # กรอบอาจล้าสมัย (จอ/หน้าต่างขยับ) ลองหากรอบแผนที่ใหม่ให้เอง
+                if not relocated and now - off_menu_since > 8:
+                    relocated = True
+                    if self._relocate_map_region():
+                        st("🔍 เข้าเกมแล้ว — ปรับกรอบแผนที่ใหม่ให้แล้ว", GREEN)
+                        time.sleep(1.0)
+                        return True
+                if now - off_menu_since > 20:
+                    relocated = False   # จอโหลดหาไอคอนไม่เจอ — ลองใหม่เรื่อยๆ จนหมดเวลา
+                    off_menu_since = now
+            time.sleep(1.0)
+        # หมดเวลาแล้วยังไม่เห็นแผนที่ — ถ้าพ้นหน้าเมนูมานาน ถือว่าเข้าเกมแล้วแต่กรอบ
+        # แผนที่ตั้งผิดที่ (ยังทำงานต่อได้) ; ถ้ายังค้างหน้าเมนูอยู่ = ล็อกอินไม่สำเร็จจริง
+        if off_menu_since is not None and time.time() - off_menu_since > 8:
+            st("✅ เข้าเกมแล้ว — แต่มองไม่เห็นแผนที่ย่อ (กรอบแผนที่ตั้งผิดที่?)", ORANGE)
+            return True
+        st("⚠️ กดเล่นตัวละครแล้วแต่ยังไม่เข้าเกม (ค้างหน้าเมนู?)", RED)
+        return False
+
+    # ป๊อปอัพ 'Are you sure you want to quit the game?' — เด้งเมื่อกด Esc ตอนอยู่หน้าเมนู
+    # (วัดจากจอจริง 2026-07-27) ปุ่ม Close อยู่เยื้องจากข้อความ (-105, +55) px ที่จอ 2560x1440
+    QUIT_CLOSE_OFFSET = (-105, 55)
+
+    def _close_quit_popup(self):
+        """ถ้ามีป๊อปอัพถามปิดเกมค้างอยู่ ให้กด Close ปิดทิ้ง — คืน True ถ้าเจอและปิดแล้ว
+
+        สำคัญมาก: ห้ามปล่อยค้าง เพราะปุ่ม Ok อยู่ข้างๆ ระบบอื่นเผลอคลิกโดน = เกมปิด"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        hit = find_cue(grab_bgr((0, 0, sw, sh)), login_tpl("quit"), 0.75)
+        if not hit:
+            return False
+        dx, dy = self.QUIT_CLOSE_OFFSET
+        self._login_click(hit[0] + dx * sw / 2560, hit[1] + dy * sh / 1440)
+        time.sleep(0.6)
+        return True
+
+    def _at_login_menu(self):
+        """ตอนนี้ค้างอยู่หน้าเมนูล็อกอินไหม -> "server" / "char" / None (อยู่ในเกม)"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        frame = grab_bgr((0, 0, sw, sh))
+        if find_cue(frame, login_tpl("connect"), 0.78):
+            return "server"
+        if find_cue(frame, login_tpl("play"), 0.78):
+            return "char"
+        return None
+
+    def _in_game_now(self):
+        """อยู่ในโลกเกมตอนนี้ไหม — เห็นแผนที่ย่อในกรอบ, หากรอบใหม่แล้วเห็น, หรือ (กรอบ
+        ตั้งผิดที่/แผนที่ถูกปิด) หน้าต่างเกมเปิดอยู่แต่ไม่ได้ค้างหน้าเมนูล็อกอิน"""
+        if minimap_visible(grab_bgr(self.aim_region)):
+            return True
+        if self._relocate_map_region(commit=False):   # แค่ตรวจ ไม่ย้ายกรอบ/ไม่ล้างจุดยึด
+            return True
+        return (self._at_login_menu() is None
+                and bool(find_game_windows(self.bg_title.get().strip() or "SpiritVale")))
+
+    def _login_goto_server_screen(self, rev, st, tries=3):
+        """อยู่หน้าเลือกตัวละคร -> กดปุ่ม 'กลับ' ไปหน้าเลือกเซิฟ (กดซ้ำจนถึงจริง)
+
+        คลิกครั้งเดียวไม่พอ: หน้าต่างเกมไม่ได้โฟกัสอยู่ คลิกแรกมักโดนกินไปกับการโฟกัส
+        หน้าต่าง (เจอจากทดสอบจริง 2026-07-27 — ค้างหน้าเลือกตัวละครทั้งที่คลิกไปแล้ว)"""
+        for attempt in range(1, tries + 1):
+            if not rev.is_set():
+                return False
+            if self._wait_login_cue("connect", rev, 1, threshold=0.78):
+                return True   # ถึงหน้าเลือกเซิฟแล้ว
+            hit = self._wait_login_cue("back", rev, 5)
+            if not hit:
+                st("⚠️ ไม่เจอปุ่มกลับบนหน้าเลือกตัวละคร", RED)
+                return False
+            if attempt > 1:
+                st(f"↩️ กดปุ่มกลับไปหน้าเลือกเซิฟ (รอบ {attempt}/{tries})", ORANGE)
+            self._login_click(hit[0], hit[1])
+            if self._wait_login_cue("connect", rev, 8, threshold=0.78):
+                return True
+        st("⚠️ กดปุ่มกลับแล้วไม่ถึงหน้าเลือกเซิฟเวอร์", RED)
+        return False
+
+    def _locked_char_on_screen(self):
+        """ตัวละครที่ล็อคไว้อยู่ในรายชื่อหน้าเลือกตัวละครที่เห็นอยู่ตอนนี้ไหม
+
+        ใช้ยืนยันว่า 'อยู่เซิฟถูกแล้ว' — เจอชื่อ = ไม่ต้องเสียเวลาย้อนไปเลือกเซิฟใหม่
+        ไม่ได้ล็อคตัวละครไว้ = ตอบใช่ (ไม่มีข้อมูลให้เช็ค ก็ไม่ต้องย้อน)"""
+        tpl = None
+        try:
+            import numpy as np
+            from PIL import Image
+            img = Image.open(LOGIN_CHAR_FILE).convert("RGB")
+            tpl = np.array(img)[:, :, ::-1].copy()
+        except Exception:
+            return True
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        return find_cue(grab_bgr((0, 0, int(sw * 0.26), sh)), tpl, 0.70) is not None
+
+    def _login_server_tpl(self):
+        """ภาพชื่อเซิฟที่ล็อคไว้ (สแกนเองจากจอ) หรือ None ถ้ายังไม่เคยล็อค
+
+        ยังไม่ล็อค = ห้ามเดาว่าเป็น SEA เด็ดขาด — คนเล่นเซิฟอื่นจะโดนพาไปผิดเซิฟ
+        (เซิฟที่เกมเลือกค้างไว้คือเซิฟที่ผู้ใช้เพิ่งเล่นอยู่แล้ว กดเชื่อมต่อเฉยๆ ถูกเสมอ)"""
+        try:
+            import numpy as np
+            from PIL import Image
+            img = Image.open(LOGIN_SERVER_FILE).convert("RGB")
+            return np.array(img)[:, :, ::-1].copy()
+        except Exception:
+            return None
+
+    def _login_server_screen_to_game(self, rev, st, first_wait=25, stop_at_char=False):
+        """หน้าเลือกเซิฟ -> เข้าเกม: เลือกเซิฟที่ล็อค -> เชื่อมต่อ -> ตัวละคร -> เล่นตัวละคร
+
+        เกมเพิ่งเปิดใหม่จอโหลดทีละส่วน (ปุ่มขึ้นก่อน รายชื่อเซิฟ/ping ตามมา) — คลิกเร็ว
+        เกินไปเชื่อมต่อไม่ติด (เจอจากทดสอบจริง) จึงรอจอนิ่งก่อน แล้วเช็คผลทุกรอบ:
+        คลิกแล้วยังค้างหน้าเลือกเซิฟ = คลิกไม่ติด ลองใหม่สูงสุด 3 รอบ
+        stop_at_char=True หยุดแค่ถึงหน้าเลือกตัวละคร (ไม่กดเข้าเกม — ใช้ตอนสแกนเซิฟ)"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        srv_tpl = self._login_server_tpl()   # None = ยังไม่เคยล็อคเซิฟ
+        sidx = max(0, min(4, self._relog_server_idx))
+
+        def to_char_screen():
+            if stop_at_char:
+                return self._wait_login_cue("play", rev, 30, threshold=0.78) is not None
+            return self._login_char_screen_to_game(rev, st)
+
+        def pick_row(attempt):
+            """เลือกแถวเซิฟตามที่ล็อคไว้ — ยังไม่ล็อค = ไม่แตะแถว ใช้เซิฟที่เกมเลือกค้างไว้"""
+            frame = grab_bgr((0, 0, sw, sh))
+            if srv_tpl is not None:
+                hit = find_cue(frame, srv_tpl, 0.66)
+                if hit:
+                    st(f"🌏 เลือกเซิฟที่ล็อคไว้ (เทียบภาพชื่อ) รอบ {attempt}/3", ORANGE)
+                    self._login_click(hit[0], hit[1])
+                    return
+                # เทียบภาพไม่เจอ (รายชื่อยังไม่ขึ้น/สีแถวต่างตอนถูกเลือกไว้) —
+                # ตารางเซิฟ 5 แถวตำแหน่งคงที่ คลิกช่องที่จำไว้แทน
+                st(f"🌏 เลือกเซิฟช่องที่ {sidx + 1} รอบ {attempt}/3", ORANGE)
+            elif attempt == 1:
+                st("🌏 ใช้เซิฟที่เกมเลือกค้างไว้ (ยังไม่ได้ล็อคเซิฟ)", ORANGE)
+                return
+            else:
+                # รอบแรกกดเชื่อมต่อเฉยๆ แล้วไม่ขยับ (เกมยังไม่ได้เลือกเซิฟให้) —
+                # ค่อยลองคลิกช่องที่จำไว้
+                st(f"🌏 เลือกเซิฟช่องที่ {sidx + 1} รอบ {attempt}/3", ORANGE)
+            x1, y1, x2, y2 = server_row_box(sidx, sw, sh)
+            self._login_click((x1 + x2) // 2, (y1 + y2) // 2)
+
+        deadline = time.time() + first_wait
+        seen = False
+        while rev.is_set() and time.time() < deadline:
+            # ปุ่ม 'เชื่อมต่อ' คือตัวชี้ว่าอยู่หน้าเลือกเซิฟ (ไม่ผูกกับว่าเป็นเซิฟไหน)
+            if find_cue(grab_bgr((0, 0, sw, sh)), login_tpl("connect"), 0.78):
+                seen = True
+                break
+            time.sleep(1.0)
+        if not seen:
+            st("⚠️ ไม่เจอหน้าเลือกเซิฟเวอร์ (ปุ่มเชื่อมต่อ)", RED)
+            return False
+        time.sleep(2.0)   # จอเพิ่งขึ้น — รอรายชื่อเซิฟ/ping โหลดครบก่อนค่อยคลิก
+        for attempt in range(1, 4):
+            if not rev.is_set():
+                return False
+            pick_row(attempt)
+            time.sleep(0.8)
+            hit = self._wait_login_cue("connect", rev, 8, threshold=0.78)
+            if hit:
+                st("🔌 กดเชื่อมต่อ — รอโหลดหน้าตัวละคร...", ORANGE)
+                self._login_click(hit[0], hit[1])
+            # เชื่อมต่อติดแล้วหน้าเลือกเซิฟต้องหายไป — ยังเห็นปุ่มเชื่อมต่ออยู่ = ลองใหม่
+            gone = False
+            t_end = time.time() + 12
+            while rev.is_set() and time.time() < t_end:
+                frame = grab_bgr((0, 0, sw, sh))
+                if find_cue(frame, login_tpl("play"), 0.78):
+                    gone = True
+                    break
+                if not find_cue(frame, login_tpl("connect"), 0.78):
+                    gone = True   # หน้าเลือกเซิฟหายแล้ว (กำลังโหลดหน้าตัวละคร)
+                    break
+                time.sleep(1.0)
+            if gone:
+                if to_char_screen():
+                    return True
+                if not rev.is_set():
+                    return False
+                # เชื่อมต่อไม่ติดจริง (เซิฟเด้งกลับ) — เจอตอนล็อกอินถี่ๆ ติดกัน
+                if not find_cue(grab_bgr((0, 0, sw, sh)), login_tpl("connect"), 0.78):
+                    return False   # ไม่ได้เด้งกลับหน้าเซิฟ = ค้างที่อื่น เลิกลอง
+                st("⚠️ เด้งกลับหน้าเลือกเซิฟ — ลองเชื่อมต่อใหม่", ORANGE)
+                time.sleep(2.0)
+                continue
+            st("⚠️ กดเชื่อมต่อแล้วยังค้างหน้าเลือกเซิฟ — ลองใหม่", ORANGE)
+        st("⚠️ เชื่อมต่อเซิฟไม่สำเร็จ (ลองครบ 3 รอบ)", RED)
+        return False
+
+    def _relog_logout_do(self, cfg, rev, st):
+        """ตายแล้ว 'ออกจากระบบ' แทนปิดเกม: Esc -> ออกจากระบบ -> กลับ -> เซิฟ SEA -> ตัวละคร
+
+        เซิฟยังไม่ทันบันทึกการตายเหมือนวิธีปิดเกม (ทดสอบจอจริง 2026-07-27: ตาย HP 0
+        ออกจากระบบ-เข้าใหม่ เกิดจุดเดิมเลือดเกือบเต็ม) แต่ไวกว่ามากและไม่ต้องอัดมาโคร —
+        หาปุ่มจากภาพจอเองทุกขั้น  คืน True เมื่อกลับเข้าเกมสำเร็จ"""
+        title = self.bg_title.get().strip() or "SpiritVale"
+        self.relog_active.set()   # บอกบัพ/ฮีล/กดรัว/เดิน/ฟาร์ม: พักก่อน ห้ามกดปุ่มใส่หน้าเมนู
+        self.walk_paused.set()
+        try:
+            wins = find_game_windows(title)
+            if wins:
+                cfg["hwnd"] = wins[0][0]
+                focus_window(wins[0][0])
+                time.sleep(0.4)
+            # ไม่ได้อยู่ในเกมแล้ว (หลุดมาค้างหน้าเมนูก่อนหน้านี้) — ห้ามกด Esc เด็ดขาด
+            # เพราะ Esc ที่หน้าเมนูเด้งป๊อปอัพ 'ปิดเกมไหม?' (ปุ่ม Ok = เกมปิดจริง)
+            menu = self._at_login_menu()
+            if menu is not None:
+                st("🔌 ไม่ได้อยู่ในเกม (ค้างหน้าเมนู) — คลิกล็อกอินกลับเข้าเกมแทน", ORANGE)
+                if menu == "char":
+                    return self._login_char_screen_to_game(rev, st)
+                return self._login_server_screen_to_game(rev, st)
+            st("🚪 ตายแล้ว — ออกจากระบบทันที (ใช้บั๊กเกิดจุดเดิมเลือดเต็ม)", ORANGE)
+            hit = None
+            for _ in range(3):   # Esc ซ้ำได้ — เผื่อมีหน้าต่างอื่นค้าง Esc แรกไปปิดมันแทน
+                if not rev.is_set():
+                    return False
+                pydirectinput.press("esc")
+                hit = self._wait_login_cue("logout", rev, 4)
+                if hit:
+                    break
+            if not hit:
+                # กด Esc แล้วไม่เจอเมนูตั้งค่า — อาจไปโดนป๊อปอัพ 'ปิดเกมไหม?' เข้า
+                # ต้องกด Close ปิดทิ้งเสมอ ห้ามปล่อยค้าง (ปุ่ม Ok ข้างๆ = เกมปิด)
+                if self._close_quit_popup():
+                    st("⚠️ กด Esc แล้วเจอป๊อปอัพถามปิดเกม — ปิดป๊อปอัพให้แล้ว", RED)
+                else:
+                    st("⚠️ กด Esc แล้วไม่เจอปุ่มออกจากระบบในหน้าตั้งค่า", RED)
+                return False
+            self._login_click(hit[0], hit[1])
+            if not self._wait_login_cue("back", rev, 20):
+                st("⚠️ ออกจากระบบแล้วแต่ไม่เจอหน้าเลือกตัวละคร", RED)
+                return False
+            time.sleep(0.5)
+            # อยู่หน้าเลือกตัวละครแล้ว — ปกติเป็นเซิฟเดิมที่เพิ่งเล่นอยู่ เข้าเกมต่อได้เลย
+            # (ทางนี้ไวสุด ~8 วิ) ย้อนไปหน้าเลือกเซิฟเฉพาะตอน "ล็อคเซิฟไว้แต่ดูแล้ว
+            # ไม่ใช่เซิฟนั้น" — ดูจากตัวละครที่ล็อคว่ายังอยู่ในรายชื่อหน้านี้ไหม
+            if self._login_server_tpl() is not None and not self._locked_char_on_screen():
+                st("🌏 ไม่เจอตัวละครที่ล็อค — ย้อนไปเลือกเซิฟที่ล็อคไว้", ORANGE)
+                if not self._login_goto_server_screen(rev, st):
+                    return False
+                if not self._login_server_screen_to_game(rev, st):
+                    return False
+            elif not self._login_char_screen_to_game(rev, st):
+                return False
+            wins = find_game_windows(title)
+            if wins:
+                cfg["hwnd"] = wins[0][0]
+            st("✅ กลับเข้าเกมแล้ว — เกิดจุดเดิม เลือดเต็ม", GREEN)
+            return True
+        finally:
+            self.relog_active.clear()
+            self.walk_paused.clear()
+
+    def _game_open_do(self, cfg, rev, st):
+        """เกมปิด/หลุดจนหน้าต่างหาย: เปิดเกมใหม่ผ่าน Steam แล้วคลิกล็อกอินกลับเข้าเกมเอง
+        (ระบบเปิดเกมอัตโนมัติแนวโปรเจกต์ fARMER)  คืน True เมื่อกลับเข้าเกมสำเร็จ"""
+        title = self.bg_title.get().strip() or "SpiritVale"
+        self.relog_active.set()
+        self.walk_paused.set()
+        try:
+            st("🚀 หน้าต่างเกมหาย — สั่งเปิดเกมใหม่ผ่าน Steam...", ORANGE)
+            try:
+                os.startfile(f"steam://rungameid/{STEAM_APPID}")
+            except OSError as e:
+                st(f"⚠️ เรียก Steam ไม่ได้: {e}", RED)
+                return False
+            new_hwnd = None
+            deadline = time.time() + max(120, self._relog_wait_val())
+            while rev.is_set() and time.time() < deadline:
+                wins = find_game_windows(title)
+                if wins:
+                    new_hwnd = wins[0][0]
+                    break
+                time.sleep(1.5)
+            if not new_hwnd:
+                st("⚠️ รอจนหมดเวลาแล้วหน้าต่างเกมก็ไม่ขึ้น", RED)
+                return False
+            cfg["hwnd"] = new_hwnd
+            focus_window(new_hwnd)
+            st("⏳ เกมเปิดแล้ว — รอหน้าเลือกเซิฟเวอร์...", ORANGE)
+            if not self._login_server_screen_to_game(rev, st, first_wait=150):
+                return False
+            st("✅ เปิดเกม+ล็อกอินกลับเข้าเกมสำเร็จ", GREEN)
+            return True
+        finally:
+            self.relog_active.clear()
+            self.walk_paused.clear()
+
+    def _login_menu_recover(self, cfg, rev, st, at_char_screen):
+        """หลุดมาค้างหน้าเมนู (เลือกเซิฟ/ตัวละคร) ทั้งที่ไม่ได้ตาย — คลิกล็อกอินกลับเข้าเกมให้"""
+        self.relog_active.set()
+        self.walk_paused.set()
+        try:
+            wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+            if wins:
+                cfg["hwnd"] = wins[0][0]
+                focus_window(wins[0][0])
+                time.sleep(0.4)
+            if at_char_screen:
+                return self._login_char_screen_to_game(rev, st)
+            return self._login_server_screen_to_game(rev, st)
+        finally:
+            self.relog_active.clear()
+            self.walk_paused.clear()
+
+    def _watch_disconnect(self, cfg, wst):
+        """เช็คว่าเกมหาย/เด้งมาหน้าเมนูไหม แล้วกู้กลับเข้าเกมให้ — เรียกจากลูปเฝ้าตายทุกรอบ
+
+        wst = ตัวนับสถานะข้ามรอบ  คืน False เมื่อกู้ไม่สำเร็จ (ผู้เรียกควรหยุดเฝ้า)"""
+        now = time.time()
+        title = self.bg_title.get().strip() or "SpiritVale"
+        if not find_game_windows(title):
+            wst["miss"] = wst.get("miss", 0) + 1
+            if wst["miss"] < 3:   # หายแวบเดียว (สลับหน้าต่าง/จอดำชั่วคราว) — ยังไม่นับว่าหาย
+                return True
+            wst["miss"] = 0
+            if self._game_open_do(cfg, self.revive_running, self._set_revive_status):
+                self._resume_after_login()
+                return True
+            self._notify("⚠️ เกมหาย/หลุดเซิฟ แล้วเปิดเกมกลับไม่สำเร็จ — หยุดทำงานแล้ว มาดูหน่อย")
+            self.after(0, self._stop_all_actions)   # หยุดทุกระบบ กันกดปุ่มใส่จอที่ไม่ใช่เกม
+            return False
+        wst["miss"] = 0
+        if now < wst.get("menu_next", 0):
+            return True
+        wst["menu_next"] = now + 5.0   # สแกนภาพเต็มจอหนักกว่าเช็คหน้าต่าง — ทำห่างๆ พอ
+        # ป๊อปอัพ 'ปิดเกมไหม?' ค้างอยู่ = อันตราย (เผลอคลิก Ok เกมปิด) ปิดทิ้งก่อนเสมอ
+        if self._close_quit_popup():
+            self._set_revive_status("🧹 เจอป๊อปอัพถามปิดเกมค้างอยู่ — ปิดให้แล้ว", ORANGE)
+            return True
+        menu = self._at_login_menu()
+        if menu is None:
+            return True
+        at_char = menu == "char"
+        self._set_revive_status("🔌 หลุดจากเกมมาหน้าเมนู — กำลังคลิกล็อกอินกลับเข้าเกม...", ORANGE)
+        if self._login_menu_recover(cfg, self.revive_running, self._set_revive_status, at_char):
+            self._resume_after_login()
+            return True
+        self._notify("⚠️ หลุดเซิฟแล้วล็อกอินกลับไม่สำเร็จ — หยุดทำงานแล้ว มาดูหน่อย")
+        self.after(0, self._stop_all_actions)   # หยุดทุกระบบ กันกดปุ่มใส่หน้าเมนูต่อ
+        return False
+
+    def _resume_after_login(self):
+        """กลับเข้าเกมแล้ว — เปิดฟังก์ชันที่ติ๊ก 'เข้าเกมแล้วเปิดต่อ' ให้ (บัพ/กดรัว/เดิน)
+        ฟังก์ชันที่เปิดค้างอยู่แล้วแค่พักระหว่างออก-เข้าเกม — กลับมาทำงานต่อเองเสมอ"""
+        def go():
+            if self.relog_start_buff.get() and not self.buff_running.is_set():
+                self.toggle_buff()
+            if self.aim_running.is_set():
+                return   # โหมดฟาร์มเปิดอยู่ — ฟาร์มเดิน/ตีเองแล้ว ห้ามเปิดกดรัว/เดินมาแย่งปุ่ม
+            if self.relog_start_spam.get() and not self.spammer_running.is_set():
+                self.toggle_spammer()
+            if self.relog_start_walk.get() and not self.walk_running.is_set():
+                self.toggle_walk()
+        self.after(0, go)
+
+    # ---- สแกนรายชื่อตัวละครทั้งหมด + เลือกตัวที่จะใช้ตอนล็อกอินกลับ ----
+    def _scan_login_chars(self):
+        """สแกนช่องตัวละครจากหน้าเลือกตัวละคร แล้วเปิดหน้าต่างให้เลือกตัวที่จะล็อค
+
+        กดตอนอยู่ในเกมได้ — จะออกจากระบบพาไปหน้าเลือกตัวละครให้เอง สแกนเสร็จพากลับเข้าเกม
+        ถ้าเปิดหน้าเลือกตัวละครอยู่แล้วก็สแกนเฉยๆ (ไม่คลิกอะไรทั้งนั้น)"""
+        if self._login_busy.is_set() or self.relog_active.is_set():
+            return
+        if self.revive_running.is_set() or self.aim_running.is_set():
+            self.login_char_label.configure(
+                text="⚠️ หยุดเฝ้าตาย/ฟาร์มก่อน แล้วค่อยสแกนตัวละคร", text_color=ORANGE)
+            return
+        self._login_busy.set()
+        self.login_char_label.configure(text="🔍 กำลังสแกน...", text_color=ORANGE)
+        threading.Thread(target=self._scan_login_chars_worker, daemon=True).start()
+
+    def _scan_login_chars_worker(self):
+        def st(text, color):
+            self.after(0, lambda: self.login_char_label.configure(text=text, text_color=color))
+        ev = threading.Event()   # ธง 'ทำต่อ' ให้ helper ใช้ (การสแกนไม่มีปุ่มยกเลิก)
+        ev.set()
+        went_out = False
+        logged_out = False   # คลิกออกจากระบบไปแล้วจริง — ถ้าล้มหลังจากนี้ต้องพากลับเข้าเกม
+        back_done = False    # พยายามพากลับเข้าเกมไปแล้ว (สำเร็จหรือไม่ก็ตาม)
+        try:
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            if not find_cue(grab_bgr((0, 0, sw, sh)), login_tpl("play"), 0.78):
+                # ไม่ได้อยู่หน้าเลือกตัวละคร — ถ้าอยู่ในเกม ออกจากระบบไปหน้านั้นก่อน
+                if not self._in_game_now():
+                    st("⚠️ ต้องอยู่ในเกม หรือเปิดหน้าเลือกตัวละครไว้ ถึงจะสแกนได้", RED)
+                    return
+                self.relog_active.set()
+                self.walk_paused.set()
+                went_out = True
+                wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                if wins:
+                    focus_window(wins[0][0])
+                    time.sleep(0.4)
+                st("🚪 กำลังออกไปหน้าเลือกตัวละครเพื่อสแกน...", ORANGE)
+                hit = None
+                for _ in range(3):
+                    pydirectinput.press("esc")
+                    hit = self._wait_login_cue("logout", ev, 4)
+                    if hit:
+                        break
+                if not hit:
+                    # อาจไปโดนป๊อปอัพ 'ปิดเกมไหม?' — ปิดทิ้งเสมอ (ปุ่ม Ok ข้างๆ = เกมปิด)
+                    if self._close_quit_popup():
+                        st("⚠️ กด Esc แล้วเจอป๊อปอัพถามปิดเกม — ปิดป๊อปอัพให้แล้ว", RED)
+                    else:
+                        st("⚠️ กด Esc แล้วไม่เจอปุ่มออกจากระบบ", RED)
+                    return
+                self._login_click(hit[0], hit[1])
+                logged_out = True
+                if not self._wait_login_cue("play", ev, 20, threshold=0.78):
+                    st("⚠️ ออกจากระบบแล้วแต่ไม่ถึงหน้าเลือกตัวละคร", RED)
+                    return
+                time.sleep(1.0)
+            frame = grab_bgr((0, 0, sw, sh))
+            rows = []
+            for i in range(10):   # เกมมีสูงสุด 10 ช่อง — เห็นครบบนจอไม่ต้องเลื่อน
+                nx1, ny1, nx2, ny2 = char_name_box(i, sw, sh)
+                name_bgr = frame[ny1:ny2, nx1:nx2]
+                if not char_row_used(name_bgr):
+                    continue
+                rx1, ry1, rx2, ry2 = char_row_box(i, sw, sh)
+                rows.append((i, frame[ry1:ry2, rx1:rx2].copy(), name_bgr.copy()))
+            if not rows:
+                st("⚠️ ไม่เจอตัวละครสักช่อง — อยู่หน้าเลือกตัวละครจริงไหม?", RED)
+                return
+            if went_out:
+                # พากลับเข้าเกมก่อน (ตัวที่เกมเลือกอยู่) แล้วค่อยเปิดหน้าต่างให้เลือก
+                back_done = True
+                if not self._login_char_screen_to_game(ev, st):
+                    st("⚠️ สแกนได้แล้ว แต่พากลับเข้าเกมไม่สำเร็จ — กดเข้าเกมเองด้วย", RED)
+            self.after(0, lambda: self._show_char_picker(rows))
+        finally:
+            if logged_out and not back_done:
+                # ล้มกลางทางหลังออกจากระบบไปแล้ว — พยายามพากลับเข้าเกม
+                # ไม่ทิ้งตัวละครค้างนอกเกมทั้งที่ผู้ใช้แค่กดสแกน
+                try:
+                    self._login_char_screen_to_game(ev, st)
+                except Exception:
+                    pass
+            if went_out:
+                self.relog_active.clear()
+                self.walk_paused.clear()
+            self._login_busy.clear()
+
+    def _show_char_picker(self, rows):
+        """หน้าต่างเลือกตัวละคร — โชว์ภาพแถวที่สแกนได้ คลิกเลือกตัวที่จะให้บอทใช้ล็อกอินกลับ"""
+        from PIL import Image
+        win = ctk.CTkToplevel(self)
+        win.title("เลือกตัวละครที่จะใช้ล็อกอินกลับ")
+        win.attributes("-topmost", True)
+        win.geometry("470x540")
+        win.protocol("WM_DELETE_WINDOW",
+                     lambda: (self._refresh_login_char_label(), win.destroy()))
+        ctk.CTkLabel(win, text=f"เจอตัวละคร {len(rows)} ตัว — คลิกตัวที่จะให้บอทเลือกทุกครั้งที่ล็อกอินกลับ",
+                     wraplength=430).pack(padx=10, pady=(10, 4))
+        list_fr = ctk.CTkScrollableFrame(win, width=430, height=380)
+        list_fr.pack(fill="both", expand=True, padx=10, pady=4)
+        for idx, row_bgr, name_bgr in rows:
+            h, w = row_bgr.shape[:2]
+            img = Image.fromarray(row_bgr[:, :, ::-1])
+            cimg = ctk.CTkImage(light_image=img, dark_image=img,
+                                size=(int(w * 0.72), int(h * 0.72)))
+            ctk.CTkButton(list_fr, image=cimg, text="", fg_color="#333333",
+                          hover_color="#444466",
+                          command=lambda i=idx, nb=name_bgr: self._pick_login_char(i, nb, win)
+                          ).pack(fill="x", pady=3)
+        ctk.CTkButton(win, text="ไม่ล็อค — ใช้ตัวล่าสุดที่เล่น (เกมเลือกให้)", fg_color="#444444",
+                      hover_color="#555555",
+                      command=lambda: self._pick_login_char(-1, None, win)
+                      ).pack(fill="x", padx=10, pady=(4, 10))
+
+    def _pick_login_char(self, idx, name_bgr, win):
+        """จำตัวละครที่เลือก: เก็บภาพชื่อไว้เทียบหาแถวตอนล็อกอินกลับ + จำเลขช่องกันเหนียว"""
+        self._relog_char_idx = idx
+        if idx >= 0 and name_bgr is not None:
+            try:
+                from PIL import Image
+                Image.fromarray(name_bgr[:, :, ::-1]).save(LOGIN_CHAR_FILE)
+            except OSError:
+                pass
+        else:
+            try:
+                os.remove(LOGIN_CHAR_FILE)
+            except OSError:
+                pass
+        self._save_config()
+        self._refresh_login_char_label()
+        win.destroy()
+
+    def _refresh_login_char_label(self):
+        idx = self._relog_char_idx
+        if idx is None or idx < 0:
+            kw = {}
+            if self._login_char_img is not None:
+                # customtkinter 6.0: configure(image=None) ไม่ลบรูปเดิมออกจริง (no-op)
+                # — สลับเป็นรูปใสจิ๋วแทน รูปชื่อเก่าจะได้ไม่ค้างบน label
+                from PIL import Image
+                blank = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+                self._login_char_img = ctk.CTkImage(light_image=blank, dark_image=blank,
+                                                    size=(1, 1))
+                kw["image"] = self._login_char_img
+            self.login_char_label.configure(
+                text="ยังไม่ล็อคตัวละคร — ใช้ตัวล่าสุดที่เกมเลือกให้",
+                text_color="#888888", **kw)
+            return
+        img = None
+        try:
+            from PIL import Image
+            pil = Image.open(LOGIN_CHAR_FILE).convert("RGB")
+            img = ctk.CTkImage(light_image=pil, dark_image=pil,
+                               size=(int(pil.width * 0.66), int(pil.height * 0.66)))
+        except Exception:
+            pass
+        self._login_char_img = img   # เก็บอ้างอิงไว้ กันภาพโดนเก็บกวาดหายจาก label
+        self.login_char_label.configure(image=img, compound="right",
+                                        text=f"✅ ล็อคช่องที่ {idx + 1}: ", text_color=GREEN)
+
+    # ---- สแกนรายชื่อเซิฟเวอร์ + เลือกเซิฟที่จะใช้ตอนล็อกอินกลับ ----
+    def _scan_login_servers(self):
+        """สแกนรายชื่อเซิฟจากหน้าเลือกเซิฟเวอร์ แล้วเปิดหน้าต่างให้เลือกเซิฟที่จะล็อค
+
+        กดได้ 3 ที่: ในเกม (ออกไปดูแล้วพากลับเข้าเกมเอง) / หน้าเลือกตัวละคร (กดกลับไปดู
+        แล้วเชื่อมต่อกลับมาหน้าตัวละครให้) / หน้าเลือกเซิฟ (สแกนเฉยๆ ไม่คลิกอะไร)"""
+        if self._login_busy.is_set() or self.relog_active.is_set():
+            return
+        if self.revive_running.is_set() or self.aim_running.is_set():
+            self.login_server_label.configure(
+                text="⚠️ หยุดเฝ้าตาย/ฟาร์มก่อน แล้วค่อยสแกนเซิฟ", text_color=ORANGE)
+            return
+        self._login_busy.set()
+        self.login_server_label.configure(text="🔍 กำลังสแกน...", text_color=ORANGE)
+        threading.Thread(target=self._scan_login_servers_worker, daemon=True).start()
+
+    def _scan_login_servers_worker(self):
+        def st(text, color):
+            self.after(0, lambda: self.login_server_label.configure(text=text, text_color=color))
+        ev = threading.Event()   # ธง 'ทำต่อ' ให้ helper ใช้ (การสแกนไม่มีปุ่มยกเลิก)
+        ev.set()
+        went_out = False    # ออกมาจากในเกม — จบแล้วต้องพากลับเข้าเกม
+        from_char = False   # มาจากหน้าเลือกตัวละคร — จบแล้วเชื่อมต่อกลับหน้าตัวละคร
+        moved = False       # ขยับออกจากหน้าเดิมไปแล้ว (ล้มกลางทางต้องพากลับ)
+        back_done = False   # จัดการพากลับไปแล้ว (สำเร็จหรือไม่ก็ตาม)
+        try:
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            frame = grab_bgr((0, 0, sw, sh))
+            if not find_cue(frame, login_tpl("connect"), 0.78):
+                if find_cue(frame, login_tpl("play"), 0.78):
+                    # อยู่หน้าเลือกตัวละคร — กดปุ่มกลับไปหน้าเลือกเซิฟ
+                    from_char = True
+                    wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                    if wins:
+                        focus_window(wins[0][0])
+                        time.sleep(0.3)
+                    moved = True
+                    if not self._login_goto_server_screen(ev, st):
+                        return
+                elif self._in_game_now():
+                    # อยู่ในเกม — ออกจากระบบไปหน้าเลือกเซิฟก่อน
+                    self.relog_active.set()
+                    self.walk_paused.set()
+                    went_out = True
+                    wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                    if wins:
+                        focus_window(wins[0][0])
+                        time.sleep(0.4)
+                    st("🚪 กำลังออกไปหน้าเลือกเซิฟเพื่อสแกน...", ORANGE)
+                    hit = None
+                    for _ in range(3):
+                        pydirectinput.press("esc")
+                        hit = self._wait_login_cue("logout", ev, 4)
+                        if hit:
+                            break
+                    if not hit:
+                        # อาจไปโดนป๊อปอัพ 'ปิดเกมไหม?' — ปิดทิ้ง (ปุ่ม Ok ข้างๆ = เกมปิด)
+                        if self._close_quit_popup():
+                            st("⚠️ กด Esc แล้วเจอป๊อปอัพถามปิดเกม — ปิดป๊อปอัพให้แล้ว", RED)
+                        else:
+                            st("⚠️ กด Esc แล้วไม่เจอปุ่มออกจากระบบ", RED)
+                        return
+                    self._login_click(hit[0], hit[1])
+                    moved = True
+                    if not self._wait_login_cue("back", ev, 20):
+                        st("⚠️ ออกจากระบบแล้วแต่ไม่ถึงหน้าเลือกตัวละคร", RED)
+                        return
+                    time.sleep(0.5)
+                    if not self._login_goto_server_screen(ev, st):
+                        return
+                else:
+                    st("⚠️ ต้องอยู่ในเกม / หน้าเลือกตัวละคร / หน้าเลือกเซิฟ ถึงจะสแกนได้", RED)
+                    return
+                time.sleep(1.5)   # รอรายชื่อเซิฟ/ping ขึ้นครบก่อนแคป
+            frame = grab_bgr((0, 0, sw, sh))
+            rows = []
+            for i in range(5):   # ตารางเซิฟ 5 แถวคงที่: SEA/OCE/EU/NA/SA
+                rx1, ry1, rx2, ry2 = server_row_box(i, sw, sh)
+                nx1, ny1, nx2, ny2 = server_name_box(i, sw, sh)
+                rows.append((i, frame[ry1:ry2, rx1:rx2].copy(),
+                             frame[ny1:ny2, nx1:nx2].copy()))
+            # พากลับที่เดิมก่อน แล้วค่อยเปิดหน้าต่างให้เลือก (กันหน้าต่างบังจุดที่ต้องคลิก)
+            back_done = True
+            if went_out:
+                if not (self._login_server_screen_to_game(ev, st)
+                        or self._login_char_screen_to_game(ev, st)):
+                    st("⚠️ สแกนได้แล้ว แต่พากลับเข้าเกมไม่สำเร็จ — กดเข้าเกมเองด้วย", RED)
+            elif from_char:
+                self._login_server_screen_to_game(ev, st, stop_at_char=True)
+            self.after(0, lambda: self._show_server_picker(rows))
+        finally:
+            if moved and not back_done:
+                # ล้มกลางทาง — พากลับที่เดิมตาม "จอที่ค้างอยู่จริง" (อาจค้างหน้าเลือก
+                # ตัวละคร ไม่ใช่หน้าเซิฟ) ไม่งั้นรอเก้อแล้วทิ้งตัวละครค้างนอกเกม
+                try:
+                    sw2, sh2 = self.winfo_screenwidth(), self.winfo_screenheight()
+                    at_char = find_cue(grab_bgr((0, 0, sw2, sh2)),
+                                       login_tpl("play"), 0.78) is not None
+                    if not went_out:
+                        if not at_char:
+                            self._login_server_screen_to_game(ev, st, stop_at_char=True)
+                    elif at_char:
+                        self._login_char_screen_to_game(ev, st)
+                    elif not self._login_server_screen_to_game(ev, st):
+                        self._login_char_screen_to_game(ev, st)
+                except Exception:
+                    pass
+            if went_out:
+                self.relog_active.clear()
+                self.walk_paused.clear()
+            self._login_busy.clear()
+
+    def _show_server_picker(self, rows):
+        """หน้าต่างเลือกเซิฟ — โชว์แถวที่สแกนได้ (เห็น ping/จำนวนคน) คลิกเซิฟที่จะล็อค"""
+        from PIL import Image
+        win = ctk.CTkToplevel(self)
+        win.title("เลือกเซิฟเวอร์ที่จะใช้ล็อกอินกลับ")
+        win.attributes("-topmost", True)
+        win.geometry("560x420")
+        # ปิดด้วยปุ่ม X ก็ต้องล้างข้อความ 'กำลังสแกน...' บนแท็บ ไม่ให้ค้างเข้าใจผิดว่ายังทำงาน
+        win.protocol("WM_DELETE_WINDOW",
+                     lambda: (self._refresh_login_server_label(), win.destroy()))
+        ctk.CTkLabel(win, text="คลิกเซิฟที่จะให้บอทเลือกทุกครั้งที่ล็อกอินกลับ "
+                               f"(ตอนนี้ล็อคช่องที่ {self._relog_server_idx + 1})",
+                     wraplength=520).pack(padx=10, pady=(10, 4))
+        for idx, row_bgr, name_bgr in rows:
+            h, w = row_bgr.shape[:2]
+            img = Image.fromarray(row_bgr[:, :, ::-1])
+            cimg = ctk.CTkImage(light_image=img, dark_image=img,
+                                size=(int(w * 0.72), int(h * 0.72)))
+            ctk.CTkButton(win, image=cimg, text="", fg_color="#333333",
+                          hover_color="#444466",
+                          command=lambda i=idx, nb=name_bgr: self._pick_login_server(i, nb, win)
+                          ).pack(fill="x", padx=10, pady=3)
+
+    def _pick_login_server(self, idx, name_bgr, win):
+        """จำเซิฟที่เลือก: เก็บภาพชื่อภูมิภาคไว้เทียบหาแถวตอนล็อกอินกลับ + จำเลขช่องกันเหนียว"""
+        self._relog_server_idx = idx
+        try:
+            from PIL import Image
+            Image.fromarray(name_bgr[:, :, ::-1]).save(LOGIN_SERVER_FILE)
+        except OSError:
+            pass
+        self._save_config()
+        self._refresh_login_server_label()
+        win.destroy()
+
+    def _refresh_login_server_label(self):
+        img = None
+        try:
+            from PIL import Image
+            pil = Image.open(LOGIN_SERVER_FILE).convert("RGB")
+            img = ctk.CTkImage(light_image=pil, dark_image=pil,
+                               size=(int(pil.width * 0.66), int(pil.height * 0.66)))
+        except Exception:
+            pass
+        self._login_server_img = img   # เก็บอ้างอิงไว้ กันภาพโดนเก็บกวาดหายจาก label
+        if img is not None:
+            self.login_server_label.configure(
+                image=img, compound="right",
+                text=f"✅ ล็อคเซิฟช่องที่ {self._relog_server_idx + 1}: ", text_color=GREEN)
+        else:
+            self.login_server_label.configure(
+                text="ยังไม่ล็อคเซิฟ — ใช้เซิฟที่เกมเลือกค้างไว้ (เซิฟที่เล่นอยู่)",
+                text_color="#888888")
+
     def _revive_do(self, cfg, running_ev=None, status_fn=None):
         """จัดการ 1 รอบการตาย: กดเกิดใหม่ → รอฟื้น → (เล่นมาโครวาร์ป) → เดินกลับจุดฟาร์ม
+
+        โหมดออกเกมเข้าใหม่ (สวิตช์ 🔁): ข้ามการกดเกิดใหม่ — ปิดเกมแล้วล็อกอินกลับแทน
+        เกิดจุดเดิมเลือดเต็ม เหลือแค่ร่ายบัพใหม่แล้วฟาร์มต่อ (ไม่ต้องวาร์ป/เดินกลับ)
 
         รับ running_ev/status_fn ได้ ให้ทั้งแท็บเกิดใหม่ (revive_running) และโหมดฟาร์ม
         (aim_running) เรียกใช้ร่วมกัน — ตอนฟาร์มตายจะหยุดฟาร์ม มาทำ flow นี้จนกลับถึงจุด"""
@@ -4616,30 +6203,50 @@ class EasyMacroApp(ctk.CTk):
         st = status_fn or self._set_revive_status
         region = cfg["region"]
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        # 1) กดปุ่มเกิดใหม่จนป๊อปอัพหาย (กดพลาด/โหลดช้าก็กดซ้ำ สูงสุด ~15 วิ)
-        for _ in range(15):
-            if not rev.is_set():
+        relogged = False
+        if bool(self.relog_on.get()):
+            if self.relog_mode.get() == "logout":
+                ok = self._relog_logout_do(cfg, rev, st)
+            elif self._relog_macro:
+                ok = self._relog_do(cfg, rev, st)
+            else:
+                ok = None   # วิธีปิดเกมแต่ยังไม่อัดมาโคร — กดเกิดใหม่แบบธรรมดาแทน
+                st("⚠️ วิธีปิดเกมเปิดใหม่ต้องอัดมาโครล็อกอินก่อน — ใช้วิธีกดเกิดใหม่แทน", ORANGE)
+                self._sleep_unless_stopped(rev, 1.5)
+            if ok is False:
+                # ล็อกอินกลับไม่ผ่าน — หยุด "ทุกระบบ" จริงๆ (บัพ/กดรัว/เดิน/ฮีล/คลิก)
+                # แค่ rev.clear() ไม่พอ: relog_active ถูกเคลียร์ใน finally ไปแล้ว
+                # เธรดอื่นจะกลับมากดปุ่มใส่หน้าเมนูค้างไว้เป็นชั่วโมง
+                self._notify("⚠️ ตายแล้วออกเกมเข้าใหม่ไม่สำเร็จ — หยุดทำงานแล้ว มาดูหน่อย")
+                rev.clear()
+                self.after(0, self._stop_all_actions)
                 return
-            btn = find_respawn_button(grab_bgr((0, 0, sw, sh)))
-            if btn is None:
-                break
-            st("☠️ ตายแล้ว — กดเกิดใหม่ในเมือง", ORANGE)
-            if cfg["hwnd"]:
-                focus_window(cfg["hwnd"])
-            self.mouse_ctl.position = (int(btn[0]), int(btn[1]))
-            time.sleep(0.2)
-            self.mouse_ctl.click(Button.left, 1)
-            self._sleep_unless_stopped(rev, 1.0)
-        # 2) รอฟื้นจนเห็นแผนที่ย่ออีกครั้ง (สูงสุด ~20 วิ)
-        for _ in range(20):
-            if not rev.is_set():
+            relogged = bool(ok)
+        if not relogged:
+            # 1) กดปุ่มเกิดใหม่จนป๊อปอัพหาย (กดพลาด/โหลดช้าก็กดซ้ำ สูงสุด ~15 วิ)
+            for _ in range(15):
+                if not rev.is_set():
+                    return
+                btn = find_respawn_button(grab_bgr((0, 0, sw, sh)))
+                if btn is None:
+                    break
+                st("☠️ ตายแล้ว — กดเกิดใหม่ในเมือง", ORANGE)
+                if cfg["hwnd"]:
+                    focus_window(cfg["hwnd"])
+                self.mouse_ctl.position = (int(btn[0]), int(btn[1]))
+                time.sleep(0.2)
+                self.mouse_ctl.click(Button.left, 1)
+                self._sleep_unless_stopped(rev, 1.0)
+            # 2) รอฟื้นจนเห็นแผนที่ย่ออีกครั้ง (สูงสุด ~20 วิ)
+            for _ in range(20):
+                if not rev.is_set():
+                    return
+                if minimap_visible(grab_bgr(region)):
+                    break
+                st("⏳ กำลังเกิดใหม่ — รอเข้าเกม...", ORANGE)
+                self._sleep_unless_stopped(rev, 1.0)
+            else:
                 return
-            if minimap_visible(grab_bgr(region)):
-                break
-            st("⏳ กำลังเกิดใหม่ — รอเข้าเกม...", ORANGE)
-            self._sleep_unless_stopped(rev, 1.0)
-        else:
-            return
         time.sleep(1.0)   # เผื่อฉากโหลดนิ่งก่อนเริ่มเดิน
         # ร่ายบัพใหม่ (บัพ/อวตาร/โล่หลุดตอนตาย — ต้องร่ายใหม่ก่อนกลับไปฟาร์ม)
         if cfg.get("rebuff"):
@@ -4654,8 +6261,17 @@ class EasyMacroApp(ctk.CTk):
                         return
                     self._press_attack_key(k)
                     self._sleep_unless_stopped(rev, 0.6)
+        if relogged:
+            # รอให้โหลดเข้าโลกเกมจริงก่อน (สูงสุด 20 วิ) — บัพที่ร่ายใส่จอโหลดจะหายเปล่า
+            for _ in range(20):
+                if not rev.is_set() or minimap_visible(grab_bgr(region)):
+                    break
+                self._sleep_unless_stopped(rev, 1.0)
+            # เข้าเกมกลับมาแล้ว — เปิดฟังก์ชันที่ติ๊ก 'เข้าเกมแล้วเปิดต่อ' ให้ (บัพ/กดรัว/เดิน)
+            self._resume_after_login()
         # เล่นมาโครวาร์ปก่อน (ถ้าอัดไว้) — เผื่อเกิดใหม่คนละแมพ ต้องเปิดแผนที่วาร์ปกลับ
-        if self._warp_macro:
+        # (โหมดออกเกมเข้าใหม่เกิดจุดเดิมอยู่แล้ว — ไม่ต้องวาร์ป)
+        if self._warp_macro and not relogged:
             st("🌀 เกิดใหม่แล้ว — เล่นมาโครวาร์ปกลับจุดฟาร์ม", GREEN)
             if cfg["hwnd"]:
                 focus_window(cfg["hwnd"])
@@ -4851,6 +6467,18 @@ class EasyMacroApp(ctk.CTk):
             r["next"] = 0.0
         try:
             while self.heal_running.is_set():
+                if self.relog_active.is_set():
+                    # กำลังออกเกมเข้าใหม่ — หน้าล็อกอินไม่มีแถบเลือด ห้ามกดปุ่มมั่ว
+                    self._set_heal_status("⏸ พักฮีล — กำลังออกเกมเข้าใหม่", ORANGE)
+                    while self.relog_active.is_set() and self.heal_running.is_set():
+                        time.sleep(0.3)
+                    if bg_hwnd:   # หน้าต่างเกมเปิดใหม่ = hwnd เดิมตายแล้ว ต้องหาใหม่
+                        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                        if wins:
+                            bg_hwnd = wins[0][0]
+                            origin = window_origin(bg_hwnd)
+                    bars = {"hp": None, "mp": None}   # ตำแหน่งแถบอาจขยับ — หาใหม่
+                    continue
                 now = time.time()
                 pcts = {}
                 miss = []
@@ -5536,6 +7164,15 @@ class EasyMacroApp(ctk.CTk):
 
     def _clicker_loop(self, interval, button, fixed, bg_hwnd=None):
         while self.clicker_running.is_set():
+            if self.relog_active.is_set():
+                # กำลังออก-เข้าเกม — พักคลิก (เดี๋ยวไปคลิกใส่หน้าเลือกเซิฟ/ตัวละคร)
+                while self.relog_active.is_set() and self.clicker_running.is_set():
+                    time.sleep(0.3)
+                if bg_hwnd:   # เกมอาจถูกเปิดหน้าต่างใหม่ระหว่างออก-เข้าเกม — หาใหม่
+                    wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                    if wins:
+                        bg_hwnd = wins[0][0]
+                continue
             if bg_hwnd:
                 if not _user32.IsWindow(bg_hwnd):
                     break   # หน้าต่างเกมถูกปิดไปแล้ว — หยุดเอง
@@ -5582,6 +7219,15 @@ class EasyMacroApp(ctk.CTk):
     def _spammer_loop(self, keys, interval, bg_hwnd=None):
         i = 0
         while self.spammer_running.is_set():
+            if self.relog_active.is_set():
+                # กำลังออก-เข้าเกม — พักกดปุ่ม (เดี๋ยวไปพิมพ์ใส่หน้าเลือกเซิฟ/ตัวละคร)
+                while self.relog_active.is_set() and self.spammer_running.is_set():
+                    time.sleep(0.3)
+                if bg_hwnd:   # เกมอาจถูกเปิดหน้าต่างใหม่ = hwnd เดิมตายแล้ว ต้องหาใหม่
+                    wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                    if wins:
+                        bg_hwnd = wins[0][0]
+                continue
             try:
                 if bg_hwnd:
                     if not _user32.IsWindow(bg_hwnd):
@@ -6395,6 +8041,9 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.avoid_px, "avoid_px"),
                                (self.point_reach, "point_reach"),
                                (self.revive_walk_secs, "revive_walk_secs"),
+                               (self.relog_exe, "relog_exe"),
+                               (self.relog_wait, "relog_wait"),
+                               (self.relog_pre, "relog_pre"),
                                (self.flee_hp_pct, "flee_hp_pct"),
                                (self.leash_r, "leash_r"),
                                (self.farm_max_mins, "farm_max_mins"),
@@ -6452,6 +8101,25 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.flee_hp_on.select()
             if cfg.get("rebuff_on"):
                 self.rebuff_on.select()
+            if cfg.get("relog_on"):
+                self.relog_on.select()
+            if cfg.get("relog_mode") in ("logout", "kill"):
+                self.relog_mode.set(cfg["relog_mode"])
+            ci = cfg.get("relog_char_idx")
+            if isinstance(ci, int) and 0 <= ci < 10:
+                self._relog_char_idx = ci
+            si = cfg.get("relog_server_idx")
+            if isinstance(si, int) and 0 <= si < 5:
+                self._relog_server_idx = si
+            # ค่าเริ่มต้นเปิด — ปิดเฉพาะเมื่อผู้ใช้เคยปิดไว้เอง
+            if not cfg.get("autoopen_on", True):
+                self.autoopen_on.deselect()
+            if not cfg.get("relog_start_buff", True):
+                self.relog_start_buff.deselect()
+            if not cfg.get("relog_start_spam", True):
+                self.relog_start_spam.deselect()
+            if not cfg.get("relog_start_walk", True):
+                self.relog_start_walk.deselect()
             if cfg.get("human_break"):
                 self.human_break.select()
             if cfg.get("channel_on"):
@@ -6504,6 +8172,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                     row["enabled"].select()
         except (FileNotFoundError, json.JSONDecodeError):
             pass
+        self._refresh_login_char_label()
+        self._refresh_login_server_label()
 
     def _save_config(self):
         cfg = {
@@ -6545,6 +8215,17 @@ start "" /d "{exe_dir}" "{exe_path}"
             "flee_hp_on": bool(self.flee_hp_on.get()),
             "flee_hp_pct": self.flee_hp_pct.get(),
             "rebuff_on": bool(self.rebuff_on.get()),
+            "relog_on": bool(self.relog_on.get()),
+            "relog_exe": self.relog_exe.get(),
+            "relog_wait": self.relog_wait.get(),
+            "relog_pre": self.relog_pre.get(),
+            "relog_mode": self.relog_mode.get(),
+            "relog_char_idx": self._relog_char_idx,
+            "relog_server_idx": self._relog_server_idx,
+            "autoopen_on": bool(self.autoopen_on.get()),
+            "relog_start_buff": bool(self.relog_start_buff.get()),
+            "relog_start_spam": bool(self.relog_start_spam.get()),
+            "relog_start_walk": bool(self.relog_start_walk.get()),
             "farm_max_mins": self.farm_max_mins.get(),
             "human_break": bool(self.human_break.get()),
             "notify_url": self.notify_url.get(),

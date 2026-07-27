@@ -12,3 +12,6 @@ agents_config.json
 build/
 dist/
 *.spec.bak
+relog_macro.json
+login_char.png
+login_server.png
