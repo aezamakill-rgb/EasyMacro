@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.33.0"
+APP_VERSION = "1.34.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1426,6 +1426,37 @@ def find_respawn_button(screen_bgr, min_area=None):
 # cue ฝังในโค้ดเป็น base64 PNG — ปล่อยอัพเดทเป็นไฟล์ .exe เดียวได้ ไม่ต้องแนบโฟลเดอร์รูป
 
 LOGIN_TPL_B64 = {
+    "close_en": (
+        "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"
+        "AAAASUVORK5CYII="),
     "logout_en": (
         "iVBORw0KGgoAAAANSUhEUgAAAMAAAAA+CAIAAADyJoM5AAAKM0lEQVR42u2d+1PbVhbHv5L8wMgvbGxjMCYQSEpSEpIQms6WzqbT"
         "bKftdnY7bXdmd/+6nc4+f2iz7WTbZne26YbNJoQGQ5KGh6GDMX6CLYNlW5Ktuz8IjHnGdvMAfL/jH4SuJDTSR+eec3SuLrNYJKCi"
@@ -2086,6 +2117,20 @@ def find_cue(frame_bgr, tpl_bgr, threshold=0.75, multi_scale=True):
         return None
     _cue_scale_cache[key] = best[3]
     return (best[1], best[2], float(best[0]))
+
+
+def screen_changed(a_bgr, b_bgr, thresh=0.02):
+    """จอเปลี่ยนไปมากพอจะถือว่า 'มีหน้าต่าง/เมนูเปิดขึ้น' ไหม (เทียบสองภาพแบบหยาบ)"""
+    try:
+        import cv2
+        import numpy as np
+        if a_bgr is None or b_bgr is None or a_bgr.shape != b_bgr.shape:
+            return True
+        a = cv2.resize(a_bgr, (160, 90)).astype(np.int16)
+        b = cv2.resize(b_bgr, (160, 90)).astype(np.int16)
+        return float(np.mean(np.abs(a - b))) / 255.0 > thresh
+    except Exception:
+        return True
 
 
 def find_cue_any(frame_bgr, name, threshold=0.75):
@@ -7651,20 +7696,49 @@ class EasyMacroApp(ctk.CTk):
         return False
 
     # ป๊อปอัพ 'Are you sure you want to quit the game?' — เด้งเมื่อกด Esc ตอนอยู่หน้าเมนู
-    # (วัดจากจอจริง 2026-07-27) ปุ่ม Close อยู่เยื้องจากข้อความ (-105, +55) px ที่จอ 2560x1440
-    QUIT_CLOSE_OFFSET = (-105, 55)
+    # ปุ่ม Close (ม่วงอ่อน) กับ Ok (ฟ้าสว่าง) อยู่ติดกัน กดพลาดไปโดน Ok = เกมปิดทันที
+    OK_BLUE = (150, 60)   # เกณฑ์สีปุ่ม Ok: ค่าน้ำเงินขั้นต่ำ, ค่าน้ำเงิน-แดงขั้นต่ำ
+
+    def _is_ok_button_px(self, x, y):
+        """จุดที่กำลังจะคลิกเป็นปุ่ม Ok (ฟ้าสว่าง) ไหม — เป็นก็ห้ามคลิกเด็ดขาด"""
+        try:
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            x, y = int(max(0, min(sw - 3, x))), int(max(0, min(sh - 3, y)))
+            px = grab_bgr((x - 2, y - 2, x + 3, y + 3))
+            b, g, r = [float(px[:, :, i].mean()) for i in range(3)]
+            bmin, gap = self.OK_BLUE
+            return b > bmin and (b - r) > gap and g > r
+        except Exception:
+            return True   # อ่านสีไม่ได้ = ถือว่าเสี่ยง ไม่คลิกดีกว่า
 
     def _close_quit_popup(self):
-        """ถ้ามีป๊อปอัพถามปิดเกมค้างอยู่ ให้กด Close ปิดทิ้ง — คืน True ถ้าเจอและปิดแล้ว
+        """ป๊อปอัพถามปิดเกมค้างอยู่ = ปิดทิ้งให้ปลอดภัย — คืน True ถ้าเจอและจัดการแล้ว
 
-        สำคัญมาก: ห้ามปล่อยค้าง เพราะปุ่ม Ok อยู่ข้างๆ ระบบอื่นเผลอคลิกโดน = เกมปิด"""
+        เจอจริง 2026-07-28 (ผู้ใช้ทดสอบบนโน้ตบุ๊ก): วิธีเดิมคลิกจาก "ระยะเยื้องคงที่"
+        จากข้อความแล้วคูณตามความละเอียดจอ — บนจอที่ UI เกมสเกลไม่เท่ากัน จุดคลิกเลื่อน
+        ไปโดนปุ่ม Ok ที่อยู่ติดกัน เกมเลยถูกปิดทิ้งทั้งที่แค่จะปิดป๊อปอัพ
+
+        กติกาใหม่: คลิกได้เฉพาะตอนมั่นใจจริงเท่านั้น
+          1) เจอปุ่ม Close จากภาพด้วยคะแนนสูง + จุดที่จะคลิก "ไม่ใช่สีฟ้าแบบปุ่ม Ok"
+          2) นอกนั้นกด Esc ปิด dialog (ไม่คลิกอะไรเลย = ไม่มีทางไปโดน Ok)
+          3) ยังไม่หายก็ปล่อยค้างไว้ แล้วรายงาน + เก็บภาพจอ ดีกว่าเสี่ยงปิดเกมของผู้ใช้"""
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        hit = find_cue_any(grab_bgr((0, 0, sw, sh)), "quit", 0.75)
-        if not hit:
+        if not find_cue_any(grab_bgr((0, 0, sw, sh)), "quit", 0.75):
             return False
-        dx, dy = self.QUIT_CLOSE_OFFSET
-        self._login_click(hit[0] + dx * sw / 2560, hit[1] + dy * sh / 1440)
-        time.sleep(0.6)
+        close = find_cue_any(grab_bgr((0, 0, sw, sh)), "close", 0.80)
+        if close and not self._is_ok_button_px(close[0], close[1]):
+            self._login_click(close[0], close[1])
+            time.sleep(0.6)
+            if not find_cue_any(grab_bgr((0, 0, sw, sh)), "quit", 0.75):
+                return True
+        for _ in range(3):
+            pydirectinput.press("esc")
+            time.sleep(0.7)
+            if not find_cue_any(grab_bgr((0, 0, sw, sh)), "quit", 0.75):
+                return True
+        shot = self._save_stuck_shot("quitpopup")
+        self._push_mini_log("⚠️ ป๊อปอัพถามปิดเกมค้างอยู่ ปิดให้ไม่ได้ — ไม่กดอะไรต่อ "
+                            "(กันเผลอกด Ok ปิดเกม)" + (f" ภาพ: {shot}" if shot else ""))
         return True
 
     def _save_stuck_shot(self, tag):
@@ -7906,15 +7980,24 @@ class EasyMacroApp(ctk.CTk):
                         return False
                 return self._login_server_screen_to_game(rev, st)
             st("🚪 ตายแล้ว — ออกจากระบบทันที (ใช้บั๊กเกิดจุดเดิมเลือดเต็ม)", ORANGE)
+            sw0, sh0 = self.winfo_screenwidth(), self.winfo_screenheight()
             hit = None
             for _ in range(3):   # Esc ซ้ำได้ — เผื่อมีหน้าต่างอื่นค้าง Esc แรกไปปิดมันแทน
                 if not rev.is_set():
                     return False
+                before = grab_bgr((0, 0, sw0, sh0))
                 pydirectinput.press("esc")
                 # เกณฑ์ 0.68: เมาส์ที่ค้างบนปุ่มทำให้พื้นปุ่มเปลี่ยนสี (hover) คะแนน
                 # ตกเหลือ ~0.74 — วัดจากจอจริง ถ้าใช้ 0.75 จะหาไม่เจอทั้งที่ปุ่มอยู่ตรงนั้น
                 hit = self._wait_login_cue("logout", rev, 4, threshold=0.68)
                 if hit:
+                    break
+                # เมนูเปิดขึ้นแล้ว (จอเปลี่ยนไปเยอะ) แต่ยังหาปุ่มไม่เจอ — ห้ามกด Esc ซ้ำ
+                # เพราะ Esc ครั้งต่อไปจะไปปิดเมนูที่เพิ่งเปิด แล้วครั้งถัดไปจะกลายเป็น
+                # Esc ตอนอยู่หน้าเมนู = เด้งป๊อปอัพถามปิดเกม (ผู้ใช้เจอจริงบนโน้ตบุ๊ก
+                # 2026-07-28: จบด้วยเกมถูกปิด) รอต่อไปอีกหน่อยแล้วค่อยตัดสินใจ
+                if screen_changed(before, grab_bgr((0, 0, sw0, sh0))):
+                    hit = self._wait_login_cue("logout", rev, 8, threshold=0.62)
                     break
             if not hit:
                 # กด Esc แล้วไม่เจอเมนูตั้งค่า — อาจไปโดนป๊อปอัพ 'ปิดเกมไหม?' เข้า
