@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.35.0"
+APP_VERSION = "1.36.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -6124,6 +6124,12 @@ class EasyMacroApp(ctk.CTk):
                 pc = pdot or (pd_last if pd_last and now - pd_last_t <= 3.0
                               else None) or (rw / 2, rh / 2)
                 dots = find_red_dots(scan, sensitivity=cfg["sens"])
+                # ตัดจุดแดงที่ทับไอคอนตัวเราเอง — find_red_dots เว้นแค่ "กลางกรอบ" แต่
+                # หลายแมพตัวเราไม่ได้อยู่กลางกรอบ และไอคอนผู้เล่นมีแถบเลือดแดงติดมาด้วย
+                # ผลคือบอทเห็นตัวเองเป็นมอนแล้วยืนตีที่ว่างไม่ไปไหน (เจอจากจอจริง 2026-07-29:
+                # ยืนนิ่ง 13px/50วิ ขึ้นสถานะ 'กำลังตี' ตลอดทั้งที่ไม่มีมอนสักตัว)
+                dots = [d for d in dots
+                        if (d[0] - pc[0]) ** 2 + (d[1] - pc[1]) ** 2 > self_px ** 2]
                 # ตัดจุดสัตว์เลี้ยงเก็บของที่วิ่งตามเราออก — ไม่ใช่มอน อย่าไปไล่ตีมัน
                 dots = self._pet_tracker.update(dots, pc[0], pc[1], now)
                 if blacklist:   # ข้ามมอนที่พิสูจน์แล้วว่าเดินไม่ถึง/ตีไม่เข้า (มีหมดอายุ)
