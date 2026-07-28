@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.32.0"
+APP_VERSION = "1.33.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -903,8 +903,17 @@ class PadController:
         return getattr(self._btn, f"XUSB_GAMEPAD_{name}")
 
     def press(self, name, hold=0.1):
-        """กดปุ่มจอย 1 ครั้ง (ชื่อปุ่มตาม BUTTONS)"""
+        """กดปุ่มจอย 1 ครั้ง (ชื่อปุ่มตาม BUTTONS หรือ 'LT'/'RT' = ไกหลัง)"""
         if self.pad is None:
+            return
+        if name in ("LT", "RT"):
+            f = (self.pad.left_trigger_float if name == "LT"
+                 else self.pad.right_trigger_float)
+            f(value_float=1.0)
+            self.pad.update()
+            time.sleep(hold)
+            f(value_float=0.0)
+            self.pad.update()
             return
         b = self._b(name)
         self.pad.press_button(button=b)
@@ -3238,8 +3247,10 @@ class EasyMacroApp(ctk.CTk):
                                       placeholder_text="เช่น 1,2,3 หรือ e")
         self.spam_keys.insert(0, "1")
         self.spam_keys.pack(side="left")
+        self._pad_pick_btn(row1, self.spam_keys, append=True, width=40).pack(side="left", padx=6)
         ctk.CTkLabel(box, text="ใส่หลายปุ่มคั่นด้วยลูกน้ำ ( , ) โปรแกรมจะกดวนตามลำดับ\n"
-                              "ปุ่มพิเศษพิมพ์ชื่อได้ เช่น space, enter, shift, f1",
+                              "ปุ่มพิเศษพิมพ์ชื่อได้ เช่น space, enter, shift, f1\n"
+                              "ปุ่มจอยใส่เป็น pad:RB pad:A pad:LT ... หรือกดปุ่ม 🎮 เลือกจากรูปจอยก็ได้",
                      text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 4))
 
         row2 = ctk.CTkFrame(box)
@@ -3250,12 +3261,161 @@ class EasyMacroApp(ctk.CTk):
         self.spam_interval.pack(side="left")
         ctk.CTkLabel(row2, text="มิลลิวินาที  (500 = กด 2 ครั้ง/วินาที)").pack(side="left", padx=8)
 
+        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(10, 4))
+        ctk.CTkLabel(box, text="🎮 ปุ่มจอย (กดรัวผ่านจอยเสมือน — ใช้ตอนเกมตั้ง input เป็นจอย)",
+                     font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=8, pady=(2, 2))
+        self._build_pad_picker(box)
+
         self.spammer_btn = ctk.CTkButton(
             box, text="▶  เริ่มกดปุ่มรัว  (F7)", height=52,
             font=ctk.CTkFont(size=17, weight="bold"),
             fg_color=GREEN, hover_color="#268c60",
             command=self.toggle_spammer)
         self.spammer_btn.pack(fill="x", pady=(18, 6))
+
+    # แผงเลือกปุ่มจอย: (ชื่อที่ใช้จริง, ป้ายที่โชว์, รูปทรง, x, y, ขนาด) — พิกัดอิงผืนผ้าใบ
+    # ขนาด 420x230 แล้วค่อยคูณสเกลจอตอนวาด (จอโน้ตบุ๊กจะได้ไม่ล้น)
+    PAD_MAP = [
+        ("LT", "LT", "rect", 78, 18, 46, 22), ("RT", "RT", "rect", 342, 18, 46, 22),
+        ("LB", "LB", "rect", 78, 48, 46, 22), ("RB", "RB", "rect", 342, 48, 46, 22),
+        ("LEFT_THUMB", "L3", "circle", 104, 108, 44, 44),
+        ("DPAD_UP", "▲", "rect", 152, 156, 24, 22), ("DPAD_DOWN", "▼", "rect", 152, 202, 24, 22),
+        ("DPAD_LEFT", "◀", "rect", 129, 179, 22, 24), ("DPAD_RIGHT", "▶", "rect", 175, 179, 22, 24),
+        ("Y", "Y", "circle", 316, 82, 30, 30), ("A", "A", "circle", 316, 142, 30, 30),
+        ("X", "X", "circle", 286, 112, 30, 30), ("B", "B", "circle", 346, 112, 30, 30),
+        ("BACK", "◱", "circle", 186, 106, 24, 24), ("START", "☰", "circle", 234, 106, 24, 24),
+        ("RIGHT_THUMB", "R3", "circle", 268, 178, 44, 44),
+    ]
+
+    def _paint_pad(self, parent, on_click, scale=1.0):
+        """วาดรูปจอยลงผืนผ้าใบใหม่ -> (canvas, {ชื่อปุ่ม: (รูปทรง, ข้อความ)})
+
+        ใช้ซ้ำสองที่: แผงเลือกปุ่มกดรัว และหน้าต่าง "เลือกปุ่มจอย" ของช่องปุ่มอื่นๆ"""
+        s = ui_scale() * scale
+        c = tk.Canvas(parent, width=int(420 * s), height=int(230 * s), bg="#2b2b2b",
+                      highlightthickness=0)
+        # ตัวจอย: ไหล่บน + ลำตัวกลาง + ด้ามจับสองข้าง (วางตำแหน่งตามจอย Xbox จริง)
+        body = "#3c3c3c"
+        c.create_rectangle(96 * s, 62 * s, 324 * s, 150 * s, fill=body, outline="")
+        c.create_oval(52 * s, 62 * s, 168 * s, 122 * s, fill=body, outline="")
+        c.create_oval(252 * s, 62 * s, 368 * s, 122 * s, fill=body, outline="")
+        c.create_oval(56 * s, 110 * s, 216 * s, 224 * s, fill=body, outline="")
+        c.create_oval(204 * s, 110 * s, 364 * s, 224 * s, fill=body, outline="")
+        items = {}
+        for name, label, shape, x, y, bw, bh in self.PAD_MAP:
+            x1, y1 = (x - bw / 2) * s, (y - bh / 2) * s
+            x2, y2 = (x + bw / 2) * s, (y + bh / 2) * s
+            mk = c.create_oval if shape == "circle" else c.create_rectangle
+            item = mk(x1, y1, x2, y2, fill="#555555", outline="#777777", width=1)
+            txt = c.create_text((x1 + x2) / 2, (y1 + y2) / 2, text=label,
+                                fill="#dddddd", font=("Segoe UI", int(10 * s), "bold"))
+            items[name] = (item, txt)
+            for tag in (item, txt):
+                c.tag_bind(tag, "<Button-1>", lambda _e, n=name: on_click(n))
+        return c, items
+
+    def _pad_pick_btn(self, parent, entry, append=False, width=34):
+        """ปุ่ม 🎮 ข้างช่องกรอกปุ่ม — กดแล้วเปิดรูปจอยให้เลือก (ทุกช่องในโปรแกรมมีได้)"""
+        return ctk.CTkButton(parent, text="🎮", width=width, fg_color="#444444",
+                             hover_color="#555555",
+                             command=lambda: self.pick_pad_button(entry, append))
+
+    def _pad_btn_label(self, name):
+        for n, lb, *_ in self.PAD_MAP:
+            if n == name:
+                return lb
+        return name
+
+    def pick_pad_button(self, entry, append=False, raw=False):
+        """เปิดหน้าต่างรูปจอยให้คลิกเลือกปุ่ม แล้วเติม "pad:XX" ลงช่องที่กดมา"""
+        win = ctk.CTkToplevel(self)
+        win.title("เลือกปุ่มจอย")
+        win.attributes("-topmost", True)
+        ctk.CTkLabel(win, text="คลิกปุ่มบนจอยที่จะให้กด (จะเติมเป็น pad:ชื่อปุ่ม ในช่อง)",
+                     text_color="#aaaaaa").pack(padx=12, pady=(12, 4))
+        holder = ctk.CTkFrame(win, fg_color="transparent")
+        holder.pack(padx=12, pady=(0, 12))
+
+        def choose(name):
+            token = name if raw else ("pad:" + name)
+            cur = entry.get().strip()
+            entry.delete(0, tk.END)
+            entry.insert(0, (cur + "," + token) if (append and cur) else token)
+            self._save_config()
+            win.destroy()
+        c, _items = self._paint_pad(holder, choose)
+        c.pack()
+        win.after(120, win.lift)
+
+    def _build_pad_picker(self, parent):
+        """รูปจอยให้คลิกเลือกปุ่มที่จะกดรัว — เห็นภาพว่าปุ่มไหนอยู่ตรงไหนบนจอยจริง"""
+        self.pad_spam = set()
+        wrap = ctk.CTkFrame(parent)
+        wrap.pack(fill="x", pady=(2, 6))
+        self.pad_canvas, self._pad_items = self._paint_pad(wrap, self._toggle_pad_btn)
+        self.pad_canvas.pack(side="left", padx=12, pady=8)
+        c = self.pad_canvas
+        side = ctk.CTkFrame(wrap, fg_color="transparent")
+        side.pack(side="left", fill="both", expand=True, padx=(4, 10))
+        ctk.CTkLabel(side, text="คลิกปุ่มบนรูปจอยเพื่อเลือก\n(เลือกได้หลายปุ่ม กดวนตามลำดับ)",
+                     text_color="#888888", justify="left").pack(anchor="w", pady=(10, 4))
+        self.pad_spam_label = ctk.CTkLabel(side, text="ยังไม่ได้เลือกปุ่มจอย",
+                                           text_color="#aaaaaa", justify="left", wraplength=260)
+        self.pad_spam_label.pack(anchor="w")
+        ctk.CTkButton(side, text="ล้างที่เลือก", width=110, fg_color="#444444",
+                      hover_color="#555555", command=self._clear_pad_spam
+                      ).pack(anchor="w", pady=8)
+
+    def _press_token(self, token, bg_hwnd=None):
+        """กดปุ่มตามที่กรอกไว้ — รับได้ทั้งปุ่มคีย์บอร์ดและปุ่มจอย ("pad:RB")
+
+        ทำเป็นตัวกลางตัวเดียวเพราะผู้ใช้ขอให้ "ทุกฟังก์ชันกดปุ่มจอยได้" (2026-07-28)
+        ทุกลูป (บัพ/ฮีล/กดรัว/สกิลบอท/ร่ายบัพหลังเกิดใหม่) เรียกผ่านตัวนี้ตัวเดียว"""
+        if not token:
+            return
+        t = str(token).strip()
+        low = t.lower()
+        if low.startswith("pad:"):
+            name = t[4:].strip().upper()
+            if not self._pad.start(on_log=self._push_mini_log):
+                self._push_mini_log(f"🎮 เปิดจอยเสมือนไม่ได้ — กดปุ่มจอย {name} ไม่ได้")
+                return
+            self._pad.press(name)
+            return
+        if low in ("leftclick", "left", "click"):
+            self.mouse_ctl.click(Button.left)
+            return
+        if low in ("rightclick", "right"):
+            self.mouse_ctl.click(Button.right)
+            return
+        if bg_hwnd:
+            bg_key_press(bg_hwnd, low)
+        else:
+            pydirectinput.press(low)
+
+    def _toggle_pad_btn(self, name):
+        if name in self.pad_spam:
+            self.pad_spam.discard(name)
+        else:
+            self.pad_spam.add(name)
+        self._refresh_pad_picker()
+        self._save_config()
+
+    def _clear_pad_spam(self):
+        self.pad_spam.clear()
+        self._refresh_pad_picker()
+        self._save_config()
+
+    def _refresh_pad_picker(self):
+        for name, (item, txt) in self._pad_items.items():
+            on = name in self.pad_spam
+            self.pad_canvas.itemconfigure(item, fill=GREEN if on else "#555555",
+                                          outline="#8ee0b8" if on else "#777777")
+            self.pad_canvas.itemconfigure(txt, fill="#ffffff" if on else "#dddddd")
+        picked = [lb for n, lb, *_ in self.PAD_MAP if n in self.pad_spam]
+        self.pad_spam_label.configure(
+            text=("เลือกไว้: " + " , ".join(picked)) if picked else "ยังไม่ได้เลือกปุ่มจอย",
+            text_color=GREEN if picked else "#aaaaaa")
 
     # ---- แท็บ 3: กดบัพ ----
     def _build_buff_tab(self, tab):
@@ -3282,7 +3442,8 @@ class EasyMacroApp(ctk.CTk):
             enabled.pack(side="left", padx=(14, 0), pady=7)
             key = ctk.CTkEntry(row, width=90, justify="center",
                                placeholder_text=f"เช่น f{i + 1}")
-            key.pack(side="left", padx=4)
+            key.pack(side="left", padx=(4, 2))
+            self._pad_pick_btn(row, key).pack(side="left", padx=(0, 4))
             secs = ctk.CTkEntry(row, width=110, justify="center",
                                 placeholder_text="เช่น 60")
             secs.pack(side="left", padx=4)
@@ -3491,10 +3652,7 @@ class EasyMacroApp(ctk.CTk):
             if due and now - last_press >= gap:
                 b = due[0]   # กดตัวเดียวต่อรอบหน่วง เรียงตามลำดับช่องบนจอ
                 try:
-                    if bg_hwnd:
-                        bg_key_press(bg_hwnd, b["key"])
-                    else:
-                        pydirectinput.press(b["key"])
+                    self._press_token(b["key"], bg_hwnd)
                 except Exception:
                     pass
                 last_press = now
@@ -4106,6 +4264,7 @@ class EasyMacroApp(ctk.CTk):
                                         placeholder_text="เช่น 1,2,3 หรือ leftclick")
         self.attack_keys.insert(0, "1")
         self.attack_keys.pack(side="left")
+        self._pad_pick_btn(r2, self.attack_keys, append=True, width=40).pack(side="left", padx=6)
         ctk.CTkLabel(r2, text="หลายปุ่มคั่น , กดวน | leftclick = คลิกซ้าย").pack(side="left", padx=8)
 
         r2b = ctk.CTkFrame(box)
@@ -4265,6 +4424,9 @@ class EasyMacroApp(ctk.CTk):
         self.pad_keys = ctk.CTkEntry(r_pad, width=150, justify="center")
         self.pad_keys.insert(0, "RB,A,LB,X")
         self.pad_keys.pack(side="left")
+        ctk.CTkButton(r_pad, text="🎮", width=34, fg_color="#444444", hover_color="#555555",
+                      command=lambda: self.pick_pad_button(self.pad_keys, append=True,
+                                                           raw=True)).pack(side="left", padx=4)
         ctk.CTkButton(r_pad, text="🔌 ทดสอบจอย", width=104, fg_color="#444444",
                       hover_color="#555555",
                       command=self._test_pad).pack(side="right", padx=(4, 8))
@@ -5299,12 +5461,7 @@ class EasyMacroApp(ctk.CTk):
 
     def _press_attack_key(self, k):
         try:
-            if k in ("leftclick", "left", "click"):
-                self.mouse_ctl.click(Button.left)
-            elif k in ("rightclick", "right"):
-                self.mouse_ctl.click(Button.right)
-            else:
-                pydirectinput.press(k)
+            self._press_token(k)   # รับทั้งปุ่มคีย์บอร์ด, คลิกเมาส์ และปุ่มจอย (pad:RB)
         except Exception:
             pass
 
@@ -8479,6 +8636,7 @@ class EasyMacroApp(ctk.CTk):
             key = ctk.CTkEntry(row, width=56, justify="center")
             key.insert(0, key0)
             key.pack(side="left")
+            self._pad_pick_btn(row, key, width=30).pack(side="left", padx=(2, 0))
             ctk.CTkLabel(row, text="ทุก").pack(side="left", padx=(8, 4))
             cd = ctk.CTkEntry(row, width=44, justify="center")
             cd.insert(0, "0.5")
@@ -8608,10 +8766,7 @@ class EasyMacroApp(ctk.CTk):
                     pct = pcts.get(r["bar"])
                     if pct is not None and pct < r["pct"] and now >= r["next"]:
                         try:
-                            if bg_hwnd:
-                                bg_key_press(bg_hwnd, r["key"])
-                            else:
-                                pydirectinput.press(r["key"])
+                            self._press_token(r["key"], bg_hwnd)
                         except Exception:
                             pass
                         r["next"] = now + r["cd"]
@@ -9314,9 +9469,17 @@ class EasyMacroApp(ctk.CTk):
         if self.spammer_running.is_set():
             self.spammer_running.clear()
         else:
-            keys = [k.strip().lower() for k in self.spam_keys.get().split(",") if k.strip()]
+            keys = [k.strip() for k in self.spam_keys.get().split(",") if k.strip()]
+            # ปุ่มจอยที่คลิกเลือกไว้บนรูปจอย — ต่อท้ายคิวเดียวกัน กดวนสลับกับคีย์บอร์ด
+            keys += ["pad:" + n for n, *_ in self.PAD_MAP if n in self.pad_spam]
             if not keys:
                 return
+            if any(k.lower().startswith("pad:") for k in keys) and not self._pad.start(
+                    on_log=self._push_mini_log):
+                self._push_mini_log("🎮 เปิดจอยเสมือนไม่ได้ — กดรัวเฉพาะปุ่มคีย์บอร์ด")
+                keys = [k for k in keys if not k.lower().startswith("pad:")]
+                if not keys:
+                    return
             try:
                 interval = max(20, int(self.spam_interval.get())) / 1000.0
             except ValueError:
@@ -9345,12 +9508,9 @@ class EasyMacroApp(ctk.CTk):
                         bg_hwnd = wins[0][0]
                 continue
             try:
-                if bg_hwnd:
-                    if not _user32.IsWindow(bg_hwnd):
-                        break   # หน้าต่างเกมถูกปิดไปแล้ว — หยุดเอง
-                    bg_key_press(bg_hwnd, keys[i % len(keys)])
-                else:
-                    pydirectinput.press(keys[i % len(keys)])
+                if bg_hwnd and not _user32.IsWindow(bg_hwnd):
+                    break   # หน้าต่างเกมถูกปิดไปแล้ว — หยุดเอง
+                self._press_token(keys[i % len(keys)], bg_hwnd)
             except Exception:
                 pass  # ปุ่มที่พิมพ์มาไม่รู้จัก — ข้ามไป
             i += 1
@@ -10291,6 +10451,10 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.learn_mon.select()
             if cfg.get("pad_mode"):
                 self.pad_mode.select()
+            saved_pad = cfg.get("pad_spam")
+            if isinstance(saved_pad, list):
+                self.pad_spam = {n for n, *_ in self.PAD_MAP if n in saved_pad}
+                self._refresh_pad_picker()
             if cfg.get("buff_smart"):
                 self.buff_smart.select()
             if cfg.get("health_on"):
@@ -10383,6 +10547,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "click_mode": self.click_mode.get(),
             "click_pos": self.click_pos,
             "spam_keys": self.spam_keys.get(),
+            "pad_spam": sorted(self.pad_spam),
             "spam_interval": self.spam_interval.get(),
             "buff_gap": self.buff_gap.get(),
             "buff_full_n": self.buff_full_n.get(),
