@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.28.0"
+APP_VERSION = "1.29.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -8200,6 +8200,19 @@ class EasyMacroApp(ctk.CTk):
             self.combo_checks[action] = cb
         ctk.CTkLabel(box, text="ติ๊กเลือกแล้วตั้งปุ่มที่แถว 🎛 ปุ่มรวม — กดครั้งแรกเริ่มทุกฟังก์ชันที่เลือกพร้อมกัน กดซ้ำหยุดทั้งชุด",
                      text_color="#888888").pack(anchor="w", padx=14)
+        best_row = ctk.CTkFrame(box)
+        best_row.pack(fill="x", pady=(6, 2))
+        ctk.CTkButton(best_row, text="⚡ ตั้งคอมโบที่ดีที่สุดให้เลย", height=36,
+                      font=ctk.CTkFont(size=14, weight="bold"),
+                      fg_color="#2f6fb5", hover_color="#295f9c",
+                      command=self._apply_best_combo).pack(side="left", padx=(14, 8), pady=6)
+        self.best_combo_label = ctk.CTkLabel(best_row, text="", text_color="#888888",
+                                             justify="left")
+        self.best_combo_label.pack(side="left", padx=4)
+        ctk.CTkLabel(box, text="ชุดที่ดีที่สุดตอนนี้: 🤖 บอท (โหมดจอย เกมเล็งให้ + หลบหิน/หน้าผา) + ⏰ บัพ (เช็คไอคอน\n"
+                              "ไม่ให้ขาด) + ⌨️ กดรัว (ยิงสกิลถี่ขึ้น) + ☠️ เกิดใหม่ (ตายแล้วกลับมาเล่นต่อเอง)\n"
+                              "กดปุ่มนี้ = ติ๊กครบให้ + เปิดสวิตช์ที่จำเป็นให้หมด เหลือแค่กดปุ่มรวมทีเดียวก็รันยาว",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=14, pady=(0, 4))
 
         self.hotkey_hint = ctk.CTkLabel(box, text="", text_color="#888888", justify="left")
         self.hotkey_hint.pack(anchor="w", padx=4, pady=(8, 0))
@@ -8811,6 +8824,49 @@ class EasyMacroApp(ctk.CTk):
         return wins[0][0]
 
     # ------------------------------------------------------ ปุ่มรวม ----
+    # ชุดคอมโบที่ทดสอบแล้วว่าดีที่สุด — บอท(จอย)+บัพ+กดรัว+เกิดใหม่
+    BEST_COMBO = ("aim", "buff", "spammer", "revive")
+
+    def _apply_best_combo(self):
+        """ตั้งคอมโบที่ดีที่สุดให้ครบในคลิกเดียว (ติ๊กปุ่มรวม + เปิดสวิตช์ที่จำเป็น)
+
+        ชุดนี้มาจากการทดสอบจริง: บอทโหมดจอยให้เกมเล็งเอง (แม่น 96%) + หลบหิน/หน้าผา
+        จากแผนที่ + บัพเช็คไอคอนไม่ให้ขาด + ตายแล้วล็อกอินกลับมาเล่นต่อเอง"""
+        for a in self.BEST_COMBO:            # ติ๊กฟังก์ชันในปุ่มรวม
+            self.combo_checks[a].select()
+        for a, cb in self.combo_checks.items():
+            if a not in self.BEST_COMBO:
+                cb.deselect()
+        self.pad_mode.select()               # บอท: โหมดจอย (เกมเล็งให้เอง)
+        self.buff_smart.select()             # บัพ: กดเฉพาะตอนไอคอนหาย
+        self.relog_on.select()               # ตาย: ออกจากระบบแล้วล็อกอินกลับ
+        self.relog_mode.set("logout")
+        self.autoopen_on.select()            # เกมหาย/หลุดเซิฟ: เปิดกลับให้เอง
+        self.rebuff_on.select()              # เกิดใหม่แล้วร่ายบัพใหม่
+        for sw in (self.relog_start_buff, self.relog_start_spam, self.relog_start_walk):
+            sw.select()                      # กลับเข้าเกมแล้วเปิดฟังก์ชันต่อ
+        self.skill_mode.set("เล็งตัว (เม้าส์ชี้มอน)")
+        self._save_config()
+        # สิ่งที่ผู้ใช้ต้องกรอกเองก่อนใช้จริง — บอกให้ครบ ไม่ปล่อยให้งง
+        todo = []
+        if not self._enabled_buff_keys():
+            todo.append("ติ๊กปุ่มบัพในแท็บ ⏰ บัพ")
+        if not self._buff_full_n():
+            todo.append("ร่ายบัพให้ครบแล้วกด 📌 จำค่าตอนนี้ (แท็บบัพ)")
+        if not self.attack_keys.get().strip():
+            todo.append("ใส่ปุ่มสกิลในแท็บ 🤖 บอท")
+        if not self._hk("combo") or self._hk("combo") == "ยังไม่ตั้ง":
+            todo.append("ตั้งปุ่มลัดของ 🎛 ปุ่มรวม (แถวบนสุด)")
+        if self._revive_home is None:
+            todo.append("กด 📍 มาร์คจุดฟาร์ม (แท็บ ☠️ เกิดใหม่)")
+        if todo:
+            self.best_combo_label.configure(
+                text="✅ ตั้งให้แล้ว — เหลือทำเอง: " + " / ".join(todo), text_color=ORANGE)
+        else:
+            self.best_combo_label.configure(
+                text="✅ ตั้งครบแล้ว — กดปุ่มรวมทีเดียวรันได้เลย", text_color=GREEN)
+        self._refresh_hotkey_ui()
+
     def toggle_combo(self):
         """เริ่ม/หยุดทุกฟังก์ชันที่ติ๊กเลือกไว้พร้อมกันด้วยปุ่มเดียว"""
         selected = [a for a, cb in self.combo_checks.items() if cb.get()]
