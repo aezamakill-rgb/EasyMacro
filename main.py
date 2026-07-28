@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.31.0"
+APP_VERSION = "1.32.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -379,6 +379,10 @@ WALK_PATTERNS = {
     # เดินเป็นรูปตัวอักษร A-Z: เลือกตัวอักษรได้ในช่อง "ตัวอักษร" (ดู LETTER_WALKS)
     "🔤 ตัวอักษร A-Z": "letter",
 }
+
+# วิธีสั่งเดินของแท็บ "เดิน+จุดยืน" — เลือกแยกจากแท็บบอทได้ (ผู้ใช้ขอ 2026-07-28:
+# เดิมต้องไปเปิดสวิตช์โหมดจอยที่แท็บบอทอย่างเดียว จะเดินด้วยจอยเฉยๆ ไม่ได้)
+WALK_INPUTS = ("ตามแท็บบอท", "⌨️ คีย์บอร์ด", "🎮 จอย")
 
 # เส้นทางเดินรูปตัวอักษร A-Z — แต่ละช่วงคือปุ่มที่กดค้างพร้อมกัน 1 ก้าว
 # ลากเป็นเส้นต่อเนื่องเหมือนเขียนตัวอักษร (ยกปากกาไม่ได้ ตัวที่ต้องยกจะเดินย้อนกลับแทน)
@@ -3579,6 +3583,17 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(row1, text="(ใช้กับรูปแบบ 🔤 — พิมพ์ได้หลายตัว เดินไล่ทีละตัว)",
                      text_color="#888888").pack(side="left", padx=6)
 
+        row_in = ctk.CTkFrame(box)
+        row_in.pack(fill="x", pady=6)
+        ctk.CTkLabel(row_in, text="🎮 เดินด้วย", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 10), pady=10)
+        self.walk_input = ctk.CTkSegmentedButton(
+            row_in, values=list(WALK_INPUTS), command=lambda _v: self._save_config())
+        self.walk_input.set(WALK_INPUTS[0])
+        self.walk_input.pack(side="left")
+        ctk.CTkLabel(row_in, text="(จอย = สติ๊กอนาล็อก ได้ทุกองศา / คีย์บอร์ด = WASD 8 ทิศ)",
+                     text_color="#888888").pack(side="left", padx=8)
+
         row2 = ctk.CTkFrame(box)
         row2.pack(fill="x", pady=6)
         ctk.CTkLabel(row2, text="⏱️ เดินช่วงละ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
@@ -3607,6 +3622,9 @@ class EasyMacroApp(ctk.CTk):
             fg_color=GREEN, hover_color="#268c60",
             command=self.toggle_walk)
         self.walk_btn.pack(fill="x", pady=(16, 6))
+        self.walk_status = ctk.CTkLabel(box, text="", text_color="#888888", justify="left",
+                                        wraplength=760)
+        self.walk_status.pack(anchor="w", padx=12)
 
         # ---- ส่วนเฝ้าจุดยืน (รวมมาไว้แท็บเดียวกับเดิน — สองระบบนี้ทำงานคู่กัน) ----
         ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(14, 4))
@@ -3614,14 +3632,29 @@ class EasyMacroApp(ctk.CTk):
                      ).pack(anchor="w", padx=8, pady=(4, 0))
         self._build_anchor_section(box)
 
+    def _walk_wants_pad(self):
+        """แท็บเดิน/เฝ้าจุดยืน จะสั่งด้วยจอยไหม (ตามช่อง "เดินด้วย" ไม่ผูกกับแท็บบอท)"""
+        pick = self.walk_input.get() if hasattr(self, "walk_input") else WALK_INPUTS[0]
+        if pick == "🎮 จอย":
+            return True
+        if pick == "⌨️ คีย์บอร์ด":
+            return False
+        return bool(self.pad_mode.get())
+
+    def _walk_pad_on(self):
+        """ตอนนี้เดินด้วยจอยได้จริงไหม (เลือกจอยไว้ + จอยเสมือนเปิดอยู่)"""
+        return self._walk_wants_pad() and self._pad.pad is not None
+
     def toggle_walk(self):
         if self.walk_running.is_set():
             self.walk_running.clear()
-            if bool(self.pad_mode.get()) and self._pad.pad is not None:
+            if self._pad.pad is not None:
                 self._pad.move(0, 0)   # ปล่อยสติ๊ก ไม่ให้เดินค้าง
         else:
-            if bool(self.pad_mode.get()):
-                self._pad.start()   # เดินด้วยสติ๊ก (เปิดไม่ได้ = ใช้ WASD ต่อ)
+            if self._walk_wants_pad():
+                # เลือกจอยไว้แต่ยังไม่ได้เปิด = เปิดให้ตรงนี้ (เปิดไม่ได้ก็ใช้ WASD ต่อ)
+                if not self._pad.start(on_log=self._push_mini_log):
+                    self._push_mini_log("🎮 เปิดจอยเสมือนไม่ได้ — เดินด้วยคีย์บอร์ดแทน")
             try:
                 step = max(0.1, float(self.walk_step.get()))
             except ValueError:
@@ -3642,6 +3675,7 @@ class EasyMacroApp(ctk.CTk):
                     self.walk_letters.insert(0, "A")
                     seq = LETTER_WALKS["A"]
             self._unstick_if_idle("เริ่มเดิน")
+            self.walk_status.configure(text="")
             self.walk_running.set()
             threading.Thread(target=self._walk_loop, args=(seq, step, pause), daemon=True).start()
         self._update_walk_ui()
@@ -3702,7 +3736,13 @@ class EasyMacroApp(ctk.CTk):
     def _walk_loop(self, seq, step, pause):
         held = []
         # เปิดโหมดจอยไว้ = เดินด้วยสติ๊กด้วย (ไม่ต้องกดปุ่มค้าง ทิศนุ่มกว่า)
-        pad_on = bool(self.pad_mode.get()) and self._pad.pad is not None
+        pad_on = self._walk_pad_on()
+        # เดินด้วยคีย์บอร์ด: เช็คก้าวแรกๆ ว่าตัวละครขยับจริงไหม — ถ้าเกมตั้ง input
+        # เป็น "จอย/ตัวควบคุม" ไว้ เกมจะไม่รับ WASD เลย (วัดจากจอจริง 2026-07-28:
+        # กด WASD แล้วขยับ 0px ทั้ง 4 ทิศ ส่วนสติ๊กจอยเดินได้ปกติ) เตือนให้รู้ทันที
+        # ไม่งั้นเห็นปุ่มขึ้นว่าเดินอยู่แต่ตัวละครนิ่ง แล้วนึกว่าโปรแกรมพัง
+        kb_check = None if pad_on else 0
+        kb_dot0 = None
         try:
             while self.walk_running.is_set():
                 # โหมดสุ่มเดิน (seq=None): จับสลากเส้นทางใหม่ทุกรอบ — ขากลับย้อนทางเดิมเสมอ
@@ -3721,6 +3761,8 @@ class EasyMacroApp(ctk.CTk):
                         self._pad.move(0, 0)
                         self._walk_at_rest.set()
                         continue
+                    if kb_check is not None and kb_check % 3 == 0:
+                        kb_dot0 = find_player_dot(grab_bgr(self.aim_region))
                     for k in keys:
                         pydirectinput.keyDown(k)
                         held.append(k)
@@ -3728,6 +3770,16 @@ class EasyMacroApp(ctk.CTk):
                     for k in keys:
                         pydirectinput.keyUp(k)
                     held.clear()
+                    if kb_check is not None:
+                        kb_check += 1
+                        if kb_check % 3 == 0:
+                            # ขยับแล้ว = เลิกตรวจ, ยังไม่ขยับ = ให้โอกาสอีกชุด
+                            # (ก้าวแรกๆ อาจติดกำแพงหรือเกมยังหน่วงอยู่) ครบ 2 ชุดถึงเตือน
+                            if self._walk_moved_since(kb_dot0):
+                                kb_check = None
+                            elif kb_check >= 6:
+                                self._warn_if_keyboard_dead(kb_dot0)
+                                kb_check = None
                     self._walk_at_rest.set()
                 if pause > 0 and self.walk_running.is_set():
                     self._sleep_unless_stopped(self.walk_running, pause)
@@ -3740,6 +3792,32 @@ class EasyMacroApp(ctk.CTk):
                     pass
             self._walk_at_rest.set()
         self.after(0, self._update_walk_ui)
+
+    def _walk_moved_since(self, dot0):
+        """ตัวละครขยับจากจุดนั้นแล้วหรือยัง (อ่านไม่ได้ = ถือว่าขยับ ไม่เตือนมั่ว)"""
+        try:
+            if dot0 is None:
+                return True
+            now = find_player_dot(grab_bgr(self.aim_region))
+            if now is None:
+                return True
+            return ((now[0] - dot0[0]) ** 2 + (now[1] - dot0[1]) ** 2) ** 0.5 > 4
+        except Exception:
+            return True
+
+    def _warn_if_keyboard_dead(self, dot0):
+        """เดินด้วยคีย์บอร์ด 6 ก้าวแล้วยังอยู่ที่เดิม = เกมไม่รับ WASD (ตั้ง input เป็นจอย)"""
+        try:
+            if self._walk_moved_since(dot0):
+                return
+            msg = ("⚠️ เดินด้วยคีย์บอร์ดแล้วตัวละครไม่ขยับ — ในเกมน่าจะตั้ง input เป็น "
+                   "จอย/ตัวควบคุมอยู่ (Esc → ปุ่มลัด → input) ให้สลับเป็นคีย์บอร์ด "
+                   "หรือเปลี่ยนช่อง 'เดินด้วย' เป็น 🎮 จอย")
+            self._push_mini_log(msg)
+            self.after(0, lambda: self.walk_status.configure(text=msg, text_color=ORANGE)
+                       if hasattr(self, "walk_status") else None)
+        except Exception:
+            pass
 
     def _update_walk_ui(self):
         hk = self._hk("walk")
@@ -3945,7 +4023,7 @@ class EasyMacroApp(ctk.CTk):
             return   # กำลังออก-เข้าเกม — ห้ามกด WASD และห้ามไปยุ่งธง walk_paused
         self.walk_paused.set()               # ขอให้เดินออโต้พัก จะได้ไม่แย่งปุ่มกัน
         self._walk_at_rest.wait(timeout=3)
-        pad_on = bool(self.pad_mode.get()) and self._pad.pad is not None
+        pad_on = self._walk_pad_on()
         held = []
         try:
             for _ in range(60):              # กันลูปค้าง: แก้ได้มากสุด ~60 ก้าวต่อรอบ
@@ -10166,6 +10244,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             self.click_mode.set(cfg.get("click_mode", "ตามเม้าส์"))
             if cfg.get("walk_pattern") in WALK_PATTERNS:
                 self.walk_pattern.set(cfg["walk_pattern"])
+            if cfg.get("walk_input") in WALK_INPUTS:
+                self.walk_input.set(cfg["walk_input"])
             # กรอบแผนที่จาก config: ถ้าเป็นค่าที่ตั้งไว้บนจอความละเอียดอื่น (ย้ายเครื่อง/
             # เปลี่ยนความละเอียด) กรอบจะหลุดออกนอกจอ = แคปได้ภาพดำ บอทตาบอดทั้งระบบ
             # จึงย่อ-ย้ายให้พอดีจอนี้ก่อนใช้ (ทำครั้งเดียวตอนโหลด)
@@ -10310,6 +10390,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "macro_loops": self.macro_loops.get(),
             "record_moves": bool(self.record_moves.get()),
             "walk_pattern": self.walk_pattern.get(),
+            "walk_input": self.walk_input.get(),
             "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
             "walk_pause": self.walk_pause.get(),
