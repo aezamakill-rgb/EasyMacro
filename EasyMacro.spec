@@ -6,6 +6,9 @@ binaries = []
 hiddenimports = []
 tmp_ret = collect_all('customtkinter')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+# vgamepad มี DLL ของไดรเวอร์จอยเสมือน (ViGEmClient) ต้องรวมเข้า exe ด้วย
+tmp_ret = collect_all('vgamepad')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 hiddenimports += ['cv2', 'numpy', 'PIL', 'PIL.ImageGrab']
 
 

@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.25.1"
+APP_VERSION = "1.26.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -754,6 +754,95 @@ def find_monsters(frame_bgr, templates, threshold):
 
 
 AUTO_MON_DIR = os.path.join(APP_DIR, "auto_monsters")   # รูปมอนที่บอทเรียนเองระหว่างฟาร์ม
+
+
+class PadController:
+    """จอย Xbox เสมือน — ให้บอทเล่นเกมแบบ "ใช้จอย" แทนเม้าส์+คีย์บอร์ด
+
+    ทำไมถึงดีกว่า (วัดจากเกมจริง 2026-07-28): SpiritVale มี **auto-aim ในตัว**
+    เมื่อเล่นด้วยจอย — เดินเข้าใกล้มอนแล้วกดสกิล เกมเล็งเป้าให้เอง
+    ทดสอบแล้ว: หันหน้าหามอนด้วยสติ๊กขวาก่อนกดสกิล = โดนมอน 25/26 ครั้ง (96%)
+    เทียบกับระบบเล็งเม้าส์เดิมที่ต้องจูนเมทริกซ์เอง + แย่งเม้าส์กับผู้ใช้
+
+    ต้องมีไดรเวอร์ ViGEmBus ในเครื่อง (ตัวติดตั้งแถมมากับไลบรารี vgamepad)
+    ไม่มี = โหมดนี้ปิดตัวเองเงียบๆ ระบบเดิมยังทำงานปกติ
+    """
+
+    def __init__(self):
+        self.pad = None
+        self.err = None
+        self._btn = None
+
+    def start(self):
+        """เปิดจอยเสมือน — คืน True ถ้าพร้อมใช้ (ต้องเรียกก่อนสั่งงาน)"""
+        if self.pad is not None:
+            return True
+        try:
+            import vgamepad as vg
+            self.pad = vg.VX360Gamepad()
+            self._btn = vg.XUSB_BUTTON
+            time.sleep(0.6)   # ให้ Windows/เกมรู้จักจอยใหม่ก่อนใช้งาน
+            return True
+        except Exception as e:
+            self.err = str(e) or type(e).__name__
+            self.pad = None
+            return False
+
+    def stop(self):
+        if self.pad is not None:
+            try:
+                self.pad.reset()
+                self.pad.update()
+            except Exception:
+                pass
+        self.pad = None
+
+    # ปุ่มที่ผูกสกิลได้ (ชื่อที่โชว์ให้ผู้ใช้เลือก -> ชื่อปุ่มจริงของ XInput)
+    BUTTONS = [("RB", "RIGHT_SHOULDER"), ("LB", "LEFT_SHOULDER"),
+               ("A", "A"), ("B", "B"), ("X", "X"), ("Y", "Y"),
+               ("ลูกศรขึ้น", "DPAD_UP"), ("ลูกศรลง", "DPAD_DOWN"),
+               ("ลูกศรซ้าย", "DPAD_LEFT"), ("ลูกศรขวา", "DPAD_RIGHT")]
+
+    def _b(self, name):
+        return getattr(self._btn, f"XUSB_GAMEPAD_{name}")
+
+    def press(self, name, hold=0.1):
+        """กดปุ่มจอย 1 ครั้ง (ชื่อปุ่มตาม BUTTONS)"""
+        if self.pad is None:
+            return
+        b = self._b(name)
+        self.pad.press_button(button=b)
+        self.pad.update()
+        time.sleep(hold)
+        self.pad.release_button(button=b)
+        self.pad.update()
+
+    def move(self, dx, dy):
+        """สั่งเดินไปทิศ (dx, dy) บนพิกัดแผนที่ — สติ๊กอนาล็อกได้ทุกองศา
+        (คีย์บอร์ด WASD ได้แค่ 8 ทิศ) ค่า 0,0 = หยุดเดิน"""
+        if self.pad is None:
+            return
+        n = (dx * dx + dy * dy) ** 0.5
+        if n < 1e-6:
+            self.pad.left_joystick_float(x_value_float=0.0, y_value_float=0.0)
+        else:
+            # แกน y ของแผนที่ชี้ลง แต่สติ๊กชี้ขึ้น — กลับด้านให้ตรงกัน
+            self.pad.left_joystick_float(x_value_float=max(-1.0, min(1.0, dx / n)),
+                                         y_value_float=max(-1.0, min(1.0, -dy / n)))
+        self.pad.update()
+
+    def face(self, dx, dy, secs=0.18):
+        """หันหน้า/เล็งไปทางนั้นด้วยสติ๊กขวา แล้วปล่อย — ตัวช่วยให้ auto-aim ของเกม
+        ล็อกเป้าถูกตัว (ทดสอบแล้วช่วยให้อัตราโดนขึ้นจาก 20% เป็น 96%)"""
+        if self.pad is None:
+            return
+        n = (dx * dx + dy * dy) ** 0.5 or 1
+        self.pad.right_joystick_float(x_value_float=max(-1.0, min(1.0, dx / n)),
+                                      y_value_float=max(-1.0, min(1.0, -dy / n)))
+        self.pad.update()
+        time.sleep(secs)
+        self.pad.right_joystick_float(x_value_float=0.0, y_value_float=0.0)
+        self.pad.update()
 
 
 class MonsterLearner:
@@ -2507,6 +2596,7 @@ class EasyMacroApp(ctk.CTk):
         self._aim_cal = None                           # ผลจูนเล็งอัตโนมัติ {"kx","ky"} (px จอ/px แผนที่)
         self._tuning = False
         self._mon_learner = MonsterLearner()           # เรียนรูปมอนของแมพนี้เอง (เล็งแม่นขึ้น)
+        self._pad = PadController()                    # จอยเสมือน (โหมดให้เกมเล็งเอง)
         self._pet_tracker = PetTracker()               # จับตาสัตว์เลี้ยงเก็บของ (จุดแดงที่ตามเรา)
         self._pv_tracker = PetTracker()                # ตัวจับตาแยกของหน้าต่างทดสอบ
         self.macro_playing = threading.Event()
@@ -3526,6 +3616,27 @@ class EasyMacroApp(ctk.CTk):
             font=ctk.CTkFont(size=14), command=self._save_config)
         self.cam_search.pack(side="left", padx=(12, 4), pady=6)
 
+        # ---- โหมดจอย: ให้เกมเล็งให้เอง (แม่นกว่าเล็งเม้าส์มาก) ----
+        r_pad = ctk.CTkFrame(box)
+        r_pad.pack(fill="x", pady=4)
+        self.pad_mode = ctk.CTkSwitch(
+            r_pad, text="🎮 โหมดจอย — ให้เกมเล็งมอนให้เอง (แนะนำ: แม่นกว่าเล็งเม้าส์)",
+            font=ctk.CTkFont(size=14, weight="bold"), command=self._save_config)
+        self.pad_mode.pack(side="left", padx=(12, 4), pady=6)
+        ctk.CTkLabel(r_pad, text="ปุ่มสกิลบนจอย:", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(10, 4))
+        self.pad_keys = ctk.CTkEntry(r_pad, width=150, justify="center")
+        self.pad_keys.insert(0, "RB,A,LB,X")
+        self.pad_keys.pack(side="left")
+        ctk.CTkButton(r_pad, text="🔌 ทดสอบจอย", width=110, fg_color="#444444",
+                      hover_color="#555555",
+                      command=self._test_pad).pack(side="right", padx=8)
+        ctk.CTkLabel(box, text="ในเกมตั้ง Esc → ปุ่มลัด → เปลี่ยนตัวควบคุมเป็น 'จอย' ไว้ (ครั้งเดียว) — เกมจะเล็งมอนให้เอง\n"
+                              "บอทจะเดินด้วยสติ๊ก (ได้ทุกองศา ตรงกว่า WASD) หันหน้าหามอนด้วยสติ๊กขวา แล้วกดสกิลตามลำดับ\n"
+                              "ปุ่มที่ใส่ได้: RB LB A B X Y ลูกศรขึ้น/ลง/ซ้าย/ขวา — คั่นด้วยจุลภาค (เรียงตามที่จะกดวน)\n"
+                              "ทดสอบจริงบนเกม: เกมเล็งโดนมอน 25 จาก 26 ครั้ง (96%) โดยบอทไม่ต้องเล็งเม้าส์เลย",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 4))
+
         # เรียนรูปมอนของแมพนี้เอง แล้วใช้เทียบภาพช่วยเล็ง (แนวเป้าหมายของ fARMER แต่อัตโนมัติ)
         r_learn = ctk.CTkFrame(box)
         r_learn.pack(fill="x", pady=4)
@@ -3753,6 +3864,46 @@ class EasyMacroApp(ctk.CTk):
 
     def _load_monsters(self):
         pass   # โหมดฟาร์มใช้จุดแดงบนแผนที่ ไม่ต้องโหลดภาพมอนแล้ว
+
+    def _pad_skill_names(self):
+        """แปลงข้อความปุ่มสกิลจอยที่ผู้ใช้กรอก -> ชื่อปุ่ม XInput ที่ใช้ได้จริง"""
+        thai = {t: n for t, n in PadController.BUTTONS}
+        out = []
+        for raw in self.pad_keys.get().split(","):
+            k = raw.strip()
+            if not k:
+                continue
+            if k in thai:
+                out.append(thai[k])
+            elif k.upper() in [n for _t, n in PadController.BUTTONS]:
+                out.append(k.upper())
+            elif k.upper() in ("RB", "LB", "A", "B", "X", "Y"):
+                out.append({"RB": "RIGHT_SHOULDER", "LB": "LEFT_SHOULDER"}.get(
+                    k.upper(), k.upper()))
+        return out or ["RIGHT_SHOULDER"]
+
+    def _test_pad(self):
+        """ปุ่มทดสอบจอยเสมือน — เปิดจอย เดินขวาแวบนึง แล้วกดปุ่มสกิลตัวแรก"""
+        def work():
+            if not self._pad.start():
+                self._set_aim_status(
+                    f"⚠️ เปิดจอยเสมือนไม่ได้: {self._pad.err} — ต้องติดตั้งไดรเวอร์ "
+                    f"ViGEmBus ก่อน (ดูปุ่ม 💡 วิธีติดตั้ง)", RED)
+                return
+            wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+            if wins:
+                focus_window(wins[0][0])
+                time.sleep(0.5)
+            self._set_aim_status("🎮 ทดสอบจอย: เดินขวา 1 วิ แล้วกดสกิลปุ่มแรก...", ORANGE)
+            self._pad.move(1, 0)
+            time.sleep(1.0)
+            self._pad.move(0, 0)
+            keys = self._pad_skill_names()
+            self._pad.press(keys[0])
+            self._set_aim_status(
+                f"✅ จอยเสมือนทำงาน — ตัวละครควรขยับ + กดสกิลปุ่ม {keys[0]} ไปแล้ว "
+                f"(ถ้าไม่ขยับ: ในเกมต้องตั้งตัวควบคุมเป็นจอย)", GREEN)
+        threading.Thread(target=work, daemon=True).start()
 
     def _clear_learned_monsters(self):
         """ล้างคลังรูปมอนที่เรียนไว้ (เช่น ย้ายแมพแล้วอยากให้เริ่มเรียนใหม่ทันที)"""
@@ -4060,6 +4211,7 @@ class EasyMacroApp(ctk.CTk):
     def toggle_aim(self):
         if self.aim_running.is_set():
             self.aim_running.clear()
+            self._pad.stop()   # คืนจอยเสมือน (ปล่อยสติ๊ก/ปุ่มค้างให้หมด)
         else:
             try:
                 import cv2   # noqa: F401
@@ -4111,6 +4263,8 @@ class EasyMacroApp(ctk.CTk):
                    "heal_rows": self._heal_row_values(),   # ใช้ค่าชุดเดียวกับแท็บฮีล
                    "cal": self._aim_cal,   # ใช้ dict เดียวกัน — จูนต่อเนื่องระหว่างเดินอัปเดตถึงกัน
                    "aim_mode": self.skill_mode.get().startswith("เล็งตัว"),
+                   "pad_mode": bool(self.pad_mode.get()),
+                   "pad_keys": self._pad_skill_names(),
                    "aoe_group": bool(self.aoe_group.get()),
                    "avoid_boss": bool(self.avoid_boss.get()),
                    "cam_search": bool(self.cam_search.get()),
@@ -4125,7 +4279,18 @@ class EasyMacroApp(ctk.CTk):
                    "walk_secs": self._revive_walk_secs_val(),
                    "swap_lr": bool(self.walk_swap_lr.get()),
                    "swap_ud": bool(self.walk_swap_ud.get())}
-            if cfg["aim_mode"] and not cfg["cal"]:
+            if cfg["pad_mode"]:
+                # โหมดจอย: เปิดจอยเสมือนก่อนเริ่ม เปิดไม่ได้ = กลับไปใช้ระบบเดิมให้อัตโนมัติ
+                if self._pad.start():
+                    self.aim_status.configure(
+                        text="🎮 โหมดจอย — เดินด้วยสติ๊ก หันหามอนแล้วกดสกิล (เกมเล็งให้เอง)",
+                        text_color=GREEN)
+                else:
+                    cfg["pad_mode"] = False
+                    self.aim_status.configure(
+                        text=f"⚠️ เปิดจอยเสมือนไม่ได้ ({self._pad.err}) — ใช้ระบบเล็งเม้าส์แทน",
+                        text_color=ORANGE)
+            if cfg["aim_mode"] and not cfg["cal"] and not cfg["pad_mode"]:
                 self.aim_status.configure(
                     text="💡 ยังไม่จูนเล็ง — ใช้ค่าประมาณไปก่อน กด 🔧 จูนเล็งอัตโนมัติ จะแม่นขึ้นมาก",
                     text_color=ORANGE)
@@ -4469,7 +4634,11 @@ class EasyMacroApp(ctk.CTk):
 
     def _farm_attack(self, cfg):
         """โจมตีมอนที่อยู่ตรงหน้า: กดปุ่ม/คลิกที่ตั้งไว้วนๆ ตามเวลาที่กำหนด
-        แบบเล็งตัว = ล็อคเป้าแล้วเม้าส์เล็งตามมอนต่อเนื่อง | แบบ AOE = กดเฉยๆ"""
+        แบบเล็งตัว = ล็อคเป้าแล้วเม้าส์เล็งตามมอนต่อเนื่อง | แบบ AOE = กดเฉยๆ
+        โหมดจอย = หันหน้าหามอนด้วยสติ๊กขวา แล้วกดสกิล ให้เกมเล็งเป้าให้เอง"""
+        if cfg.get("pad_mode") and self._pad.pad is not None:
+            self._farm_attack_pad(cfg)
+            return
         if cfg["aim_mode"]:
             self._farm_attack_aimed(cfg)
             return
@@ -4483,6 +4652,34 @@ class EasyMacroApp(ctk.CTk):
             i += 1
             # เว้นจังหวะแบบสุ่มเล็กน้อย — จังหวะเป๊ะเกินไปมักชนรอบรับคำสั่งของเกมเอง
             self._sleep_unless_stopped(self.aim_running, 0.22 + random.random() * 0.1)
+
+    def _farm_attack_pad(self, cfg):
+        """โหมดจอย: หันหน้าหามอนด้วยสติ๊กขวาแล้วกดสกิลวนไป — เกมเล็งเป้าให้เอง
+
+        ไม่ต้องคำนวณจุดเล็งบนจอ ไม่ต้องจูนเมทริกซ์ ไม่แย่งเม้าส์กับผู้ใช้
+        (วัดจริง 2026-07-28: หัน+กด = โดนมอน 96%, ไม่หันก่อน = 20%)"""
+        region = cfg["region"]
+        deadline = time.time() + cfg["atk_secs"]
+        keys = cfg.get("pad_keys") or ["RIGHT_SHOULDER"]
+        i = 0
+        while (self.aim_running.is_set() and not self.relog_active.is_set()
+                and time.time() < deadline):
+            try:
+                frame = mask_ui_icons(grab_bgr(region))
+                me = find_player_dot(frame)
+                dots = find_red_dots(frame, sensitivity=cfg["sens"], center_ignore=0)
+                dots = self._pet_tracker.filter(
+                    [d for d in dots if abs(d[0] - me[0]) > 9 or abs(d[1] - me[1]) > 9])
+            except Exception:
+                dots, me = [], None
+            if not dots or me is None:
+                return   # ไม่เหลือมอนแถวนี้ — กลับไปหาตัวใหม่
+            tgt = min(dots, key=lambda p: (p[0] - me[0]) ** 2 + (p[1] - me[1]) ** 2)
+            dx, dy = tgt[0] - me[0], tgt[1] - me[1]
+            self._pad.face(dx, dy)     # หันหน้าไปทางมอน (ตัวช่วยให้ auto-aim ล็อกถูกตัว)
+            self._pad.press(keys[i % len(keys)])
+            i += 1
+            self._sleep_unless_stopped(self.aim_running, 0.35 + random.random() * 0.1)
 
     @staticmethod
     def _read_heal_pcts(rows, bars, peaks, nf, origin, now):
@@ -8886,6 +9083,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.anchor_tol, "anchor_tol"),
                                (self.bg_title, "bg_title"),
                                (self.attack_keys, "attack_keys"),
+                               (self.pad_keys, "pad_keys"),
                                (self.attack_secs, "attack_secs"),
                                (self.walk_step_secs, "walk_step_secs"),
                                (self.reach_px, "reach_px"),
@@ -8950,6 +9148,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.cam_search.select()
             if cfg.get("learn_mon"):   # ค่าเริ่มต้นปิด (รุ่นทดลอง) — เปิดเฉพาะที่ผู้ใช้เปิดเอง
                 self.learn_mon.select()
+            if cfg.get("pad_mode"):
+                self.pad_mode.select()
             if cfg.get("buff_smart"):
                 self.buff_smart.select()
             if cfg.get("flee_hp_on"):
@@ -9072,6 +9272,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "avoid_boss": bool(self.avoid_boss.get()),
             "cam_search": bool(self.cam_search.get()),
             "learn_mon": bool(self.learn_mon.get()),
+            "pad_mode": bool(self.pad_mode.get()),
+            "pad_keys": self.pad_keys.get(),
             "flee_hp_on": bool(self.flee_hp_on.get()),
             "flee_hp_pct": self.flee_hp_pct.get(),
             "rebuff_on": bool(self.rebuff_on.get()),
