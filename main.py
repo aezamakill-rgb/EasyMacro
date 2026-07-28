@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.29.0"
+APP_VERSION = "1.29.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3384,7 +3384,11 @@ class EasyMacroApp(ctk.CTk):
     def toggle_walk(self):
         if self.walk_running.is_set():
             self.walk_running.clear()
+            if bool(self.pad_mode.get()) and self._pad.pad is not None:
+                self._pad.move(0, 0)   # ปล่อยสติ๊ก ไม่ให้เดินค้าง
         else:
+            if bool(self.pad_mode.get()):
+                self._pad.start()   # เดินด้วยสติ๊ก (เปิดไม่ได้ = ใช้ WASD ต่อ)
             try:
                 step = max(0.1, float(self.walk_step.get()))
             except ValueError:
@@ -3408,8 +3412,17 @@ class EasyMacroApp(ctk.CTk):
             threading.Thread(target=self._walk_loop, args=(seq, step, pause), daemon=True).start()
         self._update_walk_ui()
 
+    @staticmethod
+    def keys_to_vec(keys):
+        """ปุ่ม WASD -> เวกเตอร์ทิศ (พิกัดแบบแผนที่: y ชี้ลง) สำหรับสั่งสติ๊กจอย"""
+        vx = (1.0 if "d" in keys else 0.0) - (1.0 if "a" in keys else 0.0)
+        vy = (1.0 if "s" in keys else 0.0) - (1.0 if "w" in keys else 0.0)
+        return vx, vy
+
     def _walk_loop(self, seq, step, pause):
         held = []
+        # เปิดโหมดจอยไว้ = เดินด้วยสติ๊กด้วย (ไม่ต้องกดปุ่มค้าง ทิศนุ่มกว่า)
+        pad_on = bool(self.pad_mode.get()) and self._pad.pad is not None
         try:
             while self.walk_running.is_set():
                 # โหมดสุ่มเดิน (seq=None): จับสลากเส้นทางใหม่ทุกรอบ — ขากลับย้อนทางเดิมเสมอ
@@ -3421,6 +3434,13 @@ class EasyMacroApp(ctk.CTk):
                     if not self.walk_running.is_set():
                         break
                     self._walk_at_rest.clear()
+                    if pad_on:
+                        vx, vy = self.keys_to_vec(keys)
+                        self._pad.move(vx, vy)
+                        self._sleep_unless_stopped(self.walk_running, step)
+                        self._pad.move(0, 0)
+                        self._walk_at_rest.set()
+                        continue
                     for k in keys:
                         pydirectinput.keyDown(k)
                         held.append(k)
@@ -3645,6 +3665,7 @@ class EasyMacroApp(ctk.CTk):
             return   # กำลังออก-เข้าเกม — ห้ามกด WASD และห้ามไปยุ่งธง walk_paused
         self.walk_paused.set()               # ขอให้เดินออโต้พัก จะได้ไม่แย่งปุ่มกัน
         self._walk_at_rest.wait(timeout=3)
+        pad_on = bool(self.pad_mode.get()) and self._pad.pad is not None
         held = []
         try:
             for _ in range(60):              # กันลูปค้าง: แก้ได้มากสุด ~60 ก้าวต่อรอบ
@@ -3665,13 +3686,19 @@ class EasyMacroApp(ctk.CTk):
                 if abs(dy) > tol:
                     k = "s" if dy > 0 else "w"
                     keys.append({"w": "s", "s": "w"}[k] if swap_ud else k)
-                for k in keys:
-                    pydirectinput.keyDown(k)
-                    held.append(k)
-                time.sleep(0.15)             # เดินก้าวสั้นๆ แล้ววัดใหม่ ค่อยๆ เข้าเป้า
-                for k in keys:
-                    pydirectinput.keyUp(k)
-                held = []
+                if pad_on:
+                    vx, vy = self.keys_to_vec(keys)
+                    self._pad.move(vx, vy)
+                    time.sleep(0.15)
+                    self._pad.move(0, 0)
+                else:
+                    for k in keys:
+                        pydirectinput.keyDown(k)
+                        held.append(k)
+                    time.sleep(0.15)         # เดินก้าวสั้นๆ แล้ววัดใหม่ ค่อยๆ เข้าเป้า
+                    for k in keys:
+                        pydirectinput.keyUp(k)
+                    held = []
                 time.sleep(0.30)             # รอตัวละครหยุดนิ่งก่อนแคปวัดรอบถัดไป
             self._set_anchor_status(
                 "⚠️ เดินกลับไม่ถึงจุดยืน (ฉากอาจเปลี่ยนไปมาก) จะลองใหม่รอบหน้า", RED)
@@ -5328,6 +5355,12 @@ class EasyMacroApp(ctk.CTk):
             for k, dur in ((back, 0.2), (side, tuner.side_dur)):
                 if not self.aim_running.is_set() or self.relog_active.is_set():
                     return
+                if pad_on:   # โหมดจอย: สะบัดออกจากกำแพงด้วยสติ๊กเหมือนกัน
+                    vx, vy = self.keys_to_vec((k,))
+                    self._pad.move(vx, vy)
+                    self._sleep_unless_stopped(self.aim_running, dur)
+                    self._pad.move(0, 0)
+                    continue
                 try:
                     pydirectinput.keyDown(k)
                     self._sleep_unless_stopped(self.aim_running, dur)
