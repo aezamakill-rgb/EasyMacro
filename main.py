@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.30.0"
+APP_VERSION = "1.30.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3052,6 +3052,7 @@ class EasyMacroApp(ctk.CTk):
                            sw0 - int(20 * _s0), int(320 * _s0)]
         # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
+        self._relog_busy = threading.Event()      # ตั้ง = มีเธรดออก-เข้าเกมทำงานอยู่จริง
         self._walk_at_rest = threading.Event()    # ตั้ง = เดินออโต้ไม่ได้กดปุ่มค้างอยู่
         self._walk_at_rest.set()
         self._anchor_img = None                   # ภาพแผนที่อ้างอิงของจุดยืนที่มาร์คไว้
@@ -3088,6 +3089,7 @@ class EasyMacroApp(ctk.CTk):
         self._refresh_hotkey_ui()
         self._apply_topmost()
         self._start_hotkey_listener()
+        threading.Thread(target=self._unstick_pause_loop, daemon=True).start()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         # เช็คอัพเดทอัตโนมัติหลังเปิดโปรแกรม 3 วินาที แล้วเช็คซ้ำเป็นระยะ (แจ้งเตือนไว)
         self._notified_version = None            # เวอร์ชันที่เด้งแจ้งไปแล้ว (กันเด้งซ้ำ)
@@ -3427,6 +3429,7 @@ class EasyMacroApp(ctk.CTk):
                 gap = max(0, int(self.buff_gap.get())) / 1000.0
             except ValueError:
                 gap = 0.8
+            self._unstick_if_idle("เริ่มกดบัพ")
             self.buff_running.set()
             threading.Thread(target=self._buff_loop, args=(buffs, gap, bg_hwnd),
                              daemon=True).start()
@@ -3638,9 +3641,56 @@ class EasyMacroApp(ctk.CTk):
                     self.walk_letters.delete(0, tk.END)
                     self.walk_letters.insert(0, "A")
                     seq = LETTER_WALKS["A"]
+            self._unstick_if_idle("เริ่มเดิน")
             self.walk_running.set()
             threading.Thread(target=self._walk_loop, args=(seq, step, pause), daemon=True).start()
         self._update_walk_ui()
+
+    def _unstick_if_idle(self, what):
+        """ผู้ใช้กดเริ่มฟังก์ชันเอง = เจตนาชัด — ธงพักที่ค้างจาก relog รอบก่อนปลดทันที
+
+        ไม่ต้องรอตัวปลดอัตโนมัติ ไม่งั้นกดเริ่มแล้วเงียบไปเฉยๆ นึกว่าโปรแกรมพัง
+        (ปลดเฉพาะตอนไม่มีเธรดออก-เข้าเกมทำงานอยู่จริง)"""
+        if self._relog_busy.is_set():
+            return
+        if self.relog_active.is_set() or self.walk_paused.is_set():
+            self.relog_active.clear()
+            self.walk_paused.clear()
+            self._push_mini_log(f"🔧 ปลดธงพักที่ค้างอยู่ก่อน{what}")
+
+    UNSTICK_AFTER = 45.0   # ธงพักค้างนานเท่านี้ (วิ) ทั้งที่อยู่ในเกมแล้ว = ปลดให้เอง
+
+    def _unstick_pause_loop(self):
+        """ปลดล็อกธง 'พักชั่วคราว' ที่ค้าง — กันอาการ 'เดิน/บัพ/กดรัว ไม่ทำงาน' แบบเงียบๆ
+
+        เจอจริง 2026-07-28: ล็อกอินกลับไม่สำเร็จ ระบบตั้งใจคงธง relog_active/walk_paused
+        ไว้ให้ระบบอื่นพักรอกู้รอบหน้า แต่ถ้าตัวละครกลับเข้าเกมได้ทางอื่น (ผู้ใช้พาเข้าเอง)
+        ธงไม่มีใครเคลียร์ ทุกฟังก์ชันเลยพักค้างถาวรทั้งที่ปุ่มยังขึ้นว่า 'กำลังทำงาน'
+
+        ปลดเฉพาะเมื่อ: ไม่มีเธรดออก-เข้าเกมทำงานจริง + ไม่ได้เฝ้าจุดยืน + อยู่ในเกมแล้ว
+        + ค้างมานานพอ (กันปลดทับงานที่กำลังทำอยู่จริง)"""
+        stuck_since = None
+        while True:
+            time.sleep(5.0)
+            try:
+                paused = self.relog_active.is_set() or self.walk_paused.is_set()
+                if (not paused or self._relog_busy.is_set()
+                        or self.anchor_running.is_set() or self.macro_playing.is_set()):
+                    stuck_since = None
+                    continue
+                if stuck_since is None:
+                    stuck_since = time.time()
+                    continue
+                if time.time() - stuck_since < self.UNSTICK_AFTER:
+                    continue
+                if not self._in_game_now():
+                    continue   # ยังอยู่นอกเกมจริงๆ — ธงยังต้องค้างไว้ ห้ามให้ไปกดปุ่มใส่เมนู
+                self.relog_active.clear()
+                self.walk_paused.clear()
+                stuck_since = None
+                self._push_mini_log("🔧 ปลดธงพักที่ค้างอยู่ — เดิน/บัพ/กดรัว กลับมาทำงานแล้ว")
+            except Exception:
+                stuck_since = None
 
     @staticmethod
     def keys_to_vec(keys):
@@ -4823,6 +4873,7 @@ class EasyMacroApp(ctk.CTk):
                     text="💡 ยังไม่จูนเล็ง — ใช้ค่าประมาณไปก่อน กด 🔧 จูนเล็งอัตโนมัติ จะแม่นขึ้นมาก",
                     text_color=ORANGE)
             self._pet_tracker = PetTracker()   # เริ่มจับตาสัตว์เลี้ยงใหม่ทุกรอบฟาร์ม
+            self._unstick_if_idle("เริ่มบอท")
             self.aim_running.set()
             threading.Thread(target=self._farm_loop, args=(cfg,), daemon=True).start()
         self._update_aim_ui()
@@ -6891,6 +6942,7 @@ class EasyMacroApp(ctk.CTk):
                     # ถึงเวลาลองกู้เกมใหม่ — ปลดธงพักให้ระบบตรวจกลับมาทำงาน
                     wst["retry_at"] = 0
                     self.relog_active.clear()
+                    self._relog_busy.clear()
                     self.walk_paused.clear()
                 if now < wst.get("retry_at", 0):
                     # กำลังรอลองกู้เกมใหม่ — ระบบอื่นพักอยู่ (relog_active ค้างไว้)
@@ -6980,6 +7032,7 @@ class EasyMacroApp(ctk.CTk):
             st("⚠️ ไม่รู้ path ไฟล์เกม — เปิดเกมแล้วกด 🔍 ดึงจากเกมที่เปิดอยู่ ก่อน", RED)
             return False
         self.relog_active.set()   # บอกบัพ/ฮีล/เดิน: พักก่อน ห้ามกดปุ่มระหว่างออก-เข้าเกม
+        self._relog_busy.set()
         self.walk_paused.set()
         try:
             # 1) ปิดเกมทันที — ต้องเร็ว ก่อนเซิฟบันทึกว่าตาย
@@ -7035,6 +7088,7 @@ class EasyMacroApp(ctk.CTk):
             return False
         finally:
             self.relog_active.clear()
+            self._relog_busy.clear()
             self.walk_paused.clear()   # ขอพักไว้ตอนเริ่ม — คืนให้เดินออโต้ทำงานต่อ
 
     # -------- ล็อกอินกลับอัตโนมัติ: ออกจากระบบแบบไม่ปิดเกม + เปิดเกมใหม่เมื่อหลุด --------
@@ -7328,6 +7382,7 @@ class EasyMacroApp(ctk.CTk):
                 return False
             st("🔧 ล็อกอินกลับไม่สำเร็จ — ค้างหน้าเมนู กำลังพากลับเข้าเกม", ORANGE)
             self.relog_active.set()
+            self._relog_busy.set()
             self.walk_paused.set()
             try:
                 if menu == "char" and not self._login_goto_server_screen(rev, st):
@@ -7336,6 +7391,7 @@ class EasyMacroApp(ctk.CTk):
                     return False
             finally:
                 self.relog_active.clear()
+                self._relog_busy.clear()
                 self.walk_paused.clear()
             wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
             if wins:
@@ -7353,6 +7409,7 @@ class EasyMacroApp(ctk.CTk):
         หาปุ่มจากภาพจอเองทุกขั้น  คืน True เมื่อกลับเข้าเกมสำเร็จ"""
         title = self.bg_title.get().strip() or "SpiritVale"
         self.relog_active.set()   # บอกบัพ/ฮีล/กดรัว/เดิน/ฟาร์ม: พักก่อน ห้ามกดปุ่มใส่หน้าเมนู
+        self._relog_busy.set()
         self.walk_paused.set()
         try:
             wins = find_game_windows(title)
@@ -7440,6 +7497,7 @@ class EasyMacroApp(ctk.CTk):
             return True
         finally:
             self.relog_active.clear()
+            self._relog_busy.clear()
             self.walk_paused.clear()
 
     def _game_open_do(self, cfg, rev, st):
@@ -7447,6 +7505,7 @@ class EasyMacroApp(ctk.CTk):
         (ระบบเปิดเกมอัตโนมัติแนวโปรเจกต์ fARMER)  คืน True เมื่อกลับเข้าเกมสำเร็จ"""
         title = self.bg_title.get().strip() or "SpiritVale"
         self.relog_active.set()
+        self._relog_busy.set()
         self.walk_paused.set()
         try:
             st("🚀 หน้าต่างเกมหาย — สั่งเปิดเกมใหม่ผ่าน Steam...", ORANGE)
@@ -7475,6 +7534,7 @@ class EasyMacroApp(ctk.CTk):
             return True
         finally:
             self.relog_active.clear()
+            self._relog_busy.clear()
             self.walk_paused.clear()
 
     def _login_menu_recover(self, cfg, rev, st, at_char_screen):
@@ -7482,6 +7542,7 @@ class EasyMacroApp(ctk.CTk):
 
         กรณีนี้ไม่ได้ตาย จึงเข้าเกมจากหน้าที่ค้างอยู่ได้เลย (ไม่ต้องถอยไปตัดการเชื่อมต่อ)"""
         self.relog_active.set()
+        self._relog_busy.set()
         self.walk_paused.set()
         try:
             wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
@@ -7494,6 +7555,7 @@ class EasyMacroApp(ctk.CTk):
             return self._login_server_screen_to_game(rev, st)
         finally:
             self.relog_active.clear()
+            self._relog_busy.clear()
             self.walk_paused.clear()
 
     def _watch_disconnect(self, cfg, wst):
@@ -7548,6 +7610,7 @@ class EasyMacroApp(ctk.CTk):
             return False
         wst["retry_at"] = time.time() + self.RETRY_WAIT
         self.relog_active.set()   # ยังไม่ได้อยู่ในเกม — ระบบอื่นห้ามกดปุ่ม
+        self._relog_busy.set()
         self._set_revive_status(
             f"⏳ {why} (ครั้งที่ {wst['fail']}/{self.RETRY_MAX}) — "
             f"รอ {int(self.RETRY_WAIT)} วิ แล้วลองใหม่", ORANGE)
@@ -7602,6 +7665,7 @@ class EasyMacroApp(ctk.CTk):
                     st("⚠️ ต้องอยู่ในเกม หรือเปิดหน้าเลือกตัวละครไว้ ถึงจะสแกนได้", RED)
                     return
                 self.relog_active.set()
+                self._relog_busy.set()
                 self.walk_paused.set()
                 went_out = True
                 wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
@@ -7656,6 +7720,7 @@ class EasyMacroApp(ctk.CTk):
                     pass
             if went_out:
                 self.relog_active.clear()
+                self._relog_busy.clear()
                 self.walk_paused.clear()
             self._login_busy.clear()
 
@@ -7774,6 +7839,7 @@ class EasyMacroApp(ctk.CTk):
                 elif self._in_game_now():
                     # อยู่ในเกม — ออกจากระบบไปหน้าเลือกเซิฟก่อน
                     self.relog_active.set()
+                    self._relog_busy.set()
                     self.walk_paused.set()
                     went_out = True
                     wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
@@ -7841,6 +7907,7 @@ class EasyMacroApp(ctk.CTk):
                     pass
             if went_out:
                 self.relog_active.clear()
+                self._relog_busy.clear()
                 self.walk_paused.clear()
             self._login_busy.clear()
 
@@ -7925,6 +7992,7 @@ class EasyMacroApp(ctk.CTk):
                 # คงธง relog_active ไว้ให้ระบบอื่นพัก (กันกดปุ่มใส่หน้าเมนู) แล้วให้ลูป
                 # เฝ้าตายเป็นคนลองกู้ใหม่เอง (_watch_disconnect → _retry_later)
                 self.relog_active.set()
+                self._relog_busy.clear()   # ไม่มีเธรดทำงานจริงแล้ว — ให้ตัวปลดล็อกดูแลต่อ
                 self.walk_paused.set()
                 st("⏳ ล็อกอินกลับไม่สำเร็จรอบนี้ — พักระบบไว้ก่อน เดี๋ยวลองกู้ใหม่ให้เอง",
                    ORANGE)
@@ -8008,6 +8076,7 @@ class EasyMacroApp(ctk.CTk):
         # 3) เดินกลับจุดฟาร์ม: ไล่ให้ตัวเราเข้าใกล้ home
         # ขอให้เดินออโต้/เฝ้าจุดยืนพักก่อน (ใช้ธงเดียวกัน) กันแย่งปุ่ม WASD
         self.walk_paused.set()
+        self._relog_busy.set()
         st("🏃 เกิดใหม่แล้ว — กำลังเดินกลับจุดฟาร์ม", GREEN)
         held = []
 
@@ -8068,6 +8137,7 @@ class EasyMacroApp(ctk.CTk):
         finally:
             stop_walk()
             self.walk_paused.clear()
+            self._relog_busy.clear()
 
     # ---- แท็บ 8: ฮีลเลือดอัตโนมัติ ----
     def _build_heal_tab(self, tab):
@@ -8880,6 +8950,7 @@ class EasyMacroApp(ctk.CTk):
                 bg_hwnd = self._bg_target()
                 if not bg_hwnd:
                     return
+            self._unstick_if_idle("เริ่มคลิกรัว")
             self.clicker_running.set()
             threading.Thread(target=self._clicker_loop,
                              args=(interval, button, fixed, bg_hwnd), daemon=True).start()
@@ -8944,6 +9015,7 @@ class EasyMacroApp(ctk.CTk):
                 bg_hwnd = self._bg_target()
                 if not bg_hwnd:
                     return
+            self._unstick_if_idle("เริ่มกดปุ่มรัว")
             self.spammer_running.set()
             threading.Thread(target=self._spammer_loop,
                              args=(keys, interval, bg_hwnd), daemon=True).start()
