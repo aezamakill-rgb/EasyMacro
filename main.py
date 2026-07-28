@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.27.0"
+APP_VERSION = "1.28.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -333,7 +333,7 @@ HOTKEY_ACTIONS = [
     ("buff", "⏰ กดบัพ"),
     ("walk", "🚶 เดินออโต้"),
     ("anchor", "📍 เฝ้าจุดยืน"),
-    ("aim", "🌾 ฟาร์มมอน"),
+    ("aim", "🤖 บอท"),
     ("point", "🎯 เล็งมอน"),
     ("revive", "☠️ ตายเกิดใหม่"),
     ("heal", "💚 ฮีลเลือด"),
@@ -348,7 +348,7 @@ DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
                  ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน"),
-                 ("aim", "ฟาร์ม"), ("point", "เล็ง"), ("revive", "เกิดใหม่"),
+                 ("aim", "บอท"), ("point", "เล็ง"), ("revive", "เกิดใหม่"),
                  ("heal", "ฮีล")]
 
 MONSTER_FILE_PREFIX = "monster_"   # ชื่อไฟล์ภาพมอนที่บันทึกไว้ข้างๆ โปรแกรม
@@ -375,6 +375,41 @@ WALK_PATTERNS = {
     # สุ่มเดิน: ไม่มีเส้นทางตายตัว — สุ่มทิศใหม่ทุกรอบใน _random_walk_cycle
     # แต่ทุกรอบเดินย้อนเส้นทางเดิมกลับมาจุดตั้งต้นก่อนเริ่มรอบใหม่เสมอ
     "🎲 สุ่มเดิน": None,
+    # เดินเป็นรูปตัวอักษร A-Z: เลือกตัวอักษรได้ในช่อง "ตัวอักษร" (ดู LETTER_WALKS)
+    "🔤 ตัวอักษร A-Z": "letter",
+}
+
+# เส้นทางเดินรูปตัวอักษร A-Z — แต่ละช่วงคือปุ่มที่กดค้างพร้อมกัน 1 ก้าว
+# ลากเป็นเส้นต่อเนื่องเหมือนเขียนตัวอักษร (ยกปากกาไม่ได้ ตัวที่ต้องยกจะเดินย้อนกลับแทน)
+_U, _D, _L, _R = ("w",), ("s",), ("a",), ("d",)
+_UR, _UL, _DR, _DL = ("w", "d"), ("w", "a"), ("s", "d"), ("s", "a")
+LETTER_WALKS = {
+    "A": [_UR, _UR, _DR, _DR, _UL, _L, _R, _DR],
+    "B": [_U, _U, _DR, _D, _L, _DR, _D, _L],
+    "C": [_UR, _U, _UL, _L, _DL, _D, _DR, _R],
+    "D": [_U, _U, _DR, _D, _D, _L, _L],
+    "E": [_U, _U, _R, _R, _L, _L, _D, _R, _L, _D, _R, _R],
+    "F": [_U, _U, _R, _R, _L, _L, _D, _R, _L, _U],
+    "G": [_UR, _U, _UL, _L, _DL, _D, _DR, _R, _U, _L],
+    "H": [_U, _U, _D, _R, _R, _U, _D, _D],
+    "I": [_R, _R, _L, _U, _U, _L, _R, _R],
+    "J": [_R, _R, _L, _D, _D, _DL, _L, _UL],
+    "K": [_U, _U, _DR, _DR, _UR, _UR],
+    "L": [_U, _U, _D, _D, _R, _R],
+    "M": [_U, _U, _DR, _UR, _D, _D],
+    "N": [_U, _U, _DR, _DR, _U, _U],
+    "O": [_U, _UR, _R, _DR, _D, _DL, _L, _UL],
+    "P": [_U, _U, _R, _DR, _DL, _L, _D, _D],
+    "Q": [_U, _UR, _R, _DR, _D, _DL, _L, _UL, _R, _DR],
+    "R": [_U, _U, _R, _DR, _DL, _L, _DR, _DR],
+    "S": [_R, _R, _UL, _UL, _UR, _UR, _L, _L],
+    "T": [_R, _R, _L, _U, _U, _D, _D],
+    "U": [_U, _U, _D, _D, _R, _R, _U, _U],
+    "V": [_U, _U, _DR, _DR, _UR, _UR],
+    "W": [_U, _U, _DR, _UR, _DR, _UR],
+    "X": [_UR, _UR, _DL, _DL, _R, _R, _UL, _UL],
+    "Y": [_UR, _UR, _DL, _UL, _UL],
+    "Z": [_R, _R, _DL, _DL, _R, _R],
 }
 
 
@@ -1221,6 +1256,96 @@ class PortalTracker:
         self._tracks = [t for t in self._tracks if now - t["last"] <= self.ttl]
         return [(t["pos"][0], t["pos"][1], t["area"])
                 for t in self._tracks if t["n"] >= self.need]
+
+
+def find_blocked_mask(minimap_bgr, ratio=0.5, min_area=None):
+    """หาพื้นที่ 'เดินไม่ได้' บนแผนที่ย่อ (หิน/หน้าผา/ขอบแมพ) -> mask 0/255
+
+    วิธี: พื้นที่เดินได้ของแต่ละแมพเป็นสีอุ่น (แดงมากกว่าน้ำเงินชัดเจน — ดิน/หญ้า/ทราย)
+    ส่วนหินและหน้าผาเป็นสีเทาจืด — เทียบ 'ความอุ่น' กับสีพื้นเด่นของแมพนั้นๆ เอง
+    จึงใช้ได้ทุกแมพโดยไม่ต้องตั้งค่าสีไว้ล่วงหน้า (วัดจริง 2026-07-28: จับหินก้อนกลาง
+    และหน้าผาริมแมพได้ตรง ไม่จับจุดมอน/ผู้เล่นที่มีสีจัด)"""
+    import cv2
+    import numpy as np
+    if min_area is None:
+        min_area = scale_area(150)
+    b = minimap_bgr[:, :, 0].astype(int)
+    g = minimap_bgr[:, :, 1].astype(int)
+    r = minimap_bgr[:, :, 2].astype(int)
+    med = np.median(minimap_bgr.reshape(-1, 3), axis=0)
+    warm_ref = float(med[2]) - float(med[0])
+    if warm_ref < 12:
+        return None   # แมพสีจืดทั้งแผ่น (หิมะ/ถ้ำ) — แยกพื้น/กำแพงด้วยวิธีนี้ไม่ได้
+    mx = np.maximum(np.maximum(b, g), r)
+    mn = np.minimum(np.minimum(b, g), r)
+    ent = (((r > 150) & (r - g > 55))          # จุดมอนสีแดง
+           | ((mn > 150) & (mx - mn < 55))     # ธง/ผู้เล่นสีขาว
+           | ((b > 120) & (b - r > 50)))       # จุดวาร์ปสีฟ้า
+    block = ((r - b) < warm_ref * ratio) & (~ent)
+    m = block.astype(np.uint8) * 255
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    # เก็บเฉพาะก้อนใหญ่ (หิน/หน้าผาจริง) ทิ้งเศษเล็กๆ ที่เป็นเงา/ลายพื้น
+    num, lab, stats, _c = cv2.connectedComponentsWithStats(m, connectivity=8)
+    out = np.zeros_like(m)
+    for i in range(1, num):
+        if int(stats[i, cv2.CC_STAT_AREA]) >= min_area:
+            out[lab == i] = 255
+    return out
+
+
+def path_blocked(mask, pc, dx, dy, dist, half=None):
+    """เดินจากจุด pc ไปทิศ (dx,dy) เป็นระยะ dist แล้วจะชนสิ่งกีดขวางไหม
+
+    เดินตรวจทีละก้าวตามแนว + กันชนซ้าย/ขวา (ตัวละครมีความกว้าง) คืนสัดส่วนที่ติด"""
+    import numpy as np
+    if mask is None:
+        return 0.0
+    if half is None:
+        half = max(2, int(scale_len(5)))
+    n = (dx * dx + dy * dy) ** 0.5
+    if n < 1e-6:
+        return 0.0
+    ux, uy = dx / n, dy / n
+    px, py = -uy, ux   # แนวตั้งฉาก (กันชนข้าง)
+    h, w = mask.shape[:2]
+    hit = tot = 0
+    steps = max(3, int(dist / 3))
+    for i in range(1, steps + 1):
+        cx = pc[0] + ux * dist * i / steps
+        cy = pc[1] + uy * dist * i / steps
+        for s in (-half, 0, half):
+            x, y = int(cx + px * s), int(cy + py * s)
+            if 0 <= x < w and 0 <= y < h:
+                tot += 1
+                if mask[y, x]:
+                    hit += 1
+    return hit / max(1, tot)
+
+
+def steer_around_blocked(dirs, mask, pc, reach, thresh=0.28):
+    """ทิศที่จะเดินติดหิน/หน้าผาไหม — ติดก็เบี่ยงไปทิศข้างเคียงที่โล่งกว่า
+
+    เลี่ยงตั้งแต่ก่อนชน ดีกว่ารอให้ชนแล้วค่อยสะบัดออก (ระบบเดิมทำแบบหลัง)"""
+    if mask is None or not dirs:
+        return dirs
+    vx = sum(DIR_VEC[d][0] for d in dirs)
+    vy = sum(DIR_VEC[d][1] for d in dirs)
+    if path_blocked(mask, pc, vx, vy, reach) < thresh:
+        return dirs
+    import math as _mm
+    base = _mm.atan2(vy, vx)
+    best, best_score = None, None
+    for deg in (35, -35, 70, -70, 105, -105, 140, -140):
+        a = base + _mm.radians(deg)
+        nx, ny = _mm.cos(a), _mm.sin(a)
+        sc = path_blocked(mask, pc, nx, ny, reach) + abs(deg) / 1000.0
+        if best_score is None or sc < best_score:
+            best, best_score = (nx, ny), sc
+    if best is None or best_score is None or best_score >= thresh + 0.25:
+        return dirs   # โล่งกว่าไม่มีเลย — เดินทิศเดิมไปก่อน (ระบบสะบัดกำแพงจะจัดการต่อ)
+    # ขยายเป็นระยะจริงก่อนแปลงเป็นทิศ (farm_direction คิดจากพิกเซล ไม่ใช่เวกเตอร์หน่วย)
+    out = farm_direction(best[0] * reach, best[1] * reach, 3.0)
+    return out or dirs
 
 
 def find_blue_dots(minimap_bgr, min_area=2, max_area=None, center_ignore=0):
@@ -2779,7 +2904,7 @@ class EasyMacroApp(ctk.CTk):
         tab_buff = self.tabs.add("⏰ บัพ")
         tab_macro = self.tabs.add("🎬 มาโคร")
         tab_walk = self.tabs.add("🚶 เดิน+จุดยืน")   # เดินออโต้กับเฝ้าจุดยืนทำงานคู่กัน — รวมแท็บเดียว
-        tab_aim = self.tabs.add("🌾 ฟาร์ม")
+        tab_aim = self.tabs.add("🤖 บอท")
         tab_point = self.tabs.add("🎯 เล็งมอน")
         tab_revive = self.tabs.add("☠️ เกิดใหม่")
         tab_heal = self.tabs.add("💚 ฮีล")
@@ -3212,6 +3337,14 @@ class EasyMacroApp(ctk.CTk):
         self.walk_pattern = ctk.CTkSegmentedButton(row1, values=list(WALK_PATTERNS))
         self.walk_pattern.set("⭕ วงกลม")
         self.walk_pattern.pack(side="left")
+        ctk.CTkLabel(row1, text="ตัวอักษร", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(12, 4))
+        self.walk_letters = ctk.CTkEntry(row1, width=96, justify="center",
+                                         placeholder_text="เช่น AZ")
+        self.walk_letters.insert(0, "A")
+        self.walk_letters.pack(side="left")
+        ctk.CTkLabel(row1, text="(ใช้กับรูปแบบ 🔤 — พิมพ์ได้หลายตัว เดินไล่ทีละตัว)",
+                     text_color="#888888").pack(side="left", padx=6)
 
         row2 = ctk.CTkFrame(box)
         row2.pack(fill="x", pady=6)
@@ -3261,6 +3394,16 @@ class EasyMacroApp(ctk.CTk):
             except ValueError:
                 pause = 0.0
             seq = WALK_PATTERNS.get(self.walk_pattern.get(), WALK_PATTERNS["⭕ วงกลม"])
+            if seq == "letter":
+                # เดินเป็นรูปตัวอักษรที่เลือก (หลายตัวก็เดินไล่ทีละตัว)
+                txt = (self.walk_letters.get() or "A").upper()
+                seq = []
+                for ch in txt:
+                    seq += LETTER_WALKS.get(ch, [])
+                if not seq:
+                    self.walk_letters.delete(0, tk.END)
+                    self.walk_letters.insert(0, "A")
+                    seq = LETTER_WALKS["A"]
             self.walk_running.set()
             threading.Thread(target=self._walk_loop, args=(seq, step, pause), daemon=True).start()
         self._update_walk_ui()
@@ -3790,7 +3933,7 @@ class EasyMacroApp(ctk.CTk):
         self.aim_status.pack(anchor="w", padx=12, pady=(6, 0))
 
         self.aim_btn = ctk.CTkButton(
-            box, text="▶  เริ่มฟาร์มมอน", height=52,
+            box, text="▶  เริ่มบอท", height=52,
             font=ctk.CTkFont(size=17, weight="bold"),
             fg_color=GREEN, hover_color="#268c60",
             command=self.toggle_aim)
@@ -5144,6 +5287,8 @@ class EasyMacroApp(ctk.CTk):
         roam_dir = None    # ทิศลาดตระเวนหามอนปัจจุบัน (up/down/left/right)
         roam_until = 0.0   # เดินทิศนี้ถึงเมื่อไหร่ค่อยสุ่มทิศใหม่
         cam_dir = [1]      # ทิศหมุนกล้องล่าสุด (สลับซ้าย/ขวาทุกรอบสำรวจ)
+        blocked = None       # แผนที่พื้นที่เดินไม่ได้ (หิน/หน้าผา) อัปเดตทุก ~1 วิ
+        blocked_next = 0.0
         roam_gray = None   # ภาพแผนที่ไว้จับติดกำแพงระหว่างลาดตระเวน
         roam_pc = None     # ตำแหน่งวงผู้เล่นคู่กับ roam_gray
         roam_t = 0.0
@@ -5223,6 +5368,14 @@ class EasyMacroApp(ctk.CTk):
             while self.aim_running.is_set():
                 frame = grab_bgr(region)
                 now = time.time()
+                # อ่าน 'พื้นที่เดินไม่ได้' จากแผนที่ทุก ~1 วิ (หิน/หน้าผา/ขอบแมพ)
+                # ใช้เลี่ยงตั้งแต่ก่อนชน แทนที่จะรอชนแล้วค่อยสะบัดออก
+                if now >= blocked_next:
+                    blocked_next = now + 1.0
+                    try:
+                        blocked = find_blocked_mask(frame)
+                    except Exception:
+                        blocked = None
                 adv = tuner.tick(now)   # ประเมิน+ปรับพารามิเตอร์เองทุก 30 วิ (จาก log จริง)
                 if adv and adv != "ปกติ":
                     self._set_aim_status("🤖 ปรับเอง: " + adv, GRAY)
@@ -5447,6 +5600,7 @@ class EasyMacroApp(ctk.CTk):
                         # ขายาวหน่อย — เปลี่ยนทิศถี่ๆ จะเดินวนใกล้ที่เดิม หามอนไม่เจอสักที
                         roam_until = now + random.uniform(3.5, 5.5)
                     dirs = steer_around_portals({roam_dir}, portals, cfg["avoid"])
+                    dirs = steer_around_blocked(dirs, blocked, pc, cfg["reach"])
                     if cfg["cal"]:
                         want = walk_keys_from_cal(cfg["cal"], dirs)
                     else:
@@ -5526,6 +5680,8 @@ class EasyMacroApp(ctk.CTk):
                         want = dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
                 else:   # "walk"
                     dirs, tgt, dist = data
+                    # เลี่ยงหิน/หน้าผาก่อนชน (ประเมินจากแผนที่ย่อ)
+                    dirs = steer_around_blocked(dirs, blocked, pc, cfg["reach"])
                     note = f"🚶 เดินเข้าหามอน ห่าง {dist:.0f}px" + \
                            (f" (เลี่ยง {len(portals)} วาร์ป)" if portals else "")
                     # จับติดกำแพง: เดินมา ~0.7 วิแล้วแผนที่แทบไม่ขยับ = ติดสิ่งกีดขวาง
@@ -5612,9 +5768,9 @@ class EasyMacroApp(ctk.CTk):
         hk = self._hk("aim")
         suffix = f"  ({hk})" if hk and hk != "ยังไม่ตั้ง" else ""
         if self.aim_running.is_set():
-            self.aim_btn.configure(text=f"⏹  หยุดฟาร์ม{suffix}", fg_color=RED, hover_color="#c04545")
+            self.aim_btn.configure(text=f"⏹  หยุดบอท{suffix}", fg_color=RED, hover_color="#c04545")
         else:
-            self.aim_btn.configure(text=f"▶  เริ่มฟาร์มมอน{suffix}", fg_color=GREEN, hover_color="#268c60")
+            self.aim_btn.configure(text=f"▶  เริ่มบอท{suffix}", fg_color=GREEN, hover_color="#268c60")
         self._refresh_status()
 
     # ---- แท็บ: เล็งมอน (เม้าส์ชี้มอนอย่างเดียว — เราเป็นคนกดสกิลเอง) ----
@@ -8260,7 +8416,7 @@ class EasyMacroApp(ctk.CTk):
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
-                  "anchor": "จุดยืน", "aim": "ฟาร์มมอน", "point": "เล็งมอน",
+                  "anchor": "จุดยืน", "aim": "บอท", "point": "เล็งมอน",
                   "revive": "ตายเกิดใหม่", "heal": "ฮีลเลือด", "grabmon": "เก็บรูปมอน",
                   "combo": "ปุ่มรวม"}
         # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
@@ -9242,6 +9398,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.buff_full_n, "buff_full_n"),
                                (self.macro_loops, "macro_loops"),
                                (self.walk_step, "walk_step"),
+                               (self.walk_letters, "walk_letters"),
                                (self.walk_pause, "walk_pause"),
                                (self.anchor_interval, "anchor_interval"),
                                (self.anchor_tol, "anchor_tol"),
@@ -9408,6 +9565,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "macro_loops": self.macro_loops.get(),
             "record_moves": bool(self.record_moves.get()),
             "walk_pattern": self.walk_pattern.get(),
+            "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
             "walk_pause": self.walk_pause.get(),
             "anchor_region": self.anchor_region,
