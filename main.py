@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.34.0"
+APP_VERSION = "1.35.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -5849,6 +5849,29 @@ class EasyMacroApp(ctk.CTk):
                     pass
             held.clear()
 
+        _DIR_VEC = {"up": (0.0, -1.0), "down": (0.0, 1.0),
+                    "left": (-1.0, 0.0), "right": (1.0, 0.0)}
+
+        def want_keys(dirs, dx=None, dy=None):
+            """ทิศที่จะไป -> ปุ่ม WASD ที่ต้องกด และตั้งเวกเตอร์สติ๊กไว้ให้โหมดจอย
+
+            โหมดจอยต้องได้ทิศเป็นเวกเตอร์จริง (เดินได้ทุกองศา) ไม่ใช่ 8 ทิศของ WASD —
+            ก่อนหน้านี้มีแค่ตอนเดินเข้าหามอนที่ตั้งเวกเตอร์ให้ ส่วนลาดตระเวน/กลับจุดยืน/
+            หนีบอส ยังคำนวณแบบ WASD ล้วน ซึ่งในโหมดจอยไม่มีค่าจูน WASD ให้ใช้ =
+            เดินผิดทิศ (audit เจอ 2026-07-29)"""
+            if pad_on:
+                if dx is None or dy is None:
+                    vx = vy = 0.0
+                    for d in dirs:
+                        v = _DIR_VEC.get(d)
+                        if v:
+                            vx, vy = vx + v[0], vy + v[1]
+                    dx, dy = vx, vy
+                pad_vec[0] = map_to_pad_vec(dx, dy)
+            if cfg["cal"]:
+                return walk_keys_from_cal(cfg["cal"], dirs)
+            return dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
+
         def hold_keys(want):
             if pad_on:
                 v = pad_vec[0] or keys_to_vec(want)
@@ -5957,8 +5980,29 @@ class EasyMacroApp(ctk.CTk):
                 # ค่าจูนเก่าเสื่อมสภาพ (สองแกนลู่เข้าหากัน) — ทิ้งแล้วจูนใหม่เลย
                 cfg["cal"] = None
                 self._aim_cal = None
+            # โหมดจอย: ต้องจูน "ทิศสติ๊ก" เอง ห้ามไปพึ่งค่าจูนของ WASD
+            # (เกมที่ตั้ง input เป็นจอยจะไม่รับ WASD เลย จูนแบบเดิมจึงล้มเหลวเงียบๆ แล้ว
+            #  ตกไปใช้ค่าเดา ทำให้บอทเดินผิดทิศ ติดกำแพงตลอด = ใช้งานจริงไม่ได้
+            #  — audit เจอ 2026-07-29) ทิศสติ๊กอิงมุมกล้อง เพี้ยนจาก WASD ได้ 38-71°
+            if pad_on and self._pad_cal is None and self.aim_running.is_set():
+                self._set_aim_status("🎮 จูนทิศสติ๊กก่อนเริ่ม (เดินสั้นๆ 2 ครั้ง)...", ORANGE)
+                try:
+                    pcal = self._pad.tune_walk(
+                        lambda: find_player_dot(mask_ui_icons(grab_bgr(region))))
+                except Exception:
+                    pcal = None
+                if pcal:
+                    self._pad_cal = pcal
+                    self.after(0, self._save_config)
+                    self._set_aim_status("🎮 จูนทิศสติ๊กเรียบร้อย — เดินตรงเข้าหามอนได้ทุกองศา",
+                                         GREEN)
+                else:
+                    self._set_aim_status(
+                        "⚠️ จูนทิศสติ๊กไม่สำเร็จ (ติดกำแพง/เกมไม่รับจอย?) — เดินแบบ 8 ทิศไปก่อน",
+                        ORANGE)
             # ยังไม่เคยจูนทิศเดิน/เล็ง — จูนอัตโนมัติให้เลยก่อนเริ่ม (เดินสั้นๆ 4 ครั้ง)
-            if not cfg["cal"] and self.aim_running.is_set():
+            # โหมดจอยข้ามไป: จูนแบบนี้กด WASD ซึ่งเกมโหมดจอยไม่รับ เสียเวลาเปล่า
+            if not cfg["cal"] and not pad_on and self.aim_running.is_set():
                 self._set_aim_status("🔧 จูนเล็งอัตโนมัติก่อนเริ่มฟาร์ม...", ORANGE)
                 try:
                     cal = calibrate_aim_scale(
@@ -5978,7 +6022,9 @@ class EasyMacroApp(ctk.CTk):
                 self._aim_cal = cal
                 self.after(0, self._save_config)
                 self.after(0, self._refresh_cal_label)
+            errs = 0
             while self.aim_running.is_set():
+              try:
                 frame = grab_bgr(region)
                 now = time.time()
                 # อ่าน 'พื้นที่เดินไม่ได้' จากแผนที่ทุก ~1 วิ (หิน/หน้าผา/ขอบแมพ)
@@ -6068,37 +6114,6 @@ class EasyMacroApp(ctk.CTk):
                         idle_t = roam_dir = roam_gray = roam_pc = None
                         axis_key = axis_gray = axis_pc = None
                         continue
-                # เฝ้าหลอดเลือดตัวเอง — เลือดต่ำสำคัญกว่าทุกอย่าง สลับไปกดฮีลรัวก่อน
-                # (ถ้าเปิดเฝ้าจากแท็บฮีลค้างไว้ เธรดนั้นกดให้อยู่แล้ว ไม่ต้องกดซ้ำซ้อน)
-                if cfg["heal_rows"] and not self.heal_running.is_set():
-                    pcts = self._read_heal_pcts(cfg["heal_rows"], heal_bars, heal_peaks,
-                                                heal_nf, window_origin(cfg["hwnd"]), now)
-                    hp_pct = pcts.get("hp", 100)
-                    # หนีวิกฤต: เลือดต่ำมาก + มีมอนใกล้ตัว → ถอยสวนทางกลุ่มมอนก่อน (กันโดนรุมตาย)
-                    if cfg["flee_hp"] and hp_pct < cfg["flee_hp"]:
-                        near = [d for d in dots
-                                if (d[0] - pc[0]) ** 2 + (d[1] - pc[1]) ** 2
-                                < (cfg["reach"] * 2.5) ** 2]
-                        if near:
-                            mxc = sum(d[0] for d in near) / len(near)
-                            myc = sum(d[1] for d in near) / len(near)
-                            dirs = farm_direction(pc[0] - mxc, pc[1] - myc, 3.0)  # หนีจากมอน
-                            want = (walk_keys_from_cal(cfg["cal"], dirs) if cfg["cal"]
-                                    else dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"]))
-                            hold_keys(want)
-                            for r in cfg["heal_rows"]:   # กดฮีลไปพร้อมหนี
-                                if pcts.get(r["bar"], 100) < r["pct"]:
-                                    self._press_attack_key(r["key"])
-                            self._set_aim_status(f"🏃 เลือด {hp_pct:.0f}% วิกฤต — ถอยหนีจากมอน+ฮีล", RED)
-                            self._sleep_unless_stopped(self.aim_running, 0.15)
-                            continue
-                    if any(pcts.get(r["bar"], 100) < r["pct"] for r in cfg["heal_rows"]):
-                        release()
-                        self._heal_burst(cfg, heal_bars, heal_peaks)
-                        prog_gray = None
-                        idle_t = roam_dir = roam_gray = roam_pc = None
-                        axis_key = axis_gray = axis_pc = None
-                        continue
                 gray = frame.mean(axis=2)   # ไว้เทียบวัดทิศแผนที่ระหว่างเดิน
                 scan = mask_ui_icons(frame)   # ตัดไอคอน UI บนแผนที่ กันจับเป็นมอน/วาร์ปปลอม
                 # ตัวเราบนแผนที่: บางแมพแผนที่นิ่ง/หนีบขอบ ตัวเราไม่อยู่กลางกรอบ
@@ -6116,6 +6131,39 @@ class EasyMacroApp(ctk.CTk):
                     dots = [d for d in dots
                             if all((d[0] - b[0]) ** 2 + (d[1] - b[1]) ** 2 > near_px2
                                    for b in blacklist)]
+                # (ย้ายบล็อกฮีลมาไว้ตรงนี้ 2026-07-29: เดิมอยู่ก่อนการอ่านแผนที่ แต่ใช้
+                # dots/pc ที่ยังไม่ถูกคำนวณ — พอเลือดต่ำถึงเกณฑ์หนีครั้งแรกจะ error
+                # แล้ว except ก้อนใหญ่กินทั้งลูป = บอทหยุดทำงานทั้งระบบ)
+                # เฝ้าหลอดเลือดตัวเอง — เลือดต่ำสำคัญกว่าทุกอย่าง สลับไปกดฮีลรัวก่อน
+                # (ถ้าเปิดเฝ้าจากแท็บฮีลค้างไว้ เธรดนั้นกดให้อยู่แล้ว ไม่ต้องกดซ้ำซ้อน)
+                if cfg["heal_rows"] and not self.heal_running.is_set():
+                    pcts = self._read_heal_pcts(cfg["heal_rows"], heal_bars, heal_peaks,
+                                                heal_nf, window_origin(cfg["hwnd"]), now)
+                    hp_pct = pcts.get("hp", 100)
+                    # หนีวิกฤต: เลือดต่ำมาก + มีมอนใกล้ตัว → ถอยสวนทางกลุ่มมอนก่อน (กันโดนรุมตาย)
+                    if cfg["flee_hp"] and hp_pct < cfg["flee_hp"]:
+                        near = [d for d in dots
+                                if (d[0] - pc[0]) ** 2 + (d[1] - pc[1]) ** 2
+                                < (cfg["reach"] * 2.5) ** 2]
+                        if near:
+                            mxc = sum(d[0] for d in near) / len(near)
+                            myc = sum(d[1] for d in near) / len(near)
+                            fx, fy = pc[0] - mxc, pc[1] - myc   # หนีจากมอน
+                            want = want_keys(farm_direction(fx, fy, 3.0), fx, fy)
+                            hold_keys(want)
+                            for r in cfg["heal_rows"]:   # กดฮีลไปพร้อมหนี
+                                if pcts.get(r["bar"], 100) < r["pct"]:
+                                    self._press_attack_key(r["key"])
+                            self._set_aim_status(f"🏃 เลือด {hp_pct:.0f}% วิกฤต — ถอยหนีจากมอน+ฮีล", RED)
+                            self._sleep_unless_stopped(self.aim_running, 0.15)
+                            continue
+                    if any(pcts.get(r["bar"], 100) < r["pct"] for r in cfg["heal_rows"]):
+                        release()
+                        self._heal_burst(cfg, heal_bars, heal_peaks)
+                        prog_gray = None
+                        idle_t = roam_dir = roam_gray = roam_pc = None
+                        axis_key = axis_gray = axis_pc = None
+                        continue
                 # โหมดปักหลัก: ยืนจุดเริ่ม เดินหามอนแค่รอบๆ ในรัศมี แล้วกลับจุดเดิม
                 # (ไม่ไล่มอนไกล/หลังกำแพง — แก้ปัญหาเดินติดขอบ)
                 if cfg["leash_r"]:
@@ -6126,9 +6174,7 @@ class EasyMacroApp(ctk.CTk):
                         hdist = (hdx * hdx + hdy * hdy) ** 0.5
                         if hdist > tuner.leash_r:
                             # ห่างจุดเริ่มเกินรัศมี → เดินกลับจุดเริ่มก่อน (ไม่สนใจมอน)
-                            dirs = farm_direction(hdx, hdy, 3.0)
-                            want = (walk_keys_from_cal(cfg["cal"], dirs) if cfg["cal"]
-                                    else dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"]))
+                            want = want_keys(farm_direction(hdx, hdy, 3.0), hdx, hdy)
                             hold_keys(want)
                             self._set_aim_status(
                                 f"↩️ กลับจุดยืน (ห่าง {hdist:.0f}px) — ปักหลักไม่ไล่มอนไกล", ORANGE)
@@ -6154,8 +6200,7 @@ class EasyMacroApp(ctk.CTk):
                             release()
                             dirs = {"up" if by > 0 else "down",
                                     "left" if bx > 0 else "right"}   # หนีสวนทางบอส
-                            want = (walk_keys_from_cal(cfg["cal"], dirs) if cfg["cal"]
-                                    else dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"]))
+                            want = want_keys(dirs, -bx, -by)
                             hold_keys(want)
                             self._set_aim_status("💀 เจอบอสแมพ! กำลังหนีออกห่าง", RED)
                             self._sleep_unless_stopped(self.aim_running, 0.15)
@@ -6214,10 +6259,7 @@ class EasyMacroApp(ctk.CTk):
                         roam_until = now + random.uniform(3.5, 5.5)
                     dirs = steer_around_portals({roam_dir}, portals, cfg["avoid"])
                     dirs = steer_around_blocked(dirs, blocked, pc, cfg["reach"])
-                    if cfg["cal"]:
-                        want = walk_keys_from_cal(cfg["cal"], dirs)
-                    else:
-                        want = dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
+                    want = want_keys(dirs)
                     hold_keys(want)
                     # ติดกำแพงระหว่างลาดตระเวน (แผนที่+วงผู้เล่นไม่ขยับ) — สะบัดออกเปลี่ยนทิศ
                     if roam_gray is None:
@@ -6287,10 +6329,7 @@ class EasyMacroApp(ctk.CTk):
                 if action == "flee":
                     dirs, note = data, "⚠️ ใกล้จุดวาร์ป — ถอยออกก่อน"
                     prog_gray = None
-                    if cfg["cal"]:
-                        want = walk_keys_from_cal(cfg["cal"], dirs)
-                    else:
-                        want = dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
+                    want = want_keys(dirs)
                 else:   # "walk"
                     dirs, tgt, dist = data
                     # เลี่ยงหิน/หน้าผาก่อนชน (ประเมินจากแผนที่ย่อ)
@@ -6363,6 +6402,20 @@ class EasyMacroApp(ctk.CTk):
                 # มีค่าจูนแล้วเดินก้าวถี่ (ตอบสนองไว เม้าส์ชี้ตามลื่น) ไม่งั้นตามจังหวะก้าวเดิม
                 self._sleep_unless_stopped(self.aim_running,
                                            0.12 if cfg["cal"] else cfg["step_secs"])
+                errs = 0
+              except Exception as e:
+                # พลาดรอบเดียวไม่ควรทำให้บอทหยุดทั้งระบบ (เจอมาแล้วกับระบบเฝ้าตาย)
+                # — ปล่อยปุ่ม ตั้งหลัก แล้วไปรอบใหม่ พลาดติดกันหลายรอบค่อยยอมหยุด
+                errs += 1
+                release()
+                self._set_aim_status(
+                    f"⚠️ รอบนี้พลาด ({str(e) or type(e).__name__}) — ลองใหม่ {errs}/15", ORANGE)
+                if errs >= 15:
+                    self._push_mini_log("🛑 บอทพลาดติดกัน 15 รอบ — หยุดแล้ว")
+                    self._notify("🛑 บอทเจอปัญหาซ้ำ 15 รอบติด — หยุดทำงานแล้ว มาดูหน่อย")
+                    raise
+                prog_gray = None
+                self._sleep_unless_stopped(self.aim_running, 0.4)
         except Exception as e:
             self._set_aim_status(f"⚠️ {str(e) or type(e).__name__}", RED)
         finally:
@@ -10534,6 +10587,11 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.learn_mon.select()
             if cfg.get("pad_mode"):
                 self.pad_mode.select()
+            if isinstance(cfg.get("pad_cal"), dict):
+                pc_ = cfg["pad_cal"]
+                if "ex" in pc_ and "ey" in pc_:
+                    # จูนสติ๊กครั้งเดียวใช้ได้ตลอด (ค่าอิงมุมกล้องของเกม ไม่ใช่ของจอ)
+                    self._pad_cal = {"ex": tuple(pc_["ex"]), "ey": tuple(pc_["ey"])}
             saved_pad = cfg.get("pad_spam")
             if isinstance(saved_pad, list):
                 self.pad_spam = {n for n, *_ in self.PAD_MAP if n in saved_pad}
@@ -10668,6 +10726,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "avoid_boss": bool(self.avoid_boss.get()),
             "cam_search": bool(self.cam_search.get()),
             "learn_mon": bool(self.learn_mon.get()),
+            "pad_cal": self._pad_cal,
             "pad_mode": bool(self.pad_mode.get()),
             "pad_keys": self.pad_keys.get(),
             "flee_hp_on": bool(self.flee_hp_on.get()),
