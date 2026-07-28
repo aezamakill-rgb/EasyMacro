@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.29.1"
+APP_VERSION = "1.29.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -5472,7 +5472,7 @@ class EasyMacroApp(ctk.CTk):
                 if not self.revive_running.is_set() and now >= death_next:
                     death_next = now + 1.5
                     if find_respawn_button(grab_bgr((0, 0,
-                            self.winfo_screenwidth(), self.winfo_screenheight()))):
+                            self.winfo_screenwidth(), self.winfo_screenheight())))                             and self._confirm_dead():
                         release()
                         death_times[:] = [t for t in death_times if now - t < 60]
                         death_times.append(now)
@@ -6668,7 +6668,8 @@ class EasyMacroApp(ctk.CTk):
                     self._set_revive_status(
                         f"⏳ กู้เกมไม่สำเร็จ (ครั้งที่ {wst.get('fail', 0)}) — "
                         f"รออีก {left} วิ แล้วลองใหม่", ORANGE)
-                elif find_respawn_button(grab_bgr((0, 0, sw, sh))) is not None:
+                elif find_respawn_button(grab_bgr((0, 0, sw, sh))) is not None \
+                        and self._confirm_dead():
                     death_times[:] = [t for t in death_times if now - t < 60]
                     death_times.append(now)
                     if len(death_times) >= 5:
@@ -6706,6 +6707,29 @@ class EasyMacroApp(ctk.CTk):
             self._notify(stop_msg)
         self.revive_running.clear()
         self.after(0, self._update_revive_ui)
+
+    def _confirm_dead(self):
+        """ยืนยันว่า 'ตายจริง' ก่อนสั่งเกิดใหม่/ล็อกอินกลับ
+
+        เห็นปุ่มเกิดใหม่อย่างเดียวเชื่อไม่ได้ — เอฟเฟกต์สกิลสีฟ้าสว่างกลางจอ (สาย
+        Wizard: Ice/Chain Lightning) เข้าเกณฑ์เดียวกันได้ ทำให้บอทเข้าใจว่าตายทั้งที่
+        ยังเล่นอยู่ แล้วออกจากระบบทิ้งกลางคัน (ผู้ใช้เจอจริง 2026-07-28)
+        จึงยืนยัน 2 ชั้น: (1) เลือดหมดจริง หรือ (2) เห็นปุ่มค้างอยู่จริงอีก 0.6 วิ
+        (เอฟเฟกต์สกิลแวบเดียวก็หาย ปุ่มจริงค้างจนกว่าจะกด)"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        try:
+            wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+            origin = window_origin(wins[0][0]) if wins else (0, 0)
+            bar = find_hp_bar(origin)
+            if bar is not None and hp_green_width(grab_bgr(bar)) <= 0:
+                return True   # เลือดหมด = ตายจริงแน่นอน
+        except Exception:
+            pass
+        time.sleep(0.6)
+        try:
+            return find_respawn_button(grab_bgr((0, 0, sw, sh))) is not None
+        except Exception:
+            return False
 
     def _relog_do(self, cfg, rev, st):
         """ใช้บั๊กเกิดจุดเดิม: ตายแล้วไม่กดเกิดใหม่ — ปิดเกมทันที เปิดใหม่ เล่นมาโครล็อกอิน
