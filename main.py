@@ -54,6 +54,7 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
 import ctypes
 import ctypes.wintypes
 import json
+import glob
 import os
 import random
 import subprocess
@@ -110,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.29.2"
+APP_VERSION = "1.30.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -789,6 +790,7 @@ def find_monsters(frame_bgr, templates, threshold):
 
 
 AUTO_MON_DIR = os.path.join(APP_DIR, "auto_monsters")   # รูปมอนที่บอทเรียนเองระหว่างฟาร์ม
+STUCK_SHOT_DIR = os.path.join(APP_DIR, "stuck_shots")   # ภาพจอตอนบอทหาปุ่มไม่เจอ
 
 
 class PadController:
@@ -1411,6 +1413,219 @@ def find_respawn_button(screen_bgr, min_area=None):
 # cue ฝังในโค้ดเป็น base64 PNG — ปล่อยอัพเดทเป็นไฟล์ .exe เดียวได้ ไม่ต้องแนบโฟลเดอร์รูป
 
 LOGIN_TPL_B64 = {
+    "logout_en": (
+        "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"),
+    "back_en": (
+        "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"
+        "UNgPn1wAAAAASUVORK5CYII="),
+    "play_en": (
+        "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"
+        "QmbR/wFc3ybe0yvhJQAAAABJRU5ErkJggg=="),
+    "connect_en": (
+        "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"),
+    "sea_en": (
+        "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"
+        "Hj0rAAAAAElFTkSuQmCC"),
     "quit": (
         "iVBORw0KGgoAAAANSUhEUgAAAaQAAAAlCAIAAACCtQqrAAAlZ0lEQVR42u1dd3yURfp/tpfsbra3bLanbDY9IY0QE9oBIRQFFBH7"
         "T0XEdmJX7J6KeraznHfnKShylqNJKKGGEEIgjfS+STa9bO+b3x+TLJslcIjcnYf7/eSPfd+dmcw77zPfedrMYpJS5kEQQQQRxDUB"
@@ -1858,6 +2073,21 @@ def find_cue(frame_bgr, tpl_bgr, threshold=0.75, multi_scale=True):
         return None
     _cue_scale_cache[key] = best[3]
     return (best[1], best[2], float(best[0]))
+
+
+def find_cue_any(frame_bgr, name, threshold=0.75):
+    """หา cue โดยลองทั้งภาษาไทยและอังกฤษ — เกมสลับภาษาได้ ปุ่มเดียวกันคนละหน้าตา
+
+    เจอจริง 2026-07-28: ผู้ใช้เปลี่ยนภาษาเกมเป็นอังกฤษ ปุ่ม "ออกจากระบบ" กลายเป็น
+    "Log Out" บอทหาไม่เจอเลยค้างตอนตาย — เก็บภาพไว้ทั้งสองภาษาแล้วลองทีละอัน"""
+    best = None
+    for key in (name, name + "_en"):
+        if key not in LOGIN_TPL_B64:
+            continue
+        hit = find_cue(frame_bgr, login_tpl(key), threshold)
+        if hit and (best is None or hit[2] > best[2]):
+            best = hit
+    return best
 
 
 def char_row_box(i, sw, sh):
@@ -6819,7 +7049,7 @@ class EasyMacroApp(ctk.CTk):
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         deadline = time.time() + timeout
         while rev.is_set() and time.time() < deadline:
-            hit = find_cue(grab_bgr((0, 0, sw, sh)), login_tpl(name), threshold)
+            hit = find_cue_any(grab_bgr((0, 0, sw, sh)), name, threshold)
             if hit:
                 return hit[0], hit[1]
             time.sleep(1.0)
@@ -6870,8 +7100,8 @@ class EasyMacroApp(ctk.CTk):
                 time.sleep(1.0)
                 return True
             frame = grab_bgr((0, 0, sw, sh))
-            at_menu = (find_cue(frame, login_tpl("play"), 0.78)
-                       or find_cue(frame, login_tpl("connect"), 0.78))
+            at_menu = (find_cue_any(frame, "play", 0.78)
+                       or find_cue_any(frame, "connect", 0.78))
             now = time.time()
             if at_menu:
                 off_menu_since = None
@@ -6907,7 +7137,7 @@ class EasyMacroApp(ctk.CTk):
 
         สำคัญมาก: ห้ามปล่อยค้าง เพราะปุ่ม Ok อยู่ข้างๆ ระบบอื่นเผลอคลิกโดน = เกมปิด"""
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        hit = find_cue(grab_bgr((0, 0, sw, sh)), login_tpl("quit"), 0.75)
+        hit = find_cue_any(grab_bgr((0, 0, sw, sh)), "quit", 0.75)
         if not hit:
             return False
         dx, dy = self.QUIT_CLOSE_OFFSET
@@ -6915,13 +7145,34 @@ class EasyMacroApp(ctk.CTk):
         time.sleep(0.6)
         return True
 
+    def _save_stuck_shot(self, tag):
+        """เก็บภาพจอตอนบอทค้างหาปุ่มไม่เจอ ไว้ให้ผู้ใช้ส่งมาดู -> path หรือ None
+
+        เจอจริง 2026-07-28: เกมเปลี่ยนเป็นภาษาอังกฤษแล้วบอทหาปุ่มไทยไม่เจอ ค้างเงียบ
+        จนตัวละครนอนตายทิ้งไว้ — มีภาพให้ดูจะรู้สาเหตุทันทีแทนที่จะต้องเดา"""
+        try:
+            import cv2
+            os.makedirs(STUCK_SHOT_DIR, exist_ok=True)
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            path = os.path.join(STUCK_SHOT_DIR,
+                                f"{tag}_{time.strftime('%m%d_%H%M%S')}.png")
+            cv2.imwrite(path, grab_bgr((0, 0, sw, sh)))
+            for old in sorted(glob.glob(os.path.join(STUCK_SHOT_DIR, "*.png")))[:-20]:
+                try:
+                    os.remove(old)   # เก็บ 20 ภาพล่าสุดพอ ไม่ให้กินดิสก์
+                except Exception:
+                    pass
+            return path
+        except Exception:
+            return None
+
     def _at_login_menu(self):
         """ตอนนี้ค้างอยู่หน้าเมนูล็อกอินไหม -> "server" / "char" / None (อยู่ในเกม)"""
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         frame = grab_bgr((0, 0, sw, sh))
-        if find_cue(frame, login_tpl("connect"), 0.78):
+        if find_cue_any(frame, "connect", 0.78):
             return "server"
-        if find_cue(frame, login_tpl("play"), 0.78):
+        if find_cue_any(frame, "play", 0.78):
             return "char"
         return None
 
@@ -6995,7 +7246,14 @@ class EasyMacroApp(ctk.CTk):
                     st(f"🌏 เลือกเซิฟที่ล็อคไว้ (เทียบภาพชื่อ) รอบ {attempt}/3", ORANGE)
                     self._login_click(hit[0], hit[1])
                     return
-                # เทียบภาพไม่เจอ (รายชื่อยังไม่ขึ้น/สีแถวต่างตอนถูกเลือกไว้) —
+                # เทียบภาพไม่เจอ — อาจเป็นเพราะเกมสลับภาษา (ชื่อที่ล็อคเป็นไทย
+                # แต่จอเป็นอังกฤษ) ลองแถว SEA ที่ฝังไว้ทั้งสองภาษาก่อน
+                hit = find_cue_any(frame, "sea", 0.70)
+                if hit:
+                    st(f"🌏 เลือกเซิฟ SEA (คนละภาษากับที่ล็อค) รอบ {attempt}/3", ORANGE)
+                    self._login_click(hit[0], hit[1])
+                    return
+                # ยังไม่เจออีก (รายชื่อยังไม่ขึ้น/สีแถวต่างตอนถูกเลือกไว้) —
                 # ตารางเซิฟ 5 แถวตำแหน่งคงที่ คลิกช่องที่จำไว้แทน
                 st(f"🌏 เลือกเซิฟช่องที่ {sidx + 1} รอบ {attempt}/3", ORANGE)
             elif attempt == 1:
@@ -7012,7 +7270,7 @@ class EasyMacroApp(ctk.CTk):
         seen = False
         while rev.is_set() and time.time() < deadline:
             # ปุ่ม 'เชื่อมต่อ' คือตัวชี้ว่าอยู่หน้าเลือกเซิฟ (ไม่ผูกกับว่าเป็นเซิฟไหน)
-            if find_cue(grab_bgr((0, 0, sw, sh)), login_tpl("connect"), 0.78):
+            if find_cue_any(grab_bgr((0, 0, sw, sh)), "connect", 0.78):
                 seen = True
                 break
             time.sleep(1.0)
@@ -7034,10 +7292,10 @@ class EasyMacroApp(ctk.CTk):
             t_end = time.time() + 12
             while rev.is_set() and time.time() < t_end:
                 frame = grab_bgr((0, 0, sw, sh))
-                if find_cue(frame, login_tpl("play"), 0.78):
+                if find_cue_any(frame, "play", 0.78):
                     gone = True
                     break
-                if not find_cue(frame, login_tpl("connect"), 0.78):
+                if not find_cue_any(frame, "connect", 0.78):
                     gone = True   # หน้าเลือกเซิฟหายแล้ว (กำลังโหลดหน้าตัวละคร)
                     break
                 time.sleep(1.0)
@@ -7047,7 +7305,7 @@ class EasyMacroApp(ctk.CTk):
                 if not rev.is_set():
                     return False
                 # เชื่อมต่อไม่ติดจริง (เซิฟเด้งกลับ) — เจอตอนล็อกอินถี่ๆ ติดกัน
-                if not find_cue(grab_bgr((0, 0, sw, sh)), login_tpl("connect"), 0.78):
+                if not find_cue_any(grab_bgr((0, 0, sw, sh)), "connect", 0.78):
                     return False   # ไม่ได้เด้งกลับหน้าเซิฟ = ค้างที่อื่น เลิกลอง
                 st("⚠️ เด้งกลับหน้าเลือกเซิฟ — ลองเชื่อมต่อใหม่", ORANGE)
                 time.sleep(2.0)
@@ -7057,6 +7315,37 @@ class EasyMacroApp(ctk.CTk):
         return False
 
     def _relog_logout_do(self, cfg, rev, st):
+        """ตายแล้ว 'ออกจากระบบ' แล้วล็อกอินกลับ — ล้มกลางทางก็กู้ให้กลับเข้าเกมเสมอ
+
+        เจอจริง 2026-07-28: flow ล้มตอนค้างอยู่หน้าเลือกเซิฟ/เลือกตัวละคร แล้วคืน False
+        เฉยๆ ตัวละครเลยนอนค้างนอกเกมยาว — ล้มแล้วต้องดูว่าค้างจอไหนและพากลับเข้าไป"""
+        ok = self._relog_logout_try(cfg, rev, st)
+        if ok or not rev.is_set():
+            return ok
+        try:
+            menu = self._at_login_menu()
+            if menu is None:
+                return False
+            st("🔧 ล็อกอินกลับไม่สำเร็จ — ค้างหน้าเมนู กำลังพากลับเข้าเกม", ORANGE)
+            self.relog_active.set()
+            self.walk_paused.set()
+            try:
+                if menu == "char" and not self._login_goto_server_screen(rev, st):
+                    return False
+                if not self._login_server_screen_to_game(rev, st):
+                    return False
+            finally:
+                self.relog_active.clear()
+                self.walk_paused.clear()
+            wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+            if wins:
+                cfg["hwnd"] = wins[0][0]
+            st("✅ กู้กลับเข้าเกมได้แล้ว", GREEN)
+            return True
+        except Exception:
+            return False
+
+    def _relog_logout_try(self, cfg, rev, st):
         """ตายแล้ว 'ออกจากระบบ' แทนปิดเกม: Esc -> ออกจากระบบ -> กลับ -> เซิฟ SEA -> ตัวละคร
 
         เซิฟยังไม่ทันบันทึกการตายเหมือนวิธีปิดเกม (ทดสอบจอจริง 2026-07-27: ตาย HP 0
@@ -7073,7 +7362,16 @@ class EasyMacroApp(ctk.CTk):
                 time.sleep(0.4)
             # ไม่ได้อยู่ในเกมแล้ว (หลุดมาค้างหน้าเมนูก่อนหน้านี้) — ห้ามกด Esc เด็ดขาด
             # เพราะ Esc ที่หน้าเมนูเด้งป๊อปอัพ 'ปิดเกมไหม?' (ปุ่ม Ok = เกมปิดจริง)
-            menu = self._at_login_menu()
+            # ดูซ้ำหลายรอบ: จอกำลังสลับ (โหลด/เฟด) จะไม่เห็นทั้งเมนูและแผนที่ย่อ
+            # ถ้าฟันธงตอนนั้นว่า "อยู่ในเกม" จะไปกด Esc ใส่หน้าเมนูเข้าจริงๆ
+            menu = None
+            for _ in range(5):
+                menu = self._at_login_menu()
+                if menu is not None or self._in_game_now():
+                    break
+                if not rev.is_set():
+                    return False
+                time.sleep(2.0)
             if menu is not None:
                 st("🔌 ไม่ได้อยู่ในเกม (ค้างหน้าเมนู) — คลิกล็อกอินกลับเข้าเกมแทน", ORANGE)
                 if menu == "char":
@@ -7088,7 +7386,9 @@ class EasyMacroApp(ctk.CTk):
                 if not rev.is_set():
                     return False
                 pydirectinput.press("esc")
-                hit = self._wait_login_cue("logout", rev, 4)
+                # เกณฑ์ 0.68: เมาส์ที่ค้างบนปุ่มทำให้พื้นปุ่มเปลี่ยนสี (hover) คะแนน
+                # ตกเหลือ ~0.74 — วัดจากจอจริง ถ้าใช้ 0.75 จะหาไม่เจอทั้งที่ปุ่มอยู่ตรงนั้น
+                hit = self._wait_login_cue("logout", rev, 4, threshold=0.68)
                 if hit:
                     break
             if not hit:
@@ -7097,11 +7397,32 @@ class EasyMacroApp(ctk.CTk):
                 if self._close_quit_popup():
                     st("⚠️ กด Esc แล้วเจอป๊อปอัพถามปิดเกม — ปิดป๊อปอัพให้แล้ว", RED)
                 else:
-                    st("⚠️ กด Esc แล้วไม่เจอปุ่มออกจากระบบในหน้าตั้งค่า", RED)
+                    shot = self._save_stuck_shot("logout")
+                    st("⚠️ กด Esc แล้วไม่เจอปุ่มออกจากระบบ (ภาษาเกมอาจเปลี่ยน)"
+                       + (f" — เก็บภาพจอไว้ที่ {shot}" if shot else ""), RED)
                 return False
-            self._login_click(hit[0], hit[1])
-            if not self._wait_login_cue("back", rev, 20):
-                st("⚠️ ออกจากระบบแล้วแต่ไม่เจอหน้าเลือกตัวละคร", RED)
+            # คลิกแรกที่หน้าเมนูมักถูกกลืน (หน้าต่างเกมเพิ่งได้โฟกัส) — ยังเห็นปุ่ม
+            # ออกจากระบบอยู่แปลว่าคลิกไม่ติด กดซ้ำ ไม่ใช่ยอมแพ้ทิ้งตัวละครค้าง
+            out = False
+            for attempt in range(1, 4):
+                if not rev.is_set():
+                    return False
+                self._login_click(hit[0], hit[1])
+                if self._wait_login_cue("back", rev, 8):
+                    out = True
+                    break
+                again = self._wait_login_cue("logout", rev, 2, threshold=0.60)
+                if again:
+                    hit = again
+                    st(f"↻ กดออกจากระบบไม่ติด ลองใหม่ {attempt}/3", ORANGE)
+                    continue
+                if self._wait_login_cue("back", rev, 12):   # ช้าแต่ออกได้
+                    out = True
+                    break
+            if not out:
+                shot = self._save_stuck_shot("back")
+                st("⚠️ ออกจากระบบแล้วแต่ไม่เจอหน้าเลือกตัวละคร"
+                   + (f" — เก็บภาพจอไว้ที่ {shot}" if shot else ""), RED)
                 return False
             time.sleep(0.5)
             # ต้องย้อนถึง "หน้าเลือกเซิฟเวอร์" เสมอ แล้วค่อยเชื่อมต่อกลับเข้าไปใหม่
@@ -7275,7 +7596,7 @@ class EasyMacroApp(ctk.CTk):
         back_done = False    # พยายามพากลับเข้าเกมไปแล้ว (สำเร็จหรือไม่ก็ตาม)
         try:
             sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-            if not find_cue(grab_bgr((0, 0, sw, sh)), login_tpl("play"), 0.78):
+            if not find_cue_any(grab_bgr((0, 0, sw, sh)), "play", 0.78):
                 # ไม่ได้อยู่หน้าเลือกตัวละคร — ถ้าอยู่ในเกม ออกจากระบบไปหน้านั้นก่อน
                 if not self._in_game_now():
                     st("⚠️ ต้องอยู่ในเกม หรือเปิดหน้าเลือกตัวละครไว้ ถึงจะสแกนได้", RED)
@@ -7439,8 +7760,8 @@ class EasyMacroApp(ctk.CTk):
         try:
             sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
             frame = grab_bgr((0, 0, sw, sh))
-            if not find_cue(frame, login_tpl("connect"), 0.78):
-                if find_cue(frame, login_tpl("play"), 0.78):
+            if not find_cue_any(frame, "connect", 0.78):
+                if find_cue_any(frame, "play", 0.78):
                     # อยู่หน้าเลือกตัวละคร — กดปุ่มกลับไปหน้าเลือกเซิฟ
                     from_char = True
                     wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
@@ -7507,8 +7828,8 @@ class EasyMacroApp(ctk.CTk):
                 # ตัวละคร ไม่ใช่หน้าเซิฟ) ไม่งั้นรอเก้อแล้วทิ้งตัวละครค้างนอกเกม
                 try:
                     sw2, sh2 = self.winfo_screenwidth(), self.winfo_screenheight()
-                    at_char = find_cue(grab_bgr((0, 0, sw2, sh2)),
-                                       login_tpl("play"), 0.78) is not None
+                    at_char = find_cue_any(grab_bgr((0, 0, sw2, sh2)),
+                                           "play", 0.78) is not None
                     if not went_out:
                         if not at_char:
                             self._login_server_screen_to_game(ev, st, stop_at_char=True)
