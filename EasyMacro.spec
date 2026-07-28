@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = []
+datas = [('ViGEmBusSetup.exe', '.')]   # ไฟล์ติดตั้งไดรเวอร์จอย — แถมไปกับ .exe ผู้ใช้ไม่ต้องไปหาโหลดเอง
 binaries = []
 hiddenimports = []
 tmp_ret = collect_all('customtkinter')

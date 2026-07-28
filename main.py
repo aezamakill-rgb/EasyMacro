@@ -110,7 +110,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.26.0"
+APP_VERSION = "1.27.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -773,20 +773,75 @@ class PadController:
         self.err = None
         self._btn = None
 
-    def start(self):
-        """เปิดจอยเสมือน — คืน True ถ้าพร้อมใช้ (ต้องเรียกก่อนสั่งงาน)"""
+    def _open(self):
+        import vgamepad as vg
+        self.pad = vg.VX360Gamepad()
+        self._btn = vg.XUSB_BUTTON
+        time.sleep(0.6)   # ให้ Windows/เกมรู้จักจอยใหม่ก่อนใช้งาน
+
+    @staticmethod
+    def driver_installer():
+        """ไฟล์ติดตั้งไดรเวอร์จอยที่แถมมากับโปรแกรม (อยู่ข้างๆ .exe หรือในตัว .exe)"""
+        names = ("ViGEmBusSetup.exe",)
+        roots = [APP_DIR, getattr(sys, "_MEIPASS", APP_DIR)]
+        for r in roots:
+            for n in names:
+                p = os.path.join(r, n)
+                if os.path.isfile(p):
+                    return p
+        return None
+
+    def install_driver(self, on_log=None):
+        """ติดตั้งไดรเวอร์จอยให้เอง (ไฟล์ติดตั้งแถมมาในโปรแกรมแล้ว)
+
+        Windows บังคับว่าไดรเวอร์ระดับเคอร์เนลต้องติดตั้งจริงและต้องได้รับอนุญาต —
+        ฝังไว้ใน .exe แล้วใช้เลยไม่ได้ตามกฎของ Windows แต่ผู้ใช้ไม่ต้องไปหาโหลดเอง
+        แค่กด "ใช่" ตอน Windows ถามครั้งเดียว  คืน True ถ้าติดตั้งสำเร็จ"""
+        exe = self.driver_installer()
+        if not exe:
+            self.err = "ไม่พบไฟล์ติดตั้งไดรเวอร์ที่แถมมากับโปรแกรม"
+            return False
+        if on_log:
+            on_log("📦 กำลังติดตั้งไดรเวอร์จอย — กด 'ใช่' ตอน Windows ถามด้วยนะ")
+        try:
+            import subprocess
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"Start-Process -FilePath '{exe}' -ArgumentList '/quiet','/norestart' "
+                 f"-Verb RunAs -Wait"],
+                check=False, timeout=300,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception as e:
+            self.err = f"ติดตั้งไดรเวอร์ไม่สำเร็จ: {str(e) or type(e).__name__}"
+            return False
+        for _ in range(10):   # รอ Windows ลงทะเบียนไดรเวอร์เสร็จ
+            if os.path.isfile(r"C:\Windows\System32\drivers\ViGEmBus.sys"):
+                time.sleep(1.5)
+                return True
+            time.sleep(1.0)
+        self.err = "ติดตั้งไดรเวอร์แล้วแต่ยังไม่เห็นในระบบ (กด 'ใช่' หรือยัง?)"
+        return False
+
+    def start(self, auto_install=True, on_log=None):
+        """เปิดจอยเสมือน — คืน True ถ้าพร้อมใช้ (ต้องเรียกก่อนสั่งงาน)
+
+        ยังไม่มีไดรเวอร์ = ติดตั้งให้เองจากไฟล์ที่แถมมา แล้วลองเปิดใหม่"""
         if self.pad is not None:
             return True
         try:
-            import vgamepad as vg
-            self.pad = vg.VX360Gamepad()
-            self._btn = vg.XUSB_BUTTON
-            time.sleep(0.6)   # ให้ Windows/เกมรู้จักจอยใหม่ก่อนใช้งาน
+            self._open()
             return True
         except Exception as e:
             self.err = str(e) or type(e).__name__
             self.pad = None
-            return False
+        if auto_install and self.install_driver(on_log):
+            try:
+                self._open()
+                return True
+            except Exception as e:
+                self.err = str(e) or type(e).__name__
+                self.pad = None
+        return False
 
     def stop(self):
         if self.pad is not None:
@@ -830,6 +885,40 @@ class PadController:
             self.pad.left_joystick_float(x_value_float=max(-1.0, min(1.0, dx / n)),
                                          y_value_float=max(-1.0, min(1.0, -dy / n)))
         self.pad.update()
+
+    def tune_walk(self, grab_pdot, secs=1.0):
+        """จูนทิศสติ๊ก: ดันสติ๊กไปขวา/ลง แล้ววัดว่าตัวละครเลื่อนบนแผนที่ไปทางไหน
+
+        ทิศสติ๊กไม่ตรงกับทิศ WASD (วัดจริง: ใช้ค่าจูนของ WASD กับสติ๊กเพี้ยน 38-71°)
+        เพราะสติ๊กเดินอิงมุมกล้อง — ต้องวัดของสติ๊กเอง คืน dict ค่าจูน หรือ None"""
+        out = {}
+        for axis, (sx, sy) in (("x", (1.0, 0.0)), ("y", (0.0, 1.0))):
+            p0 = grab_pdot()
+            self.move(sx, sy)
+            time.sleep(secs)
+            self.move(0, 0)
+            time.sleep(0.5)
+            p1 = grab_pdot()
+            if not p0 or not p1:
+                return None
+            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+            if (dx * dx + dy * dy) ** 0.5 < 3:
+                return None   # แทบไม่ขยับ (ติดกำแพง/เกมไม่รับจอย) — จูนไม่ได้
+            out[axis] = (dx, dy)
+        return {"ex": out["x"], "ey": out["y"]}
+
+    @staticmethod
+    def vec_from_cal(pad_cal, dx, dy):
+        """ทิศบนแผนที่ -> แรงดันสติ๊กแต่ละแกน (ฉายลงแกนที่วัดมาจากการจูน)"""
+        n = (dx * dx + dy * dy) ** 0.5
+        if n < 1e-6:
+            return 0.0, 0.0
+        ux, uy = dx / n, dy / n
+        ex, ey = pad_cal["ex"], pad_cal["ey"]
+        em = (ex[0] ** 2 + ex[1] ** 2) ** 0.5 or 1.0
+        eym = (ey[0] ** 2 + ey[1] ** 2) ** 0.5 or 1.0
+        return ((ex[0] * ux + ex[1] * uy) / em,
+                (ey[0] * ux + ey[1] * uy) / eym)
 
     def face(self, dx, dy, secs=0.18):
         """หันหน้า/เล็งไปทางนั้นด้วยสติ๊กขวา แล้วปล่อย — ตัวช่วยให้ auto-aim ของเกม
@@ -2597,6 +2686,7 @@ class EasyMacroApp(ctk.CTk):
         self._tuning = False
         self._mon_learner = MonsterLearner()           # เรียนรูปมอนของแมพนี้เอง (เล็งแม่นขึ้น)
         self._pad = PadController()                    # จอยเสมือน (โหมดให้เกมเล็งเอง)
+        self._pad_cal = None                           # ค่าจูนทิศสติ๊ก (วัดเองตอนเริ่มฟาร์ม)
         self._pet_tracker = PetTracker()               # จับตาสัตว์เลี้ยงเก็บของ (จุดแดงที่ตามเรา)
         self._pv_tracker = PetTracker()                # ตัวจับตาแยกของหน้าต่างทดสอบ
         self.macro_playing = threading.Event()
@@ -3628,9 +3718,12 @@ class EasyMacroApp(ctk.CTk):
         self.pad_keys = ctk.CTkEntry(r_pad, width=150, justify="center")
         self.pad_keys.insert(0, "RB,A,LB,X")
         self.pad_keys.pack(side="left")
-        ctk.CTkButton(r_pad, text="🔌 ทดสอบจอย", width=110, fg_color="#444444",
+        ctk.CTkButton(r_pad, text="🔌 ทดสอบจอย", width=104, fg_color="#444444",
                       hover_color="#555555",
-                      command=self._test_pad).pack(side="right", padx=8)
+                      command=self._test_pad).pack(side="right", padx=(4, 8))
+        ctk.CTkButton(r_pad, text="🎯 จูนทิศสติ๊ก", width=110, fg_color="#444444",
+                      hover_color="#555555",
+                      command=self._tune_pad_clicked).pack(side="right", padx=4)
         ctk.CTkLabel(box, text="ในเกมตั้ง Esc → ปุ่มลัด → เปลี่ยนตัวควบคุมเป็น 'จอย' ไว้ (ครั้งเดียว) — เกมจะเล็งมอนให้เอง\n"
                               "บอทจะเดินด้วยสติ๊ก (ได้ทุกองศา ตรงกว่า WASD) หันหน้าหามอนด้วยสติ๊กขวา แล้วกดสกิลตามลำดับ\n"
                               "ปุ่มที่ใส่ได้: RB LB A B X Y ลูกศรขึ้น/ลง/ซ้าย/ขวา — คั่นด้วยจุลภาค (เรียงตามที่จะกดวน)\n"
@@ -3882,13 +3975,47 @@ class EasyMacroApp(ctk.CTk):
                     k.upper(), k.upper()))
         return out or ["RIGHT_SHOULDER"]
 
+    def _tune_pad_clicked(self):
+        """ปุ่มจูนทิศสติ๊ก — ต้องยืนที่โล่ง ไม่มีมอน/กำแพงขวาง ผลถึงจะแม่น"""
+        if self.aim_running.is_set():
+            self._set_aim_status("⚠️ หยุดฟาร์มก่อน แล้วค่อยจูนทิศสติ๊ก", ORANGE)
+            return
+        if not self._pad.start():
+            self._set_aim_status(f"⚠️ เปิดจอยเสมือนไม่ได้: {self._pad.err}", RED)
+            return
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        if wins:
+            focus_window(wins[0][0])
+        self._set_aim_status("🎯 กำลังจูนทิศสติ๊ก — ยืนที่โล่งๆ อย่าให้ติดกำแพง/มอนรุม...",
+                             ORANGE)
+        threading.Thread(target=self._tune_pad_walk, daemon=True).start()
+
+    def _tune_pad_walk(self):
+        """จูนทิศสติ๊ก: เดินขวา/ลง แล้ววัดจากแผนที่ว่าตัวเลื่อนไปทางไหน
+
+        ทิศสติ๊กอิงมุมกล้อง ไม่ตรงกับค่าจูนของ WASD (วัดจริงเพี้ยน 38-71°)
+        จูนไม่สำเร็จ (ติดกำแพง/เกมไม่รับจอย) = เดินแบบ 8 ทิศเหมือน WASD ไปก่อน"""
+        try:
+            region = list(self.aim_region)
+
+            def pdot():
+                return find_player_dot(mask_ui_icons(grab_bgr(region)))
+            cal = self._pad.tune_walk(pdot)
+        except Exception:
+            cal = None
+        if cal:
+            self._pad_cal = cal
+            self._set_aim_status("🎮 จูนทิศสติ๊กเรียบร้อย — เดินเข้าหามอนตรงทุกองศาแล้ว", GREEN)
+            self._push_mini_log("🎮 จูนทิศสติ๊กสำเร็จ")
+        else:
+            self._set_aim_status("🎮 จูนทิศสติ๊กไม่สำเร็จ (ติดกำแพง?) — เดินแบบ 8 ทิศไปก่อน",
+                                 ORANGE)
+
     def _test_pad(self):
         """ปุ่มทดสอบจอยเสมือน — เปิดจอย เดินขวาแวบนึง แล้วกดปุ่มสกิลตัวแรก"""
         def work():
-            if not self._pad.start():
-                self._set_aim_status(
-                    f"⚠️ เปิดจอยเสมือนไม่ได้: {self._pad.err} — ต้องติดตั้งไดรเวอร์ "
-                    f"ViGEmBus ก่อน (ดูปุ่ม 💡 วิธีติดตั้ง)", RED)
+            if not self._pad.start(on_log=lambda m: self._set_aim_status(m, ORANGE)):
+                self._set_aim_status(f"⚠️ เปิดจอยเสมือนไม่ได้: {self._pad.err}", RED)
                 return
             wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
             if wins:
@@ -4281,7 +4408,8 @@ class EasyMacroApp(ctk.CTk):
                    "swap_ud": bool(self.walk_swap_ud.get())}
             if cfg["pad_mode"]:
                 # โหมดจอย: เปิดจอยเสมือนก่อนเริ่ม เปิดไม่ได้ = กลับไปใช้ระบบเดิมให้อัตโนมัติ
-                if self._pad.start():
+                if self._pad.start(on_log=lambda m: self.after(
+                        0, lambda: self.aim_status.configure(text=m, text_color=ORANGE))):
                     self.aim_status.configure(
                         text="🎮 โหมดจอย — เดินด้วยสติ๊ก หันหามอนแล้วกดสกิล (เกมเล็งให้เอง)",
                         text_color=GREEN)
@@ -4936,7 +5064,34 @@ class EasyMacroApp(ctk.CTk):
             center = (self.winfo_screenwidth() // 2, self.winfo_screenheight() // 2)
         held = []
 
+        # โหมดจอย: เดินด้วยสติ๊กอนาล็อกแทน WASD — ได้ทุกองศา (WASD ได้แค่ 8 ทิศ)
+        # เดินตรงเข้าหามอนกว่า ไม่ต้องเดินซิกแซ็กเข้าหาเป้าที่อยู่เฉียงๆ
+        pad_on = bool(cfg.get("pad_mode")) and self._pad.pad is not None
+        pad_vec = [None]   # ทิศละเอียด (ตั้งไว้ก่อนเรียก hold_keys ในจุดที่รู้ทิศจริง)
+
+        def keys_to_vec(keys):
+            """แปลงปุ่ม WASD -> เวกเตอร์ทิศ (พิกัดแบบแผนที่: y ชี้ลง)"""
+            vx = (1.0 if "d" in keys else 0.0) - (1.0 if "a" in keys else 0.0)
+            vy = (1.0 if "s" in keys else 0.0) - (1.0 if "w" in keys else 0.0)
+            return vx, vy
+
+        def map_to_pad_vec(dx, dy):
+            """ทิศบนแผนที่ -> ทิศสติ๊ก โดยใช้ค่าจูนตัวเดียวกับที่ใช้เลือกปุ่ม WASD
+
+            cal เก็บ 'ตัวละครเลื่อนบนแผนที่ไปทางไหนเมื่อกดปุ่ม d / ปุ่ม s' —
+            สติ๊กแกนขวา = ปุ่ม d, สติ๊กแกนลง = ปุ่ม s จึงหาแรงดันสติ๊กแต่ละแกนได้ด้วย
+            การฉายทิศเป้าลงบนสองแกนนั้น (แผนที่หมุนกี่องศาก็เดินถูกทิศ) — ต่างจาก
+            WASD ตรงที่ได้ค่าต่อเนื่อง เดินเฉียงกี่องศาก็ได้ ไม่ต้องปัดเป็น 8 ทิศ"""
+            pc_ = self._pad_cal
+            if pc_:
+                return PadController.vec_from_cal(pc_, dx, dy)
+            # ยังไม่ได้จูนสติ๊ก — ใช้ทิศจากระบบ WASD ไปก่อน (8 ทิศ แต่ถูกทิศแน่นอน)
+            return keys_to_vec(dirs_to_keys(farm_direction(dx, dy, 3.0),
+                                            cfg["swap_lr"], cfg["swap_ud"]))
+
         def release():
+            if pad_on:
+                self._pad.move(0, 0)   # ปล่อยสติ๊ก = หยุดเดิน
             for k in held:
                 try:
                     pydirectinput.keyUp(k)
@@ -4945,6 +5100,11 @@ class EasyMacroApp(ctk.CTk):
             held.clear()
 
         def hold_keys(want):
+            if pad_on:
+                v = pad_vec[0] or keys_to_vec(want)
+                pad_vec[0] = None
+                self._pad.move(v[0], v[1])
+                return
             # ปล่อยปุ่มที่ไม่ใช้ทิศนี้แล้ว กดปุ่มทิศใหม่ค้างไว้
             for k in list(held):
                 if k not in want:
@@ -5418,12 +5578,16 @@ class EasyMacroApp(ctk.CTk):
                             axis_gray, axis_pc, axis_t0 = gray, pdot, now
                     else:
                         want = dirs_to_keys(dirs, cfg["swap_lr"], cfg["swap_ud"])
-                    if cfg["aim_mode"]:
+                    if cfg["aim_mode"] and not pad_on:
                         # เดินไปก็เอาเม้าส์ชี้มอนเป้าหมายตามไปด้วย — ถึงระยะแล้วกดสกิลได้ทันที
                         px, py = self._aim_screen_point(cfg, center,
                                                         tgt[0] - pc[0], tgt[1] - pc[1])
                         self.mouse_ctl.position = (int(px), int(py))
                         note = "🚶🎯 เดิน+เม้าส์ชี้มอน ห่าง " + f"{dist:.0f}px"
+                    if pad_on and action == "walk" and tgt is not None:
+                        # โหมดจอย: เดินตรงเข้าหามอนแบบอนาล็อก (ไม่ต้องปัดเป็น 8 ทิศ)
+                        pad_vec[0] = map_to_pad_vec(tgt[0] - pc[0], tgt[1] - pc[1])
+                        note = f"🚶🎮 เดินด้วยสติ๊กเข้าหามอน ห่าง {dist:.0f}px"
                 hold_keys(want)
                 self._set_aim_status(f"{note} ({' '.join(sorted(want)).upper()})",
                                      ORANGE if action == "flee" else GREEN)
