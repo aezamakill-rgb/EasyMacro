@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.30.1"
+APP_VERSION = "1.31.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4142,6 +4142,25 @@ class EasyMacroApp(ctk.CTk):
                       command=lambda: self._notify("ทดสอบแจ้งเตือน — ต่อสำเร็จ ✅")
                       ).pack(side="left", padx=(4, 8))
 
+        r_hl = ctk.CTkFrame(box)
+        r_hl.pack(fill="x", pady=4)
+        self.health_on = ctk.CTkSwitch(
+            r_hl, text="🩺 เฝ้าสุขภาพบอท — ส่งรายงานเข้า Discord ทุก",
+            font=ctk.CTkFont(size=14), command=self._toggle_health)
+        self.health_on.pack(side="left", padx=(12, 4), pady=6)
+        self.health_mins = ctk.CTkEntry(r_hl, width=52, justify="center")
+        self.health_mins.insert(0, "30")
+        self.health_mins.pack(side="left", padx=2)
+        ctk.CTkLabel(r_hl, text="นาที (ผิดปกติจะเด้งทันทีพร้อมภาพจอ)").pack(side="left", padx=(4, 6))
+        ctk.CTkButton(r_hl, text="ส่งสรุปตอนนี้", width=110, fg_color="#444444",
+                      hover_color="#555555",
+                      command=lambda: threading.Thread(target=self._health_report,
+                                                       daemon=True).start()
+                      ).pack(side="left", padx=(4, 8))
+        self.health_label = ctk.CTkLabel(box, text="ปิดอยู่ — เปิดไว้ตอนออกไปข้างนอก จะรู้ทันทีถ้าบอทค้าง/ตาย/หลุดเกม",
+                                         text_color="#888888", justify="left")
+        self.health_label.pack(anchor="w", padx=12, pady=(0, 4))
+
         r_boss = ctk.CTkFrame(box)
         r_boss.pack(fill="x", pady=4)
         self.avoid_boss = ctk.CTkSwitch(
@@ -6888,6 +6907,220 @@ class EasyMacroApp(ctk.CTk):
                 urllib.request.urlopen(req, timeout=10)
             except Exception:
                 pass
+        threading.Thread(target=send, daemon=True).start()
+
+    # ---------------------------------------- 🩺 เฝ้าสุขภาพบอท ----
+    # ทำเพราะผู้ใช้ออกไปข้างนอกแล้วไม่รู้ว่าบอทยังฟาร์มอยู่จริงไหม — ปุ่มขึ้นว่า
+    # "กำลังทำงาน" ไม่ได้แปลว่าทำงานจริง (เคยเจอธงพักค้างจนนิ่งทั้งชุด)
+    HL_TICK = 20.0          # เก็บสัญญาณชีพทุกกี่วิ
+    HL_ALERT_GAP = 600.0    # อาการเดิม เตือนซ้ำได้ทุกกี่วิ (กันสแปมมือถือ)
+    HL_STUCK = 300.0        # ไม่ขยับเลยนานเท่านี้ = ผิดปกติ (ติดกำแพง/ค้าง)
+    HL_NOFIGHT = 900.0      # ไม่ได้แตะมอนเลยนานเท่านี้ ทั้งที่เปิดบอท = ผิดปกติ
+    HL_DEAD = 180.0         # เลือดหมดค้างนานเท่านี้ = เกิดใหม่ไม่สำเร็จ
+    HL_OFFGAME = 180.0      # อยู่นอกเกม (หน้าเมนู/เกมปิด) นานเท่านี้ = ผิดปกติ
+
+    def _toggle_health(self):
+        if self.health_on.get():
+            if getattr(self, "_hl_thread", None) is not None and self._hl_thread.is_alive():
+                return   # เฝ้าอยู่แล้ว (เช่นเปิดค้างจาก config แล้วผู้ใช้กดซ้ำ) อย่าเริ่มซ้อน
+            self._hl = {"t0": time.time(), "move": 0.0, "dot": None, "fight": 0,
+                        "deaths": 0, "checks": 0, "last_report": time.time(),
+                        "since_move": time.time(), "since_fight": time.time(),
+                        "since_dead": None, "since_off": None, "alerts": {}}
+            self._hl_thread = threading.Thread(target=self._health_loop, daemon=True)
+            self._hl_thread.start()
+            self.health_label.configure(
+                text="🩺 กำลังเฝ้า — จะสรุปเข้า Discord ตามเวลาที่ตั้ง และเด้งทันทีถ้าผิดปกติ",
+                text_color=GREEN)
+            self._notify("🩺 เริ่มเฝ้าสุขภาพบอทแล้ว — จะรายงานเป็นระยะ ออกไปข้างนอกได้เลย")
+        else:
+            self.health_label.configure(text="ปิดอยู่", text_color="#888888")
+        self._save_config()
+
+    def _health_mins_val(self):
+        try:
+            return max(1.0, float(self.health_mins.get()))
+        except (ValueError, AttributeError):
+            return 30.0
+
+    def _health_vitals(self):
+        """อ่านสัญญาณชีพรอบเดียว -> dict (ค่าที่อ่านไม่ได้เป็น None ไม่ใช่ 0)"""
+        v = {"win": False, "in_game": False, "dot": None, "hp": None, "fighting": False,
+             "menu": None}
+        title = self.bg_title.get().strip() or "SpiritVale"
+        wins = find_game_windows(title)
+        v["win"] = bool(wins)
+        if not wins:
+            return v
+        origin = window_origin(wins[0][0])
+        mm = grab_bgr(self.aim_region)
+        v["in_game"] = minimap_visible(mm)
+        if v["in_game"]:
+            v["dot"] = find_player_dot(mm)
+        else:
+            v["menu"] = self._at_login_menu()
+        bar = find_hp_bar(origin)
+        if bar is not None:
+            # กรอบที่หาเจอกว้างกว่าแถบจริง (เผื่อขอบ) — คิด % จากความกว้างกรอบจะได้
+            # ~59% ทั้งที่เลือดเต็ม จึงเทียบกับความยาวสุดที่เคยเห็นแทน (เลือดเต็ม = ยาวสุด)
+            w = hp_green_width(grab_bgr(bar))
+            self._hp_full = max(getattr(self, "_hp_full", 0), w)
+            if self._hp_full > scale_len(40):
+                v["hp"] = max(0.0, min(100.0, w * 100.0 / self._hp_full))
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        reg = target_hpbar_region(sw, sh)
+        tw = find_target_hpbar_width(grab_bgr(reg), (0, 0, reg[2] - reg[0], reg[3] - reg[1]))
+        v["fighting"] = tw > scale_len(60)   # เห็นหลอดเลือดมอนเป้าหมาย = กำลังตีอยู่จริง
+        return v
+
+    def _health_loop(self):
+        while self.health_on.get():
+            try:
+                self._health_tick()
+            except Exception:
+                pass
+            time.sleep(self.HL_TICK)
+
+    def _health_tick(self):
+        hl = self._hl
+        now = time.time()
+        v = self._health_vitals()
+        hl["checks"] += 1
+        if v["dot"] is not None:
+            if hl["dot"] is not None:
+                d = ((v["dot"][0] - hl["dot"][0]) ** 2
+                     + (v["dot"][1] - hl["dot"][1]) ** 2) ** 0.5
+                hl["move"] += d
+                if d > 3:
+                    hl["since_move"] = now
+            hl["dot"] = v["dot"]
+        if v["fighting"]:
+            hl["fight"] += 1
+            hl["since_fight"] = now
+        # --- ตรวจอาการผิดปกติ (หนักก่อน รอบละอาการเดียวพอ) ---
+        busy = self._relog_busy.is_set()
+        if not v["win"]:
+            hl["since_off"] = hl["since_off"] or now
+            if now - hl["since_off"] > self.HL_OFFGAME:
+                self._health_alert("dead_game", "❌ หน้าต่างเกมหายไปแล้ว (เกมปิด/ค้าง) "
+                                                "บอททำอะไรต่อไม่ได้", shot=False)
+            return
+        if not v["in_game"]:
+            hl["since_off"] = hl["since_off"] or now
+            if now - hl["since_off"] > self.HL_OFFGAME and not busy:
+                where = {"server": "หน้าเลือกเซิฟเวอร์", "char": "หน้าเลือกตัวละคร"}.get(
+                    v["menu"], "นอกเกม")
+                self._health_alert("off_game", f"⚠️ ตัวละครค้างอยู่{where}มา "
+                                               f"{int((now - hl['since_off']) / 60)} นาทีแล้ว")
+            return
+        hl["since_off"] = None
+        if v["hp"] is not None and v["hp"] <= 0.5:
+            hl["since_dead"] = hl["since_dead"] or now
+            if now - hl["since_dead"] > self.HL_DEAD and not busy:
+                self._health_alert("dead", f"☠️ ตัวละครเลือดหมดค้างมา "
+                                           f"{int((now - hl['since_dead']) / 60)} นาที "
+                                           f"— เกิดใหม่ไม่สำเร็จ")
+            return
+        if hl["since_dead"] is not None:
+            hl["deaths"] += 1        # เพิ่งฟื้นจากรอบที่เลือดหมด = นับว่าตายไป 1 ครั้ง
+            hl["since_dead"] = None
+        if busy:
+            return                   # กำลังออก-เข้าเกม นิ่งเป็นเรื่องปกติ ไม่ต้องเตือน
+        moving_on = self.walk_running.is_set() or self.aim_running.is_set()
+        if moving_on and now - hl["since_move"] > self.HL_STUCK:
+            self._health_alert("stuck", f"🧱 ตัวละครไม่ขยับเลย "
+                                        f"{int((now - hl['since_move']) / 60)} นาที "
+                                        f"— น่าจะติดกำแพง/มุมแมพ")
+            return
+        if self.aim_running.is_set() and now - hl["since_fight"] > self.HL_NOFIGHT:
+            self._health_alert("nofight", f"⚔️ ไม่ได้แตะมอนเลย "
+                                          f"{int((now - hl['since_fight']) / 60)} นาที "
+                                          f"— แมพอาจไม่มีมอน หรือเล็งไม่โดน")
+            return
+        if now - hl["last_report"] >= self._health_mins_val() * 60:
+            self._health_report()
+
+    def _health_alert(self, key, msg, shot=True):
+        """เตือนอาการผิดปกติ — อาการเดิมเว้นระยะก่อนเตือนซ้ำ กันมือถือเด้งรัว"""
+        hl = self._hl
+        now = time.time()
+        if now - hl["alerts"].get(key, 0) < self.HL_ALERT_GAP:
+            return
+        hl["alerts"][key] = now
+        self._push_mini_log(msg)
+        frame = None
+        if shot:
+            try:
+                sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+                frame = grab_bgr((0, 0, sw, sh))
+            except Exception:
+                frame = None
+        text = msg + "\n" + self._health_summary()
+        if frame is not None:
+            self._notify_image(text, frame)
+        else:
+            self._notify(text)
+
+    def _health_summary(self):
+        hl = self._hl
+        up = int(time.time() - hl["t0"])
+        h, m = up // 3600, (up % 3600) // 60
+        on = [n for n, ev in (("กดรัว", self.spammer_running), ("บัพ", self.buff_running),
+                              ("เดิน", self.walk_running), ("บอท", self.aim_running),
+                              ("เกิดใหม่", self.revive_running), ("ฮีล", self.heal_running))
+              if ev.is_set()]
+        fight_pct = hl["fight"] * 100 // max(1, hl["checks"])
+        return (f"⏱ เฝ้ามา {h} ชม {m} นาที | 🏃 เดินไปแล้ว {hl['move']:,.0f}px | "
+                f"⚔️ เจอมอนเป้าหมาย {fight_pct}% ของรอบที่เช็ค | ☠️ ตาย {hl['deaths']} ครั้ง | "
+                f"⚙️ เปิดอยู่: {' + '.join(on) if on else 'ไม่มีเลย'}")
+
+    def _health_report(self):
+        """สรุปตามรอบ — ส่งข้อความล้วน (ภาพเก็บไว้ใช้ตอนผิดปกติ จะได้ไม่รก)"""
+        hl = getattr(self, "_hl", None)
+        if hl is None:
+            self._notify("🩺 ยังไม่ได้เปิดเฝ้าสุขภาพบอท")
+            return
+        hl["last_report"] = time.time()
+        v = self._health_vitals()
+        if not v["win"]:
+            head = "❌ ไม่เจอหน้าต่างเกม"
+        elif not v["in_game"]:
+            head = "⚠️ ตัวละครอยู่นอกเกม (หน้าเมนู)"
+        elif v["hp"] is not None and v["hp"] <= 0.5:
+            head = "☠️ ตัวละครตายอยู่"
+        else:
+            hp = f"{v['hp']:.0f}%" if v["hp"] is not None else "อ่านไม่ได้"
+            head = f"🩺 บอทปกติ — อยู่ในเกม เลือด {hp}"
+        self._notify(head + "\n" + self._health_summary())
+
+    def _notify_image(self, msg, frame_bgr):
+        """ส่งข้อความ + ภาพจอเข้า Discord (ให้เห็นกับตาว่าค้างตรงไหน)"""
+        url = self.notify_url.get().strip() if hasattr(self, "notify_url") else ""
+        if not url.startswith("http"):
+            return
+
+        def send():
+            try:
+                import cv2
+                small = cv2.resize(frame_bgr, (1280, 720))
+                ok, buf = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+                if not ok:
+                    self._notify(msg)
+                    return
+                bound = "----EasyMacroBoundary"
+                head = ('--%s\r\nContent-Disposition: form-data; name="content"\r\n\r\n'
+                        '🎮 [EasyMacro] %s\r\n' % (bound, msg))
+                mid = ('--%s\r\nContent-Disposition: form-data; name="file"; '
+                       'filename="screen.jpg"\r\nContent-Type: image/jpeg\r\n\r\n' % bound)
+                body = (head.encode("utf-8") + mid.encode("utf-8") + buf.tobytes()
+                        + ("\r\n--%s--\r\n" % bound).encode("utf-8"))
+                req = urllib.request.Request(
+                    url, data=body,
+                    headers={"Content-Type": "multipart/form-data; boundary=" + bound,
+                             "User-Agent": "EasyMacro"})
+                urllib.request.urlopen(req, timeout=20)
+            except Exception:
+                self._notify(msg)   # ส่งภาพไม่ได้ อย่างน้อยข้อความต้องถึง
         threading.Thread(target=send, daemon=True).start()
 
     def _enabled_buff_keys(self):
@@ -9924,6 +10157,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.leash_r, "leash_r"),
                                (self.farm_max_mins, "farm_max_mins"),
                                (self.notify_url, "notify_url"),
+                               (self.health_mins, "health_mins"),
                                (self.channel_secs, "channel_secs")):
                 if key in cfg:
                     entry.delete(0, tk.END)
@@ -9979,6 +10213,11 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.pad_mode.select()
             if cfg.get("buff_smart"):
                 self.buff_smart.select()
+            if cfg.get("health_on"):
+                # เปิดค้างไว้จากรอบก่อน — เริ่มเฝ้าต่อให้เลย (ผู้ใช้ตั้งใจเปิดทิ้งไว้
+                # ตอนออกไปข้างนอก เปิดโปรแกรมใหม่แล้วต้องเฝ้าต่อเองไม่ต้องมากดซ้ำ)
+                self.health_on.select()
+                self.after(4000, self._toggle_health)
             if cfg.get("flee_hp_on"):
                 self.flee_hp_on.select()
             if cfg.get("rebuff_on"):
@@ -10119,6 +10358,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "farm_max_mins": self.farm_max_mins.get(),
             "human_break": bool(self.human_break.get()),
             "notify_url": self.notify_url.get(),
+            "health_mins": self.health_mins.get(),
+            "health_on": bool(self.health_on.get()),
             "channel_on": bool(self.channel_on.get()),
             "channel_secs": self.channel_secs.get(),
             "walk_swap_lr": bool(self.walk_swap_lr.get()),
