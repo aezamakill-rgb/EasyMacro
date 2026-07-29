@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.40.2"
+APP_VERSION = "1.40.3"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4460,12 +4460,17 @@ class EasyMacroApp(ctk.CTk):
         region = list(self.aim_region)
         pad_on = self._walk_pad_on()
         ms = map_scale(region[2] - region[0])
-        keep = max(6.0, self._follow_gap_val() * ms)   # ระยะห่างที่อยากรักษาไว้
+        # ระยะที่ผู้ใช้ตั้งคือ "px บนแผนที่ย่อที่เห็นจริง" — ห้ามคูณสเกลซ้ำ
+        # (เจอจริง 2026-07-30: ตั้ง 25px แต่ถูกย่อเหลือ 8px บอทเลยหยุดตั้งแต่ยังไม่ทันเดิน
+        #  แล้วดูเหมือน "ไม่เดินตาม")
+        keep = max(6.0, self._follow_gap_val())
         near = keep * 0.55                             # ใกล้กว่านี้ = ถอยออก
         held = []
         lost_since = None
         skip = []          # [(x, y, หมดอายุ)] จุดฟ้าที่พิสูจน์แล้วว่าไม่ใช่คนที่เลือก
         name_ok = 0.0      # เห็นชื่อคนที่เลือกล่าสุดเมื่อไหร่
+        name_next = 0.0    # เวลาถัดไปที่จะเทียบชื่อ (การเทียบภาพเต็มจอแพง)
+        last_mate = None   # ตำแหน่งเพื่อนล่าสุดที่เห็น (กันจุดกระพริบ)
 
         def release():
             if pad_on:
@@ -4521,6 +4526,12 @@ class EasyMacroApp(ctk.CTk):
                     self._sleep_unless_stopped(self.walk_running, 0.2)
                     continue
                 mates = find_party_dots(mask_ui_icons(frame), pc)
+                # จุดเพื่อนกระพริบหายได้ (เพื่อนขยับ/จุดมอนทับ) — ใช้ตำแหน่งล่าสุดต่ออีก 2 วิ
+                # ไม่งั้นบอทจะหยุดๆ เดินๆ ตลอด (วัดจากจอจริง: สลับ "ไม่เห็นเพื่อน" ถี่มาก)
+                if mates:
+                    last_mate = (mates[0][0], mates[0][1], time.time())
+                elif last_mate and time.time() - last_mate[2] <= 2.0:
+                    mates = [(last_mate[0], last_mate[1], 0)]
                 if not mates:
                     release()
                     lost_since = lost_since or time.time()
@@ -4544,7 +4555,9 @@ class EasyMacroApp(ctk.CTk):
                 fx, fy, _a = mates[0]          # เพื่อนที่ใกล้เราที่สุด (ที่ยังไม่ถูกข้าม)
                 if self._follow_name_tpl() is not None:
                     d0 = ((fx - pc[0]) ** 2 + (fy - pc[1]) ** 2) ** 0.5
-                    if d0 <= keep * 1.6:       # ใกล้พอที่ชื่อจะลอยขึ้นแล้ว
+                    # เทียบชื่อกินเวลา ~0.85 วิ/ครั้ง — ทำทุก 2.5 วิพอ ไม่งั้นลูปอืด
+                    if d0 <= keep * 1.6 and time.time() >= name_next:
+                        name_next = time.time() + 2.5
                         if self._mate_name_on_screen() is None:
                             if len(mates) > 1:
                                 skip.append((fx, fy, time.time() + 12))
