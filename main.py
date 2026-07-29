@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.40.4"
+APP_VERSION = "1.40.5"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4266,6 +4266,7 @@ class EasyMacroApp(ctk.CTk):
         home_px = 6 * ms           # ถึงจุดเดิมแล้ว
         home = None
         tgt = None                 # เป้าที่กำลังไล่ (จำไว้จนกว่ามันจะหาย)
+        flip = [False]             # ทิศกลับด้านไหม (จับเองจากผลการเดิน)
         tgt_gone = 0
         held = []
         pet = PetTracker()
@@ -4282,11 +4283,15 @@ class EasyMacroApp(ctk.CTk):
 
         def go(dx, dy):
             """เดินไปทิศ (dx, dy) บนแผนที่ — จอยใช้สติ๊ก คีย์บอร์ดใช้ WASD"""
+            if flip[0]:
+                dx, dy = -dx, -dy
             dirs = farm_direction(dx, dy, 3.0)
             if pad_on:
                 cal = self._pad_cal
                 v = (PadController.vec_from_cal(cal, dx, dy) if cal
-                     else self.keys_to_vec(dirs_to_keys(dirs, False, False)))
+                     else self.keys_to_vec(dirs_to_keys(
+                         dirs, bool(self.walk_swap_lr.get()),
+                         bool(self.walk_swap_ud.get()))))
                 self._pad.move(v[0], v[1])
                 return
             want = dirs_to_keys(dirs, bool(self.walk_swap_lr.get()),
@@ -4486,6 +4491,8 @@ class EasyMacroApp(ctk.CTk):
         name_ok = 0.0      # เห็นชื่อคนที่เลือกล่าสุดเมื่อไหร่
         name_next = 0.0    # เวลาถัดไปที่จะเทียบชื่อ (การเทียบภาพเต็มจอแพง)
         last_mate = None   # ตำแหน่งเพื่อนล่าสุดที่เห็น (กันจุดกระพริบ)
+        flip = [False]     # เดินสวนทางอยู่ไหม (ลูปจับเองแล้วกลับทิศให้)
+        chk_d, chk_t = None, 0.0
 
         def release():
             if pad_on:
@@ -4498,11 +4505,16 @@ class EasyMacroApp(ctk.CTk):
             held.clear()
 
         def go(dx, dy):
+            # flip = ทิศกลับด้าน (ยังไม่มีค่าจูนสติ๊กบางเครื่องจะเดินสวนทางเป้า)
+            if flip[0]:
+                dx, dy = -dx, -dy
             dirs = farm_direction(dx, dy, 3.0)
             if pad_on:
                 cal = self._pad_cal
                 v = (PadController.vec_from_cal(cal, dx, dy) if cal
-                     else self.keys_to_vec(dirs_to_keys(dirs, False, False)))
+                     else self.keys_to_vec(dirs_to_keys(
+                         dirs, bool(self.walk_swap_lr.get()),
+                         bool(self.walk_swap_ud.get()))))
                 self._pad.move(v[0], v[1])
                 return
             want = dirs_to_keys(dirs, bool(self.walk_swap_lr.get()),
@@ -4586,8 +4598,15 @@ class EasyMacroApp(ctk.CTk):
                 dist = (dx * dx + dy * dy) ** 0.5
                 if dist > keep:
                     go(dx, dy)
+                    # เดินไป 2 วิแล้วยิ่งห่าง = ทิศกลับด้าน (ยังไม่มีค่าจูนสติ๊ก) -> สลับให้
+                    if chk_d is None or time.time() - chk_t > 2.0:
+                        if chk_d is not None and dist > chk_d + 6:
+                            flip[0] = not flip[0]
+                            self._push_mini_log("🔄 เดินแล้วยิ่งห่างจากเพื่อน — สลับทิศให้แล้ว")
+                        chk_d, chk_t = dist, time.time()
                     self._set_walk_status(
-                        f"🤝 ตามเพื่อน (ห่าง {dist:.0f}px / อยากอยู่ {keep:.0f}px)", ORANGE)
+                        f"🤝 ตามเพื่อน (ห่าง {dist:.0f}px / อยากอยู่ {keep:.0f}px)"
+                        + (" [สลับทิศ]" if flip[0] else ""), ORANGE)
                 elif dist < near:
                     go(-dx, -dy)              # ประชิดเกินไป — ถอยออกมาหน่อย
                     self._set_walk_status(
