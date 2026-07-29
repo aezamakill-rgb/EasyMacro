@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.38.0"
+APP_VERSION = "1.39.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -379,6 +379,8 @@ WALK_PATTERNS = {
     "🔤 ตัวอักษร A-Z": "letter",
     # เดินเข้าหาจุดแดง (มอน) บนแผนที่ แล้วกลับมายืนจุดเดิมเมื่อมอนตาย — ไม่ยุ่งกับการตี
     "🎯 หามอน+กลับจุดเดิม": "chase",
+    # เดินตามเพื่อนร่วมปาร์ตี้ (จุดฟ้าบนแผนที่ย่อ) โดยเว้นระยะห่างที่ตั้งไว้
+    "🤝 ตามเพื่อน": "follow",
 }
 
 # วิธีสั่งเดินของแท็บ "เดิน+จุดยืน" — เลือกแยกจากแท็บบอทได้ (ผู้ใช้ขอ 2026-07-28:
@@ -1369,6 +1371,28 @@ def steer_around_blocked(dirs, mask, pc, reach, thresh=0.28):
     # ขยายเป็นระยะจริงก่อนแปลงเป็นทิศ (farm_direction คิดจากพิกเซล ไม่ใช่เวกเตอร์หน่วย)
     out = farm_direction(best[0] * reach, best[1] * reach, 3.0)
     return out or dirs
+
+
+def find_party_dots(minimap_bgr, pc, self_r=45):
+    """หาเพื่อนร่วมปาร์ตี้บนแผนที่ย่อ -> [(x, y, area)] เรียงจากใกล้เราไปไกล
+
+    วัดจากจอจริง 2026-07-29: ในปาร์ตี้ เพื่อนขึ้นเป็น "จุดกลมสีฟ้า" บนแผนที่ย่อ
+    (ตัวเราเองเป็นลูกศรฟ้าใหญ่ตรงกลาง) — ใช้ตัวจับจุดฟ้าตัวเดียวกับจุดวาร์ป
+    แล้วคัดออก 2 อย่าง: จุดที่ทับตัวเราเอง และไอคอนมุมขวาล่างของแผนที่
+    (ปุ่มแผนที่โลก/ย้อนกลับ มีสีฟ้าปนอยู่)
+
+    รัศมี 45px เพราะลูกศรตัวเราสูงเกือบ 40px — วัดจากภาพจริงตอนอยู่ในปาร์ตี้:
+    ส่วนหัวลูกศรถูกจับเป็นจุดฟ้าคนละก้อนที่ห่างจากจุดกึ่งกลางตัวเราถึง 40px"""
+    h, w = minimap_bgr.shape[:2]
+    out = []
+    for x, y, a in find_blue_dots(minimap_bgr):
+        if (x - pc[0]) ** 2 + (y - pc[1]) ** 2 <= self_r ** 2:
+            continue                      # ตัวเราเอง
+        if x > w * 0.66 and y > h * 0.76:
+            continue                      # โซนไอคอนมุมขวาล่าง
+        out.append((x, y, a))
+    out.sort(key=lambda p: (p[0] - pc[0]) ** 2 + (p[1] - pc[1]) ** 2)
+    return out
 
 
 def find_blue_dots(minimap_bgr, min_area=2, max_area=None, center_ignore=0):
@@ -3928,6 +3952,17 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(row_in, text="(จอย = สติ๊กอนาล็อก ได้ทุกองศา / คีย์บอร์ด = WASD 8 ทิศ)",
                      text_color="#888888").pack(side="left", padx=8)
 
+        row_fw = ctk.CTkFrame(box)
+        row_fw.pack(fill="x", pady=6)
+        ctk.CTkLabel(row_fw, text="🤝 ตามเพื่อนห่าง", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 6), pady=10)
+        self.follow_gap = ctk.CTkEntry(row_fw, width=80, justify="center")
+        self.follow_gap.insert(0, "25")
+        self.follow_gap.pack(side="left")
+        ctk.CTkLabel(row_fw, text="px บนแผนที่ย่อ  (ใช้กับรูปแบบ 🤝 ตามเพื่อน — เพื่อนสายแทงค์"
+                                  " ตั้งไกลหน่อยจะได้ไม่โดนรุม)",
+                     text_color="#888888").pack(side="left", padx=8)
+
         row2 = ctk.CTkFrame(box)
         row2.pack(fill="x", pady=6)
         ctk.CTkLabel(row2, text="⏱️ เดินช่วงละ", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 6), pady=10)
@@ -4013,6 +4048,9 @@ class EasyMacroApp(ctk.CTk):
             self.walk_running.set()
             if seq == "chase":
                 threading.Thread(target=self._walk_chase_loop, args=(step,),
+                                 daemon=True).start()
+            elif seq == "follow":
+                threading.Thread(target=self._walk_follow_loop, args=(step,),
                                  daemon=True).start()
             else:
                 threading.Thread(target=self._walk_loop, args=(seq, step, pause),
@@ -4284,6 +4322,114 @@ class EasyMacroApp(ctk.CTk):
             release()
             self._walk_at_rest.set()
         self.after(0, self._update_walk_ui)
+
+    def _walk_follow_loop(self, step):
+        """เดินตามเพื่อนร่วมปาร์ตี้ (จุดฟ้าบนแผนที่ย่อ) โดยเว้นระยะห่างที่ตั้งไว้
+
+        ทำเพื่อไปซัพพอร์ตเพื่อน: ตามให้ทันแต่ไม่ประชิดจนเกินไป (เพื่อนสายแทงค์ยืน
+        กลางกองมอน ถ้าเราเข้าไปติดตัวจะโดนรุมตาย) — ไกลกว่าระยะที่ตั้ง = เดินเข้าไป,
+        ใกล้กว่าครึ่งของระยะ = ถอยออก, อยู่ในช่วงที่พอดี = ยืนนิ่งซัพพอร์ต"""
+        region = list(self.aim_region)
+        pad_on = self._walk_pad_on()
+        ms = map_scale(region[2] - region[0])
+        keep = max(6.0, self._follow_gap_val() * ms)   # ระยะห่างที่อยากรักษาไว้
+        near = keep * 0.55                             # ใกล้กว่านี้ = ถอยออก
+        held = []
+        lost_since = None
+
+        def release():
+            if pad_on:
+                self._pad.move(0, 0)
+            for k in held:
+                try:
+                    pydirectinput.keyUp(k)
+                except Exception:
+                    pass
+            held.clear()
+
+        def go(dx, dy):
+            dirs = farm_direction(dx, dy, 3.0)
+            if pad_on:
+                cal = self._pad_cal
+                v = (PadController.vec_from_cal(cal, dx, dy) if cal
+                     else self.keys_to_vec(dirs_to_keys(dirs, False, False)))
+                self._pad.move(v[0], v[1])
+                return
+            want = dirs_to_keys(dirs, bool(self.walk_swap_lr.get()),
+                                bool(self.walk_swap_ud.get()))
+            for k in list(held):
+                if k not in want:
+                    try:
+                        pydirectinput.keyUp(k)
+                    except Exception:
+                        pass
+                    held.remove(k)
+            for k in want:
+                if k not in held:
+                    try:
+                        pydirectinput.keyDown(k)
+                    except Exception:
+                        pass
+                    held.append(k)
+
+        try:
+            while self.walk_running.is_set():
+                while ((self.walk_paused.is_set() or self.relog_active.is_set())
+                        and self.walk_running.is_set()):
+                    release()
+                    time.sleep(0.1)
+                if not self.walk_running.is_set():
+                    break
+                frame = grab_bgr(region)
+                if not minimap_visible(frame):
+                    release()
+                    self._set_walk_status("🗺 มองไม่เห็นแผนที่ย่อ — รอจนกว่าจะเห็น", ORANGE)
+                    self._sleep_unless_stopped(self.walk_running, 1.0)
+                    continue
+                pc = find_player_dot(frame)
+                if pc is None:
+                    self._sleep_unless_stopped(self.walk_running, 0.2)
+                    continue
+                mates = find_party_dots(mask_ui_icons(frame), pc)
+                if not mates:
+                    release()
+                    lost_since = lost_since or time.time()
+                    gone = int(time.time() - lost_since)
+                    self._set_walk_status(
+                        f"👀 ไม่เห็นเพื่อนบนแผนที่ ({gone} วิ) — เข้าปาร์ตี้อยู่ไหม? "
+                        f"หรือเพื่อนออกนอกระยะแผนที่", ORANGE)
+                    self._sleep_unless_stopped(self.walk_running, 0.6)
+                    continue
+                lost_since = None
+                fx, fy, _a = mates[0]          # เพื่อนที่ใกล้เราที่สุด
+                dx, dy = fx - pc[0], fy - pc[1]
+                dist = (dx * dx + dy * dy) ** 0.5
+                if dist > keep:
+                    go(dx, dy)
+                    self._set_walk_status(
+                        f"🤝 ตามเพื่อน (ห่าง {dist:.0f}px / อยากอยู่ {keep:.0f}px)", ORANGE)
+                elif dist < near:
+                    go(-dx, -dy)              # ประชิดเกินไป — ถอยออกมาหน่อย
+                    self._set_walk_status(
+                        f"↔️ ใกล้เพื่อนเกินไป (ห่าง {dist:.0f}px) — ถอยออก", ORANGE)
+                else:
+                    release()
+                    self._set_walk_status(
+                        f"✅ อยู่ข้างเพื่อนระยะพอดี (ห่าง {dist:.0f}px) — ซัพพอร์ตได้เลย", GREEN)
+                self._walk_at_rest.set()
+                self._sleep_unless_stopped(self.walk_running, max(0.08, min(step, 0.3)))
+        except Exception as e:
+            self._set_walk_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+        finally:
+            release()
+            self._walk_at_rest.set()
+        self.after(0, self._update_walk_ui)
+
+    def _follow_gap_val(self):
+        try:
+            return max(8.0, float(self.follow_gap.get()))
+        except (ValueError, AttributeError):
+            return 25.0
 
     def _set_walk_status(self, text, color=None):
         self.after(0, lambda: self.walk_status.configure(
@@ -11178,6 +11324,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.buff_full_n, "buff_full_n"),
                                (self.macro_loops, "macro_loops"),
                                (self.walk_step, "walk_step"),
+                               (self.follow_gap, "follow_gap"),
                                (self.walk_letters, "walk_letters"),
                                (self.walk_pause, "walk_pause"),
                                (self.anchor_interval, "anchor_interval"),
@@ -11378,6 +11525,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "record_moves": bool(self.record_moves.get()),
             "walk_pattern": self.walk_pattern.get(),
             "walk_input": self.walk_input.get(),
+            "follow_gap": self.follow_gap.get(),
             "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
             "walk_pause": self.walk_pause.get(),
