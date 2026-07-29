@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.37.0"
+APP_VERSION = "1.38.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -335,7 +335,6 @@ HOTKEY_ACTIONS = [
     ("walk", "🚶 เดินออโต้"),
     ("anchor", "📍 เฝ้าจุดยืน"),
     ("aim", "🤖 บอท"),
-    ("point", "🎯 เล็งมอน"),
     ("revive", "☠️ ตายเกิดใหม่"),
     ("heal", "💚 ฮีลเลือด"),
     ("grabmon", "🧠 เก็บรูปมอน (ชี้มอนแล้วกด)"),
@@ -349,7 +348,7 @@ DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
                  ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน"),
-                 ("aim", "บอท"), ("point", "เล็ง"), ("revive", "เกิดใหม่"),
+                 ("aim", "บอท"), ("revive", "เกิดใหม่"),
                  ("heal", "ฮีล")]
 
 MONSTER_FILE_PREFIX = "monster_"   # ชื่อไฟล์ภาพมอนที่บันทึกไว้ข้างๆ โปรแกรม
@@ -385,6 +384,13 @@ WALK_PATTERNS = {
 # วิธีสั่งเดินของแท็บ "เดิน+จุดยืน" — เลือกแยกจากแท็บบอทได้ (ผู้ใช้ขอ 2026-07-28:
 # เดิมต้องไปเปิดสวิตช์โหมดจอยที่แท็บบอทอย่างเดียว จะเดินด้วยจอยเฉยๆ ไม่ได้)
 WALK_INPUTS = ("ตามแท็บบอท", "⌨️ คีย์บอร์ด", "🎮 จอย")
+
+# เซิฟเวอร์ของ SpiritVale — เหมือนกันทุกคน ทุกเครื่อง (เรียงตามลำดับในหน้าเลือกเซิฟ)
+# ใส่ไว้ในโปรแกรมเลย จะได้เลือกได้ทันทีโดยไม่ต้องออกไปสแกนหน้าเลือกเซิฟก่อน
+SERVERS = ("Southeast Asia (SEA)", "Oceania (OCE)", "Europe (EU)",
+           "North America (NA)", "South America (SA)")
+# แชนแนลต่อแมพไม่เท่ากัน (บางแมพ 4 บางแมพมากกว่า) — เผื่อให้เลือกได้ถึง 20
+CHANNELS = tuple(str(i) for i in range(1, 21))
 
 # เส้นทางเดินรูปตัวอักษร A-Z — แต่ละช่วงคือปุ่มที่กดค้างพร้อมกัน 1 ก้าว
 # ลากเป็นเส้นต่อเนื่องเหมือนเขียนตัวอักษร (ยกปากกาไม่ได้ ตัวที่ต้องยกจะเดินย้อนกลับแทน)
@@ -3299,7 +3305,10 @@ class EasyMacroApp(ctk.CTk):
         tab_macro = self.tabs.add("🎬 มาโคร")
         tab_walk = self.tabs.add("🚶 เดิน+จุดยืน")   # เดินออโต้กับเฝ้าจุดยืนทำงานคู่กัน — รวมแท็บเดียว
         tab_aim = self.tabs.add("🤖 บอท")
-        tab_point = self.tabs.add("🎯 เล็งมอน")
+        # แท็บ "เล็งมอน" ถอดออกแล้ว (v1.38.0) — ผู้ใช้ยืนยันว่าใช้งานจริงไม่ได้
+        # ยังสร้างหน้าตาของมันไว้ใน "เฟรมซ่อน" เพราะ config เก่า/โค้ดส่วนอื่นยังอ้างถึงช่อง
+        # ของแท็บนี้อยู่ — ซ่อนไว้จึงปลอดภัยกว่าไล่ลบทิ้งทั้งสาย
+        self._hidden_point_frame = ctk.CTkFrame(self)
         tab_revive = self.tabs.add("☠️ เกิดใหม่")
         tab_heal = self.tabs.add("💚 ฮีล")
         # แท็บ Data ซ่อนไว้ก่อน — เข้าแล้วหน่วง+ข้อมูลยังไม่ดีพอ ค่อยปรับปรุงทีหลัง
@@ -3312,7 +3321,8 @@ class EasyMacroApp(ctk.CTk):
         self._build_macro_tab(tab_macro)
         self._build_walk_tab(tab_walk)
         self._build_aim_tab(tab_aim)
-        self._build_point_tab(tab_point)
+        self._build_point_tab(self._hidden_point_frame)   # ซ่อน ไม่ผูกกับแท็บ
+
         self._build_revive_tab(tab_revive)
         self._build_heal_tab(tab_heal)
         if tab_data is not None:
@@ -3582,24 +3592,20 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(head, text="กดทุกๆ (วินาที)", width=110).pack(side="left", padx=4)
         ctk.CTkLabel(head, text="สถานะ").pack(side="left", padx=8)
 
-        # ช่องบัพ 5 ช่อง
+        # ช่องบัพ — เริ่ม 5 ช่อง กดปุ่ม ➕ เพิ่มได้เรื่อยๆ (สายพระ/ซัพบัพเยอะ 5 ช่องไม่พอ)
         self.buff_rows = []
+        self._buff_holder = ctk.CTkFrame(box, fg_color="transparent")
+        self._buff_holder.pack(fill="x")
         for i in range(5):
-            row = ctk.CTkFrame(box)
-            row.pack(fill="x", pady=3)
-            enabled = ctk.CTkCheckBox(row, text="", width=50)
-            enabled.pack(side="left", padx=(14, 0), pady=7)
-            key = ctk.CTkEntry(row, width=90, justify="center",
-                               placeholder_text=f"เช่น f{i + 1}")
-            key.pack(side="left", padx=(4, 2))
-            self._pad_pick_btn(row, key).pack(side="left", padx=(0, 4))
-            secs = ctk.CTkEntry(row, width=110, justify="center",
-                                placeholder_text="เช่น 60")
-            secs.pack(side="left", padx=4)
-            status = ctk.CTkLabel(row, text="—", text_color="#888888", anchor="w")
-            status.pack(side="left", padx=8, fill="x", expand=True)
-            self.buff_rows.append({"enabled": enabled, "key": key,
-                                   "secs": secs, "status": status})
+            self._add_buff_row(i)
+        addrow = ctk.CTkFrame(box, fg_color="transparent")
+        addrow.pack(fill="x", pady=(2, 0))
+        ctk.CTkButton(addrow, text="➕ เพิ่มช่องบัพ", width=150, fg_color="#444444",
+                      hover_color="#555555", command=lambda: self._add_buff_row()
+                      ).pack(side="left", padx=(14, 6), pady=4)
+        self.buff_count_label = ctk.CTkLabel(addrow, text=f"ตอนนี้มี {len(self.buff_rows)} ช่อง",
+                                             text_color="#888888")
+        self.buff_count_label.pack(side="left", padx=6)
 
         rowg = ctk.CTkFrame(box)
         rowg.pack(fill="x", pady=(6, 0))
@@ -3748,6 +3754,27 @@ class EasyMacroApp(ctk.CTk):
             threading.Thread(target=self._buff_loop, args=(buffs, gap, bg_hwnd),
                              daemon=True).start()
         self._update_buff_ui()
+
+    def _add_buff_row(self, i=None):
+        """สร้างช่องบัพ 1 แถว — กด ➕ เพิ่มได้ไม่จำกัด (พระบัพ 10+ ตัวก็ใส่ครบ)"""
+        i = len(self.buff_rows) if i is None else i
+        row = ctk.CTkFrame(self._buff_holder)
+        row.pack(fill="x", pady=3)
+        enabled = ctk.CTkCheckBox(row, text="", width=50)
+        enabled.pack(side="left", padx=(14, 0), pady=7)
+        key = ctk.CTkEntry(row, width=90, justify="center",
+                           placeholder_text=f"เช่น f{i + 1}")
+        key.pack(side="left", padx=(4, 2))
+        self._pad_pick_btn(row, key).pack(side="left", padx=(0, 4))
+        secs = ctk.CTkEntry(row, width=110, justify="center", placeholder_text="เช่น 60")
+        secs.pack(side="left", padx=4)
+        status = ctk.CTkLabel(row, text="—", text_color="#888888", anchor="w")
+        status.pack(side="left", padx=8, fill="x", expand=True)
+        self.buff_rows.append({"enabled": enabled, "key": key, "secs": secs,
+                               "status": status, "frame": row})
+        if hasattr(self, "buff_count_label"):
+            self.buff_count_label.configure(text=f"ตอนนี้มี {len(self.buff_rows)} ช่อง")
+        return self.buff_rows[-1]
 
     def _buff_loop(self, buffs, gap, bg_hwnd=None):
         """กดบัพทีละตัวตามคิว — บัพร่ายพร้อมกันไม่ได้ เลยเว้นช่วง gap วิ หลังร่ายแต่ละตัว
@@ -7044,16 +7071,30 @@ class EasyMacroApp(ctk.CTk):
                       ).pack(side="left", padx=(10, 6), pady=6)
         self.login_char_label = ctk.CTkLabel(chr_row, text="", text_color="#888888")
         self.login_char_label.pack(side="left", padx=8)
-        # เลือกเซิฟเวอร์ที่จะใช้ตอนล็อกอินกลับ — สแกนตาราง 5 เซิฟมาให้เลือก (เห็น ping/คน)
+        # เลือกเซิฟเวอร์: รายชื่อเซิฟเหมือนกันทุกคน ใส่ไว้ในโปรแกรมแล้ว เลือกได้เลย
+        # ไม่ต้องออกไปสแกนหน้าเลือกเซิฟก่อน (ยังมีปุ่มสแกนไว้เผื่อเกมเพิ่มเซิฟใหม่)
         srv_row = ctk.CTkFrame(box)
         srv_row.pack(fill="x", pady=2)
-        ctk.CTkButton(srv_row, text="🌏 สแกน+เลือกเซิร์ฟ", width=170, fg_color="#444444",
+        ctk.CTkLabel(srv_row, text="🌏 เซิร์ฟเวอร์", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(10, 6), pady=6)
+        self.relog_server = ctk.CTkOptionMenu(srv_row, values=list(SERVERS), width=210,
+                                              command=self._pick_server_name)
+        self.relog_server.set(SERVERS[0])
+        self.relog_server.pack(side="left", padx=2)
+        ctk.CTkLabel(srv_row, text="🔀 แชนแนล", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(14, 4))
+        self.relog_channel = ctk.CTkOptionMenu(srv_row, values=["ไม่เปลี่ยน"] + list(CHANNELS),
+                                               width=110, command=lambda _v: self._save_config())
+        self.relog_channel.set("ไม่เปลี่ยน")
+        self.relog_channel.pack(side="left", padx=2)
+        ctk.CTkButton(srv_row, text="🌏 สแกนใหม่", width=110, fg_color="#444444",
                       hover_color="#555555", command=self._scan_login_servers
-                      ).pack(side="left", padx=(10, 6), pady=6)
-        self.login_server_label = ctk.CTkLabel(srv_row, text="", text_color="#888888")
-        self.login_server_label.pack(side="left", padx=8)
-        ctk.CTkLabel(box, text="สแกนกดตอนอยู่ในเกมได้เลย — บอทออกไปดูหน้านั้น สแกนเสร็จพากลับที่เดิมเอง\n"
-                              "(เปิดหน้าเลือกตัวละคร/เซิฟค้างไว้แล้วค่อยกดก็ได้)",
+                      ).pack(side="left", padx=(10, 6))
+        self.login_server_label = ctk.CTkLabel(box, text="", text_color="#888888")
+        self.login_server_label.pack(anchor="w", padx=12)
+        ctk.CTkLabel(box, text="สแกนตัวละครกดตอนอยู่ในเกมได้เลย — บอทออกไปดูหน้าเลือกตัวละคร แล้วพากลับที่เดิมเอง\n"
+                              "เซิร์ฟเวอร์ไม่ต้องออกไปสแกนแล้ว (รายชื่อเหมือนกันทุกคน อยู่ในโปรแกรมให้แล้ว)\n"
+                              "ตั้งแชนแนลไว้ = ล็อกอินกลับเสร็จจะสลับไปแชนแนลนั้นให้เอง",
                      text_color="#888888", justify="left").pack(anchor="w", padx=8, pady=(0, 2))
 
         # เข้าเกมกลับมาแล้วเปิดฟังก์ชันไหนต่อ (ตัวที่เปิดค้างไว้อยู่แล้วกลับมาทำงานเองเสมอ)
@@ -8701,6 +8742,13 @@ class EasyMacroApp(ctk.CTk):
             wins = find_game_windows(title)
             if wins:
                 cfg["hwnd"] = wins[0][0]
+            # ตั้งแชนแนลไว้ = สลับให้เลยหลังเข้าเกม (จุดตายเดิมอาจมีคนแย่ง/มอนโดนเก็บหมด)
+            chi = self._relog_channel_idx()
+            if chi is not None:
+                try:
+                    self.switch_channel(chi, st)
+                except Exception:
+                    pass
             st("✅ กลับเข้าเกมแล้ว — เกิดจุดเดิม เลือดเต็ม", GREEN)
             return True
         finally:
@@ -9141,6 +9189,22 @@ class EasyMacroApp(ctk.CTk):
                           hover_color="#444466",
                           command=lambda i=idx, nb=name_bgr: self._pick_login_server(i, nb, win)
                           ).pack(fill="x", padx=10, pady=3)
+
+    def _pick_server_name(self, name):
+        """เลือกเซิฟจากรายชื่อในโปรแกรม -> จำเลขช่องไว้ใช้ตอนล็อกอินกลับ"""
+        try:
+            self._relog_server_idx = list(SERVERS).index(name)
+        except ValueError:
+            self._relog_server_idx = 0
+        self._save_config()
+        self.login_server_label.configure(
+            text=f"✅ จะเลือก {name} (ช่องที่ {self._relog_server_idx + 1}) ทุกครั้งที่ล็อกอินกลับ",
+            text_color=GREEN)
+
+    def _relog_channel_idx(self):
+        """แชนแนลที่ตั้งให้สลับไปหลังล็อกอินกลับ (None = ไม่เปลี่ยน)"""
+        v = self.relog_channel.get() if hasattr(self, "relog_channel") else "ไม่เปลี่ยน"
+        return (int(v) - 1) if v.isdigit() else None
 
     def _pick_login_server(self, idx, name_bgr, win):
         """จำเซิฟที่เลือก: เก็บภาพชื่อภูมิภาคไว้เทียบหาแถวตอนล็อกอินกลับ + จำเลขช่องกันเหนียว"""
@@ -10083,7 +10147,7 @@ class EasyMacroApp(ctk.CTk):
         self._update_record_btn()
         labels = {"clicker": "ออโต้คลิก", "spammer": "กดปุ่มรัว", "record": "อัดมาโคร",
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
-                  "anchor": "จุดยืน", "aim": "บอท", "point": "เล็งมอน",
+                  "anchor": "จุดยืน", "aim": "บอท",
                   "revive": "ตายเกิดใหม่", "heal": "ฮีลเลือด", "grabmon": "เก็บรูปมอน",
                   "combo": "ปุ่มรวม"}
         # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
@@ -10103,7 +10167,6 @@ class EasyMacroApp(ctk.CTk):
                   ("เดินออโต้", self.walk_running),
                   ("เฝ้าจุดยืน", self.anchor_running),
                   ("ฟาร์มมอน", self.aim_running),
-                  ("เล็งมอน", self.point_running),
                   ("ตายเกิดใหม่", self.revive_running),
                   ("ฮีลเลือด", self.heal_running)]
         return [name for name, ev in checks if ev.is_set()]
@@ -10639,11 +10702,11 @@ class EasyMacroApp(ctk.CTk):
     # ปุ่มในแถบย่อ: action -> ไอคอน (เรียงตามที่ใช้บ่อย)
     MINI_ACTIONS = [("clicker", "🖱️"), ("spammer", "⌨️"), ("buff", "⏰"),
                     ("play", "▶"), ("walk", "🚶"), ("anchor", "📍"),
-                    ("aim", "🌾"), ("point", "🎯"), ("revive", "☠️"), ("heal", "💚")]
+                    ("aim", "🌾"), ("revive", "☠️"), ("heal", "💚")]
     # ชื่อสั้นไว้โชว์สถานะในแถบย่อ ว่าตอนนี้ฟังก์ชันไหนทำงานอยู่
     MINI_NAMES = {"clicker": "คลิก", "spammer": "กดรัว", "buff": "บัพ",
                   "play": "มาโคร", "walk": "เดิน", "anchor": "จุดยืน",
-                  "aim": "ฟาร์ม", "point": "เล็ง", "revive": "เกิดใหม่", "heal": "ฮีล"}
+                  "aim": "ฟาร์ม", "revive": "เกิดใหม่", "heal": "ฮีล"}
 
     def _toggle_mini(self):
         if self._mini:
@@ -11205,6 +11268,10 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self._refresh_pad_picker()
             if cfg.get("buff_smart"):
                 self.buff_smart.select()
+            if cfg.get("relog_channel") in (["ไม่เปลี่ยน"] + list(CHANNELS)):
+                self.relog_channel.set(cfg["relog_channel"])
+            if 0 <= int(cfg.get("relog_server_idx", 0)) < len(SERVERS):
+                self.relog_server.set(SERVERS[int(cfg.get("relog_server_idx", 0))])
             if cfg.get("dc_on"):
                 self.dc_on.select()
                 self.after(5000, self._toggle_dc_bot)
@@ -11279,7 +11346,11 @@ start "" /d "{exe_dir}" "{exe_path}"
                 hid = saved_hk.get(action)
                 if isinstance(hid, str) and hid.partition(":")[0] in ("key", "vk", "mouse"):
                     self.hotkeys[action] = hid
-            for row, saved in zip(self.buff_rows, cfg.get("buffs", [])):
+            # บันทึกไว้กี่ช่องก็สร้างให้ครบ (เพิ่มช่องบัพเองแล้วปิดโปรแกรม ต้องไม่หาย)
+            saved_buffs = cfg.get("buffs", [])
+            while len(self.buff_rows) < len(saved_buffs):
+                self._add_buff_row()
+            for row, saved in zip(self.buff_rows, saved_buffs):
                 row["key"].delete(0, tk.END)
                 row["key"].insert(0, saved.get("key", ""))
                 row["secs"].delete(0, tk.END)
@@ -11349,6 +11420,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "relog_mode": self.relog_mode.get(),
             "relog_char_idx": self._relog_char_idx,
             "relog_server_idx": self._relog_server_idx,
+            "relog_channel": self.relog_channel.get(),
             "autoopen_on": bool(self.autoopen_on.get()),
             "relog_start_buff": bool(self.relog_start_buff.get()),
             "relog_start_spam": bool(self.relog_start_spam.get()),
