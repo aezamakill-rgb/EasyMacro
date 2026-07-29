@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.42.0"
+APP_VERSION = "1.42.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3595,6 +3595,31 @@ class EasyMacroApp(ctk.CTk):
                 c.tag_bind(tag, "<Button-1>", lambda _e, n=name: on_click(n))
         return c, items
 
+    def _collapsible(self, parent, title, opened=False):
+        """หัวข้อพับได้ -> คืนกล่องข้างในให้เอาของไปใส่ (แท็บตั้งค่ายาวมากจนหาของไม่เจอ)"""
+        wrap = ctk.CTkFrame(parent, fg_color="transparent")
+        wrap.pack(fill="x", pady=(6, 0))
+        body = ctk.CTkFrame(parent)
+        state = {"open": opened}
+
+        def toggle():
+            if state["open"]:
+                body.pack_forget()
+                btn.configure(text="▶  " + title)
+            else:
+                body.pack(fill="x", pady=(0, 4))
+                btn.configure(text="▼  " + title)
+            state["open"] = not state["open"]
+
+        btn = ctk.CTkButton(wrap, text=("▼  " if opened else "▶  ") + title,
+                            anchor="w", height=34, fg_color="#3a3a3a",
+                            hover_color="#4a4a4a", font=ctk.CTkFont(size=15, weight="bold"),
+                            command=toggle)
+        btn.pack(fill="x", padx=4)
+        if opened:
+            body.pack(fill="x", pady=(0, 4))
+        return body
+
     def _pad_pick_btn(self, parent, entry, append=False, width=34):
         """ปุ่ม 🎮 ข้างช่องกรอกปุ่ม — กดแล้วเปิดรูปจอยให้เลือก (ทุกช่องในโปรแกรมมีได้)"""
         return ctk.CTkButton(parent, text="🎮", width=width, fg_color="#444444",
@@ -5203,7 +5228,8 @@ class EasyMacroApp(ctk.CTk):
                       command=lambda: self._notify("ทดสอบแจ้งเตือน — ต่อสำเร็จ ✅")
                       ).pack(side="left", padx=(4, 8))
 
-        r_hl = ctk.CTkFrame(box)
+        box_hl = self._collapsible(box, "🩺 เฝ้าสุขภาพบอท (รายงานเข้ามือถือ)")
+        r_hl = ctk.CTkFrame(box_hl)
         r_hl.pack(fill="x", pady=4)
         self.health_on = ctk.CTkSwitch(
             r_hl, text="🩺 เฝ้าสุขภาพบอท — ส่งรายงานเข้า Discord ทุก",
@@ -5218,21 +5244,19 @@ class EasyMacroApp(ctk.CTk):
                       command=lambda: threading.Thread(target=self._health_report,
                                                        daemon=True).start()
                       ).pack(side="left", padx=(4, 8))
-        self.health_label = ctk.CTkLabel(box, text="ปิดอยู่ — เปิดไว้ตอนออกไปข้างนอก จะรู้ทันทีถ้าบอทค้าง/ตาย/หลุดเกม",
+        self.health_label = ctk.CTkLabel(box_hl, text="ปิดอยู่ — เปิดไว้ตอนออกไปข้างนอก จะรู้ทันทีถ้าบอทค้าง/ตาย/หลุดเกม",
                                          text_color="#888888", justify="left")
         self.health_label.pack(anchor="w", padx=12, pady=(0, 4))
 
-        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(10, 4))
-        ctk.CTkLabel(box, text="🤖 บอท Discord — สั่งงานจากมือถือได้ (ต้องมี Bot Token)",
-                     font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=8)
-        r_dc1 = ctk.CTkFrame(box)
+        box_dc = self._collapsible(box, "🤖 บอท Discord — สั่งงานจากมือถือ")
+        r_dc1 = ctk.CTkFrame(box_dc)
         r_dc1.pack(fill="x", pady=(2, 2))
         ctk.CTkLabel(r_dc1, text="Bot Token:", font=ctk.CTkFont(size=13)
                      ).pack(side="left", padx=(12, 4), pady=6)
         self.dc_token = ctk.CTkEntry(r_dc1, width=260, show="*",
                                      placeholder_text="วาง Bot Token จาก Discord Developer Portal")
         self.dc_token.pack(side="left", padx=2, fill="x", expand=True)
-        r_dc2 = ctk.CTkFrame(box)
+        r_dc2 = ctk.CTkFrame(box_dc)
         r_dc2.pack(fill="x", pady=2)
         ctk.CTkLabel(r_dc2, text="Channel ID:", font=ctk.CTkFont(size=13)
                      ).pack(side="left", padx=(12, 4), pady=6)
@@ -5243,7 +5267,7 @@ class EasyMacroApp(ctk.CTk):
         self.dc_owner = ctk.CTkEntry(r_dc2, width=170,
                                      placeholder_text="User ID ของคุณ (กันคนอื่นสั่ง)")
         self.dc_owner.pack(side="left", padx=2)
-        r_dc3 = ctk.CTkFrame(box)
+        r_dc3 = ctk.CTkFrame(box_dc)
         r_dc3.pack(fill="x", pady=2)
         self.dc_on = ctk.CTkSwitch(r_dc3, text="🤖 เปิดรับคำสั่งจาก Discord",
                                    font=ctk.CTkFont(size=14), command=self._toggle_dc_bot)
@@ -5254,10 +5278,10 @@ class EasyMacroApp(ctk.CTk):
                           target=lambda: self._dc_send("🤖 ทดสอบบอท Discord — ต่อสำเร็จ ✅\n"
                                                        + self.DC_HELP), daemon=True).start()
                       ).pack(side="left", padx=4)
-        self.dc_label = ctk.CTkLabel(box, text="ปิดอยู่", text_color="#888888", justify="left",
+        self.dc_label = ctk.CTkLabel(box_dc, text="ปิดอยู่", text_color="#888888", justify="left",
                                      wraplength=760)
         self.dc_label.pack(anchor="w", padx=12, pady=(0, 2))
-        ctk.CTkLabel(box, text="คำสั่ง: !สถานะ · !จอ · !เริ่ม · !หยุด · !กลับ · !แชนแนล 2 · !ช่วย\n"
+        ctk.CTkLabel(box_dc, text="คำสั่ง: !สถานะ · !จอ · !เริ่ม · !หยุด · !กลับ · !แชนแนล 2 · !ช่วย\n"
                               "วิธีเอา Token: discord.com/developers → New Application → Bot → Reset Token\n"
                               "แล้วเชิญบอทเข้าเซิร์ฟเวอร์ (OAuth2 → URL Generator → bot + Send Messages/Read History)\n"
                               "Channel ID / User ID: เปิด Developer Mode ใน Discord แล้วคลิกขวาห้อง/ชื่อตัวเอง → Copy ID",
@@ -10403,8 +10427,9 @@ class EasyMacroApp(ctk.CTk):
                       command=self._open_input_tester).pack(side="right", padx=4)
 
         self.hotkey_btns = {}
+        box_hk = self._collapsible(box, "⌨️ ตารางปุ่มลัดทั้งหมด (กดเพื่อกาง/พับ)")
         for action, label in HOTKEY_ACTIONS:
-            row = ctk.CTkFrame(box)
+            row = ctk.CTkFrame(box_hk)
             row.pack(fill="x", pady=4)
             ctk.CTkLabel(row, text=label, font=ctk.CTkFont(size=14),
                          width=150, anchor="w").pack(side="left", padx=(14, 8), pady=8)
