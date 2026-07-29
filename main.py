@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.41.1"
+APP_VERSION = "1.42.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -946,6 +946,29 @@ class PadController:
             self.pad.left_joystick_float(x_value_float=max(-1.0, min(1.0, dx / n)),
                                          y_value_float=max(-1.0, min(1.0, -dy / n)))
         self.pad.update()
+
+    def tune_walk_by_map(self, grab_map, secs=1.2):
+        """จูนทิศสติ๊กโดยวัดจาก "พื้นหลังแผนที่เลื่อน" — ใช้ได้กับเกมที่ตัวเราอยู่กลางเฟรมเสมอ
+
+        ของเดิม (tune_walk) วัดจากตำแหน่งวงตัวเราบนแผนที่ แต่เกมนี้แผนที่เลื่อนตามตัวเรา
+        วงเราจึงอยู่กลางตลอด ขยับ 0px ทุกครั้ง = จูนไม่เคยสำเร็จเลยสักครั้ง
+        (เจอต้นตอ 2026-07-30 หลังไล่บั๊ก "เดินผิดทิศ" มาหลายรอบ)"""
+        out = {}
+        for axis, (sx, sy) in (("x", (1.0, 0.0)), ("y", (0.0, 1.0))):
+            h = HomeTracker()
+            h.update(grab_map())
+            t0 = time.time()
+            while time.time() - t0 < secs:
+                self.move(sx, sy)
+                time.sleep(0.4)
+                h.update(grab_map())
+            self.move(0, 0)
+            time.sleep(0.4)
+            h.update(grab_map())
+            if h.dist() < 8:
+                return None      # ไม่ขยับ (ติดกำแพง/เกมไม่รับจอย) — จูนไม่ได้
+            out[axis] = (h.dx, h.dy)
+        return {"ex": out["x"], "ey": out["y"]}
 
     def tune_walk(self, grab_pdot, secs=1.0):
         """จูนทิศสติ๊ก: ดันสติ๊กไปขวา/ลง แล้ววัดว่าตัวละครเลื่อนบนแผนที่ไปทางไหน
@@ -4128,8 +4151,8 @@ class EasyMacroApp(ctk.CTk):
                     # กับแกนแผนที่) จูนให้ก่อนเริ่มเดิน เหมือนที่แท็บบอททำ
                     self._push_mini_log("🎮 จูนทิศสติ๊กก่อนเริ่มเดิน (เดินสั้นๆ 2 ครั้ง)...")
                     try:
-                        cal = self._pad.tune_walk(
-                            lambda: find_player_dot(mask_ui_icons(grab_bgr(self.aim_region))))
+                        cal = self._pad.tune_walk_by_map(
+                            lambda: grab_bgr(self.aim_region))
                     except Exception:
                         cal = None
                     if cal:
@@ -4740,11 +4763,11 @@ class EasyMacroApp(ctk.CTk):
                 return True
             # ทิศกลับ = ตรงข้ามกับที่เดินออกมา
             dirs = farm_direction(-hdx, -hdy, 3.0)
-            if pad_on:
-                cal = self._pad_cal
-                v = (PadController.vec_from_cal(cal, -hdx, -hdy) if cal
-                     else self.keys_to_vec(dirs_to_keys(dirs, bool(self.walk_swap_lr.get()),
-                                                        bool(self.walk_swap_ud.get()))))
+            # ใช้สติ๊กได้เฉพาะเมื่อ "จูนทิศสติ๊กแล้ว" — ไม่มีค่าจูน ทิศสติ๊กกับทิศแผนที่ไม่ตรงกัน
+            # (เอียงได้ถึง 38-71 องศา) เดินกลับยังไงก็ไม่เข้าจุด สลับทิศก็ไม่ช่วยเพราะไม่ใช่
+            # แค่กลับด้าน — กรณีนั้นใช้ WASD ที่ทิศตรงกับแกนแผนที่มากกว่า (เจอจริง 2026-07-30)
+            if pad_on and self._pad_cal:
+                v = PadController.vec_from_cal(self._pad_cal, -hdx, -hdy)
                 self._pad.move(v[0], v[1])
             else:
                 want = dirs_to_keys(dirs, bool(self.walk_swap_lr.get()),
@@ -4764,7 +4787,9 @@ class EasyMacroApp(ctk.CTk):
                             pass
                         held.append(k)
             self._set_walk_status(f"🏠 ห่างจุดที่เริ่ม {dist:.0f}px — กำลังเดินกลับ", ORANGE)
-            self._sleep_unless_stopped(self.walk_running, 0.2)
+            # ต้องเว้นจังหวะให้แผนที่เลื่อนพอที่จะวัดได้ — วัดถี่เกิน (0.2 วิ) ภาพแทบไม่ต่าง
+            # ตัววัดจะคืน 0 ทุกครั้ง ระยะเลยไม่ลดสักที (เจอจริง 2026-07-30: ค้าง 100px)
+            self._sleep_unless_stopped(self.walk_running, 0.45)
         return False
 
     def _update_walk_ui(self):
@@ -5549,7 +5574,7 @@ class EasyMacroApp(ctk.CTk):
 
             def pdot():
                 return find_player_dot(mask_ui_icons(grab_bgr(region)))
-            cal = self._pad.tune_walk(pdot)
+            cal = self._pad.tune_walk_by_map(lambda: grab_bgr(region))
         except Exception:
             cal = None
         if cal:
@@ -6782,8 +6807,7 @@ class EasyMacroApp(ctk.CTk):
             if pad_on and self._pad_cal is None and self.aim_running.is_set():
                 self._set_aim_status("🎮 จูนทิศสติ๊กก่อนเริ่ม (เดินสั้นๆ 2 ครั้ง)...", ORANGE)
                 try:
-                    pcal = self._pad.tune_walk(
-                        lambda: find_player_dot(mask_ui_icons(grab_bgr(region))))
+                    pcal = self._pad.tune_walk_by_map(lambda: grab_bgr(region))
                 except Exception:
                     pcal = None
                 if pcal:
