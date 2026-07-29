@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.39.0"
+APP_VERSION = "1.40.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -803,6 +803,7 @@ def find_monsters(frame_bgr, templates, threshold):
     return hits
 
 
+FOLLOW_NAME_FILE = os.path.join(APP_DIR, "follow_name.png")   # ภาพชื่อเพื่อนที่เลือกตาม
 AUTO_MON_DIR = os.path.join(APP_DIR, "auto_monsters")   # รูปมอนที่บอทเรียนเองระหว่างฟาร์ม
 STUCK_SHOT_DIR = os.path.join(APP_DIR, "stuck_shots")   # ภาพจอตอนบอทหาปุ่มไม่เจอ
 
@@ -1371,6 +1372,40 @@ def steer_around_blocked(dirs, mask, pc, reach, thresh=0.28):
     # ขยายเป็นระยะจริงก่อนแปลงเป็นทิศ (farm_direction คิดจากพิกเซล ไม่ใช่เวกเตอร์หน่วย)
     out = farm_direction(best[0] * reach, best[1] * reach, 3.0)
     return out or dirs
+
+
+def find_party_rows(screen_bgr):
+    """หาแถวสมาชิกปาร์ตี้จากแถบซ้ายมือ -> [(y_กลางแถบเลือด, x1, x2)] เรียงบนลงล่าง
+
+    วัดจากจอจริง 2026-07-30: แถบปาร์ตี้อยู่ซ้ายมือ แต่ละคนมี "แถบเลือดเขียวยาว"
+    (ชื่อลอยอยู่เหนือแถบขึ้นไปนิดหน่อย) — จับจากแถบเขียวจะทนกว่าจำตำแหน่งตายตัว
+    เพราะแถบปาร์ตี้เลื่อนขึ้นลงตามจำนวนไอคอนบัฟด้านบน"""
+    import numpy as np
+    h, w = screen_bgr.shape[:2]
+    x0, x1 = int(w * 0.02), int(w * 0.10)      # โซนแถบปาร์ตี้ (ซ้ายมือ)
+    y0, y1 = int(h * 0.15), int(h * 0.75)
+    zone = screen_bgr[y0:y1, x0:x1]
+    b, g, r = (zone[:, :, 0].astype(int), zone[:, :, 1].astype(int),
+               zone[:, :, 2].astype(int))
+    green = (g > 110) & (g - r > 40) & (g - b > 40)
+    frac = green.mean(axis=1)
+    rows, run = [], []
+    for i, v in enumerate(frac):
+        if v > 0.5:                            # แถวนี้เขียวเกินครึ่งความกว้างโซน = แถบเลือด
+            run.append(i)
+        elif run:
+            if len(run) >= 3:
+                rows.append((y0 + (run[0] + run[-1]) // 2, x0, x1))
+            run = []
+    if len(run) >= 3:
+        rows.append((y0 + (run[0] + run[-1]) // 2, x0, x1))
+    return rows
+
+
+def party_name_box(row_y, sw, sh):
+    """กรอบ 'ชื่อสมาชิก' ที่ลอยอยู่เหนือแถบเลือดของแถวนั้น"""
+    s = ui_scale(sh)
+    return (int(sw * 0.024), int(row_y - 34 * s), int(sw * 0.088), int(row_y - 8 * s))
 
 
 def find_party_dots(minimap_bgr, pc, self_r=45):
@@ -3959,9 +3994,13 @@ class EasyMacroApp(ctk.CTk):
         self.follow_gap = ctk.CTkEntry(row_fw, width=80, justify="center")
         self.follow_gap.insert(0, "25")
         self.follow_gap.pack(side="left")
-        ctk.CTkLabel(row_fw, text="px บนแผนที่ย่อ  (ใช้กับรูปแบบ 🤝 ตามเพื่อน — เพื่อนสายแทงค์"
-                                  " ตั้งไกลหน่อยจะได้ไม่โดนรุม)",
+        ctk.CTkLabel(row_fw, text="px  (เพื่อนสายแทงค์ตั้งไกลหน่อยจะได้ไม่โดนรุม)",
                      text_color="#888888").pack(side="left", padx=8)
+        ctk.CTkButton(row_fw, text="👥 เลือกเพื่อนที่จะตาม", width=180, fg_color="#444444",
+                      hover_color="#555555", command=self._pick_follow_mate
+                      ).pack(side="left", padx=(10, 6))
+        self.follow_name_label = ctk.CTkLabel(box, text="", text_color="#888888")
+        self.follow_name_label.pack(anchor="w", padx=12)
 
         row2 = ctk.CTkFrame(box)
         row2.pack(fill="x", pady=6)
@@ -4323,6 +4362,86 @@ class EasyMacroApp(ctk.CTk):
             self._walk_at_rest.set()
         self.after(0, self._update_walk_ui)
 
+    def _pick_follow_mate(self):
+        """สแกนรายชื่อในแถบปาร์ตี้ซ้ายมือ แล้วให้คลิกเลือกคนที่จะเดินตาม"""
+        from PIL import Image
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        frame = grab_bgr((0, 0, sw, sh))
+        rows = find_party_rows(frame)
+        if not rows:
+            self.follow_name_label.configure(
+                text="⚠️ ไม่เจอแถบปาร์ตี้ซ้ายมือ — เข้าปาร์ตี้แล้วเปิดแถบไว้ก่อนค่อยกด",
+                text_color=ORANGE)
+            return
+        win = ctk.CTkToplevel(self)
+        win.title("เลือกเพื่อนที่จะเดินตาม")
+        win.attributes("-topmost", True)
+        ctk.CTkLabel(win, text=f"เจอสมาชิกปาร์ตี้ {len(rows)} คน — คลิกคนที่จะให้เดินตาม",
+                     wraplength=420).pack(padx=10, pady=(10, 4))
+        for ry, _a, _b in rows:
+            x1, y1, x2, y2 = party_name_box(ry, sw, sh)
+            crop = frame[max(0, y1):y2, max(0, x1):x2]
+            if crop.size == 0:
+                continue
+            img = Image.fromarray(crop[:, :, ::-1])
+            cimg = ctk.CTkImage(light_image=img, dark_image=img,
+                                size=(img.width, img.height))
+            ctk.CTkButton(win, image=cimg, text="", fg_color="#333333",
+                          hover_color="#444466",
+                          command=lambda c=crop: self._save_follow_name(c, win)
+                          ).pack(fill="x", padx=10, pady=3)
+        ctk.CTkButton(win, text="🚫 ไม่เจาะจง (ตามคนที่ใกล้สุด)", fg_color="#444444",
+                      hover_color="#555555",
+                      command=lambda: self._save_follow_name(None, win)).pack(pady=8)
+
+    def _save_follow_name(self, crop, win):
+        from PIL import Image
+        if crop is None:
+            try:
+                os.remove(FOLLOW_NAME_FILE)
+            except OSError:
+                pass
+            self._follow_tpl = None
+            self.follow_name_label.configure(text="ตามเพื่อนที่อยู่ใกล้เราที่สุด (ไม่เจาะจงคน)",
+                                             text_color="#888888")
+        else:
+            try:
+                Image.fromarray(crop[:, :, ::-1]).save(FOLLOW_NAME_FILE)
+            except OSError:
+                pass
+            self._follow_tpl = crop.copy()
+            self.follow_name_label.configure(text="✅ ล็อคเพื่อนที่จะตามแล้ว (เทียบจากชื่อ)",
+                                             text_color=GREEN)
+        win.destroy()
+
+    def _follow_name_tpl(self):
+        """ภาพชื่อเพื่อนที่เลือกไว้ (โหลดจากไฟล์ครั้งแรก) หรือ None = ไม่เจาะจง"""
+        if hasattr(self, "_follow_tpl"):
+            return self._follow_tpl   # อาจเป็น None ได้ (แปลว่าเลือกไม่เจาะจง)
+        try:
+            from PIL import Image
+            import numpy as np
+            img = Image.open(FOLLOW_NAME_FILE).convert("RGB")
+            self._follow_tpl = np.array(img)[:, :, ::-1].copy()
+        except Exception:
+            self._follow_tpl = None
+        return self._follow_tpl
+
+    def _mate_name_on_screen(self):
+        """เห็นชื่อเพื่อนที่ล็อคไว้ลอยอยู่ในจอไหม -> (x, y) บนจอ หรือ None
+
+        ชื่อตัวละครจะลอยเหนือหัวเมื่อเราเข้าไปใกล้ — ใช้ยืนยันว่าจุดฟ้าที่กำลังตาม
+        เป็นคนที่เลือกไว้จริง (ปาร์ตี้หลายคนจุดฟ้าก็หลายจุด)"""
+        tpl = self._follow_name_tpl()
+        if tpl is None:
+            return None
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        # ค้นเฉพาะ "กลางสนาม" — ตัดแถบปาร์ตี้ซ้ายมือออก ไม่งั้นจะไปเจอชื่อในแถบปาร์ตี้
+        # (ซึ่งขึ้นตลอดเวลาไม่ว่าเพื่อนจะอยู่ใกล้หรือไกล) แล้วนึกว่าอยู่ข้างคนที่ใช่แล้ว
+        x0 = int(sw * 0.13)
+        hit = find_cue(grab_bgr((x0, 0, sw, int(sh * 0.85))), tpl, 0.72)
+        return (hit[0] + x0, hit[1]) if hit else None
+
     def _walk_follow_loop(self, step):
         """เดินตามเพื่อนร่วมปาร์ตี้ (จุดฟ้าบนแผนที่ย่อ) โดยเว้นระยะห่างที่ตั้งไว้
 
@@ -4336,6 +4455,8 @@ class EasyMacroApp(ctk.CTk):
         near = keep * 0.55                             # ใกล้กว่านี้ = ถอยออก
         held = []
         lost_since = None
+        skip = []          # [(x, y, หมดอายุ)] จุดฟ้าที่พิสูจน์แล้วว่าไม่ใช่คนที่เลือก
+        name_ok = 0.0      # เห็นชื่อคนที่เลือกล่าสุดเมื่อไหร่
 
         def release():
             if pad_on:
@@ -4401,7 +4522,29 @@ class EasyMacroApp(ctk.CTk):
                     self._sleep_unless_stopped(self.walk_running, 0.6)
                     continue
                 lost_since = None
-                fx, fy, _a = mates[0]          # เพื่อนที่ใกล้เราที่สุด
+                # ปาร์ตี้หลายคน = จุดฟ้าหลายจุด — ถ้าล็อคชื่อไว้ ให้เข้าไปดูใกล้ๆ ทีละจุด
+                # พอถึงระยะที่ชื่อลอยขึ้นเหนือหัว ก็เทียบว่าใช่คนที่เลือกไหม ไม่ใช่ก็ข้ามไป
+                # จุดถัดไปชั่วคราว (ชื่อในจอเห็นได้เฉพาะตอนอยู่ใกล้ ตามที่ผู้ใช้บอก)
+                mates = [m for m in mates
+                         if all((m[0] - bx) ** 2 + (m[1] - by) ** 2 > (10 * ms) ** 2
+                                for bx, by, until in skip if until > time.time())]
+                if not mates:
+                    skip.clear()
+                    self._sleep_unless_stopped(self.walk_running, 0.3)
+                    continue
+                fx, fy, _a = mates[0]          # เพื่อนที่ใกล้เราที่สุด (ที่ยังไม่ถูกข้าม)
+                if self._follow_name_tpl() is not None:
+                    d0 = ((fx - pc[0]) ** 2 + (fy - pc[1]) ** 2) ** 0.5
+                    if d0 <= keep * 1.6:       # ใกล้พอที่ชื่อจะลอยขึ้นแล้ว
+                        if self._mate_name_on_screen() is None:
+                            if len(mates) > 1:
+                                skip.append((fx, fy, time.time() + 12))
+                                self._set_walk_status(
+                                    "🔎 ไม่ใช่คนที่เลือก — ไปดูอีกคน", ORANGE)
+                                self._sleep_unless_stopped(self.walk_running, 0.3)
+                                continue
+                        else:
+                            name_ok = time.time() + 8.0
                 dx, dy = fx - pc[0], fy - pc[1]
                 dist = (dx * dx + dy * dy) ** 0.5
                 if dist > keep:
@@ -4414,8 +4557,10 @@ class EasyMacroApp(ctk.CTk):
                         f"↔️ ใกล้เพื่อนเกินไป (ห่าง {dist:.0f}px) — ถอยออก", ORANGE)
                 else:
                     release()
+                    tag = " ✔ยืนยันชื่อแล้ว" if time.time() < name_ok else ""
                     self._set_walk_status(
-                        f"✅ อยู่ข้างเพื่อนระยะพอดี (ห่าง {dist:.0f}px) — ซัพพอร์ตได้เลย", GREEN)
+                        f"✅ อยู่ข้างเพื่อนระยะพอดี (ห่าง {dist:.0f}px){tag} — ซัพพอร์ตได้เลย",
+                        GREEN)
                 self._walk_at_rest.set()
                 self._sleep_unless_stopped(self.walk_running, max(0.08, min(step, 0.3)))
         except Exception as e:
