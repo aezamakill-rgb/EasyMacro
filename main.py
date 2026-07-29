@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.40.3"
+APP_VERSION = "1.40.4"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4065,6 +4065,21 @@ class EasyMacroApp(ctk.CTk):
                 # เลือกจอยไว้แต่ยังไม่ได้เปิด = เปิดให้ตรงนี้ (เปิดไม่ได้ก็ใช้ WASD ต่อ)
                 if not self._pad.start(on_log=self._push_mini_log):
                     self._push_mini_log("🎮 เปิดจอยเสมือนไม่ได้ — เดินด้วยคีย์บอร์ดแทน")
+                elif self._pad_cal is None:
+                    # ยังไม่เคยจูนทิศสติ๊ก = เดินผิดทิศ (แผนที่เกมหมุนเอียง ทิศสติ๊กไม่ตรง
+                    # กับแกนแผนที่) จูนให้ก่อนเริ่มเดิน เหมือนที่แท็บบอททำ
+                    self._push_mini_log("🎮 จูนทิศสติ๊กก่อนเริ่มเดิน (เดินสั้นๆ 2 ครั้ง)...")
+                    try:
+                        cal = self._pad.tune_walk(
+                            lambda: find_player_dot(mask_ui_icons(grab_bgr(self.aim_region))))
+                    except Exception:
+                        cal = None
+                    if cal:
+                        self._pad_cal = cal
+                        self._save_config()
+                        self._push_mini_log("🎮 จูนทิศสติ๊กเรียบร้อย")
+                    else:
+                        self._push_mini_log("⚠️ จูนทิศสติ๊กไม่สำเร็จ — เดินแบบ 8 ทิศไปก่อน")
             try:
                 step = max(0.1, float(self.walk_step.get()))
             except ValueError:
