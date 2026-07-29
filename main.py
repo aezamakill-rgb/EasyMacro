@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.42.2"
+APP_VERSION = "1.43.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3341,6 +3341,8 @@ class EasyMacroApp(ctk.CTk):
         # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
         self._relog_busy = threading.Event()      # ตั้ง = มีเธรดออก-เข้าเกมทำงานอยู่จริง
+        self._team = {}                            # สถานะเครื่องอื่นในทีม
+        self._team_next = 0.0
         self._last_channel = -1                   # แชนแนลที่สลับไปล่าสุด (ไว้วนหาแชนแนลถัดไป)
         self._walk_at_rest = threading.Event()    # ตั้ง = เดินออโต้ไม่ได้กดปุ่มค้างอยู่
         self._walk_at_rest.set()
@@ -5278,6 +5280,18 @@ class EasyMacroApp(ctk.CTk):
                           target=lambda: self._dc_send("🤖 ทดสอบบอท Discord — ต่อสำเร็จ ✅\n"
                                                        + self.DC_HELP), daemon=True).start()
                       ).pack(side="left", padx=4)
+        r_team = ctk.CTkFrame(box_dc)
+        r_team.pack(fill="x", pady=2)
+        ctk.CTkLabel(r_team, text="ชื่อเครื่องนี้:", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(12, 4), pady=6)
+        self.dc_node = ctk.CTkEntry(r_team, width=140, placeholder_text="เช่น คอมหลัก")
+        self.dc_node.pack(side="left", padx=2)
+        self.dc_team = ctk.CTkSwitch(r_team, text="🔗 เชื่อมกับเครื่องอื่นในห้องนี้",
+                                     font=ctk.CTkFont(size=14), command=self._save_config)
+        self.dc_team.pack(side="left", padx=(12, 4))
+        self.team_label = ctk.CTkLabel(box_dc, text="", text_color="#888888",
+                                       justify="left", wraplength=740)
+        self.team_label.pack(anchor="w", padx=14)
         self.dc_label = ctk.CTkLabel(box_dc, text="ปิดอยู่", text_color="#888888", justify="left",
                                      wraplength=760)
         self.dc_label.pack(anchor="w", padx=12, pady=(0, 2))
@@ -8332,6 +8346,7 @@ class EasyMacroApp(ctk.CTk):
         "`!หยุด` / `!stop` — หยุดทุกฟังก์ชันทันที\n"
         "`!กลับ` / `!relog` — ล็อกอินกลับเข้าเกม (ตอนหลุด/ตายค้าง)\n"
         "`!แชนแนล 2` / `!ch 2` — สลับไปแชนแนลที่ 2 (ไม่ใส่เลข = แชนแนลถัดไป)\n"
+        "`!ทีม` / `!team` — ดูสถานะทุกเครื่องที่เชื่อมกันอยู่\n"
         "`!ช่วย` / `!help` — รายการคำสั่งนี้")
 
     def _dc_headers(self):
@@ -8397,6 +8412,10 @@ class EasyMacroApp(ctk.CTk):
         arg = ""
         if " " in t:
             t, arg = t.split(" ", 1)
+        if t in ("ทีม", "team"):
+            self._dc_send(self._team_status_line())
+            warn = self._team_review()
+            return ("🤝 สถานะทีม:\n" + (warn or "ทุกเครื่องดูปกติดี")), False
         if t in ("ช่วย", "help", "คำสั่ง"):
             return self.DC_HELP, False
         if t in ("สถานะ", "status", "stat"):
@@ -8453,6 +8472,8 @@ class EasyMacroApp(ctk.CTk):
             try:
                 msgs = self._dc_fetch()
                 fails = 0
+                if bool(self.dc_team.get()):
+                    self._team_tick(msgs)
             except Exception as e:
                 fails += 1
                 if fails == 3:
@@ -8480,6 +8501,81 @@ class EasyMacroApp(ctk.CTk):
                     except Exception:
                         frame = None
                 self._dc_send(reply, frame)
+
+    # ---- 🔗 เชื่อมหลายเครื่องผ่านห้อง Discord (ไม่ต้องเปิดพอร์ต/หา IP) ----
+    TEAM_TAG = "[EM]"       # ขึ้นต้นข้อความสถานะ ใช้แยกจากข้อความคนคุยกัน
+    TEAM_EVERY = 60.0       # ส่งสถานะของเครื่องเราทุกกี่วิ
+    TEAM_STALE = 240.0      # ไม่ได้ข่าวจากเครื่องอื่นนานเท่านี้ = ถือว่าเงียบไปแล้ว
+
+    def _team_name(self):
+        n = self.dc_node.get().strip() if hasattr(self, "dc_node") else ""
+        return n or "เครื่องนี้"
+
+    def _team_status_line(self):
+        """สถานะย่อของเครื่องนี้ 1 บรรทัด — ให้เครื่องอื่นอ่านแล้วรู้ว่าเราเป็นยังไง"""
+        v = self._health_vitals()
+        where = ("ในเกม" if v["in_game"] else ("เกมปิด" if not v["win"] else "นอกเกม"))
+        hp = f"{v['hp']:.0f}%" if v["hp"] is not None else "?"
+        on = [n for n, ev in (("บอท", self.aim_running), ("เดิน", self.walk_running),
+                              ("กดรัว", self.spammer_running), ("บัพ", self.buff_running),
+                              ("เกิดใหม่", self.revive_running)) if ev.is_set()]
+        return (f"{self.TEAM_TAG} {self._team_name()} | {where} | เลือด {hp} | "
+                f"ทำงาน: {'+'.join(on) if on else 'ว่าง'}")
+
+    def _team_parse(self, text):
+        """แกะข้อความสถานะของเครื่องอื่น -> (ชื่อ, ที่อยู่, เลือด, งาน) หรือ None"""
+        if not text.startswith(self.TEAM_TAG):
+            return None
+        parts = [p.strip() for p in text[len(self.TEAM_TAG):].split("|")]
+        if len(parts) < 4:
+            return None
+        return parts[0], parts[1], parts[2], parts[3]
+
+    def _team_review(self):
+        """ดูสถานะเพื่อนร่วมทีมแล้วประเมินว่าควรทำอะไร -> ข้อความเตือน (หรือ None)"""
+        now = time.time()
+        live = {k: v for k, v in self._team.items() if now - v["t"] < self.TEAM_STALE}
+        if not live:
+            return None
+        warn = []
+        for name, st in live.items():
+            if "เกมปิด" in st["where"]:
+                warn.append(f"❌ {name} เกมปิดอยู่ — ต้องเปิดเกมใหม่")
+            elif "นอกเกม" in st["where"]:
+                warn.append(f"⚠️ {name} หลุดออกนอกเกม (ค้างหน้าเมนู?)")
+            elif st["hp"] not in ("?",) and st["hp"].rstrip("%").isdigit()                     and int(st["hp"].rstrip("%")) <= 1:
+                warn.append(f"☠️ {name} เลือดหมด — ยังไม่ได้เกิดใหม่")
+            elif st["job"] == "ว่าง":
+                warn.append(f"💤 {name} ไม่ได้เปิดฟังก์ชันอะไรเลย")
+        return "\n".join(warn) if warn else None
+
+    def _team_tick(self, msgs):
+        """เรียกจากลูปบอท Discord ทุกครั้งที่ดึงข้อความใหม่มา"""
+        for _mid, _uid, _uname, text in msgs:
+            got = self._team_parse(text)
+            if not got:
+                continue
+            name, where, hp, job = got
+            if name == self._team_name():
+                continue                      # ข้อความของเราเอง
+            self._team[name] = {"where": where, "hp": hp, "job": job.replace("ทำงาน:", "").strip(),
+                                "t": time.time()}
+            self.after(0, self._refresh_team_label)
+        if time.time() >= self._team_next:
+            self._team_next = time.time() + self.TEAM_EVERY
+            self._dc_send(self._team_status_line())
+            warn = self._team_review()
+            if warn:
+                self._dc_send("🤝 ตรวจทีมแล้วเจอปัญหา:\n" + warn)
+
+    def _refresh_team_label(self):
+        now = time.time()
+        rows = [f"• {n}: {v['where']} เลือด {v['hp']} ({v['job']})"
+                for n, v in self._team.items() if now - v["t"] < self.TEAM_STALE]
+        self.team_label.configure(
+            text=("เครื่องอื่นในทีม:\n" + "\n".join(rows)) if rows
+            else "ยังไม่เห็นเครื่องอื่นในห้องนี้ (เปิดบอท Discord ที่อีกเครื่องด้วย)",
+            text_color=GREEN if rows else "#888888")
 
     def _toggle_dc_bot(self):
         if self.dc_on.get():
@@ -11740,6 +11836,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.dc_token, "dc_token"),
                                (self.dc_channel, "dc_channel"),
                                (self.dc_owner, "dc_owner"),
+                               (self.dc_node, "dc_node"),
                                (self.channel_secs, "channel_secs")):
                 if key in cfg:
                     entry.delete(0, tk.END)
@@ -11814,6 +11911,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.walk_leash.select()
             if cfg.get("walk_flip"):
                 self.walk_flip.select()
+            if cfg.get("dc_team"):
+                self.dc_team.select()
             if cfg.get("dc_on"):
                 self.dc_on.select()
                 self.after(5000, self._toggle_dc_bot)
@@ -11980,6 +12079,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "dc_channel": self.dc_channel.get(),
             "dc_owner": self.dc_owner.get(),
             "dc_on": bool(self.dc_on.get()),
+            "dc_node": self.dc_node.get(),
+            "dc_team": bool(self.dc_team.get()),
             "channel_on": bool(self.channel_on.get()),
             "channel_secs": self.channel_secs.get(),
             "walk_swap_lr": bool(self.walk_swap_lr.get()),
