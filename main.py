@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.42.1"
+APP_VERSION = "1.42.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -333,7 +333,6 @@ HOTKEY_ACTIONS = [
     ("play", "▶ เล่นมาโคร"),
     ("buff", "⏰ กดบัพ"),
     ("walk", "🚶 เดินออโต้"),
-    ("anchor", "📍 เฝ้าจุดยืน"),
     ("aim", "🤖 บอท"),
     ("revive", "☠️ ตายเกิดใหม่"),
     ("heal", "💚 ฮีลเลือด"),
@@ -4142,11 +4141,12 @@ class EasyMacroApp(ctk.CTk):
                                         wraplength=760)
         self.walk_status.pack(anchor="w", padx=12)
 
-        # ---- ส่วนเฝ้าจุดยืน (รวมมาไว้แท็บเดียวกับเดิน — สองระบบนี้ทำงานคู่กัน) ----
-        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(14, 4))
-        ctk.CTkLabel(box, text="📍 เฝ้าจุดยืน", font=ctk.CTkFont(size=16, weight="bold")
-                     ).pack(anchor="w", padx=8, pady=(4, 0))
-        self._build_anchor_section(box)
+        # ระบบ "เฝ้าจุดยืน" เดิมถอดออกจากหน้าแล้ว (v1.42.2) — ใช้ไม่ได้จริงเพราะวัดจาก
+        # ตำแหน่งวงตัวเราซึ่งเกมนี้อยู่กลางเฟรมเสมอ และงานของมันถูกแทนด้วยสวิตช์
+        # "🏠 ยึดจุดที่เริ่ม" ด้านบนซึ่งวัดระยะแบบสะสมทีละก้าว (ทดสอบแล้วกลับจุดได้จริง)
+        # ยังสร้าง widget ไว้ในเฟรมซ่อนเพราะ config/โค้ดส่วนอื่นยังอ้างถึงช่องของมันอยู่
+        self._hidden_anchor_frame = ctk.CTkFrame(self)
+        self._build_anchor_section(self._hidden_anchor_frame)
 
     def _walk_wants_pad(self):
         """แท็บเดิน/เฝ้าจุดยืน จะสั่งด้วยจอยไหม (ตามช่อง "เดินด้วย" ไม่ผูกกับแท็บบอท)"""
