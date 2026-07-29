@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.40.7"
+APP_VERSION = "1.41.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4777,6 +4777,15 @@ class EasyMacroApp(ctk.CTk):
         การหาตัวเรา(ที่นิ่งกลางเสมอ) เยอะ"""
         from PIL import Image
         bgr = grab_bgr(self.anchor_region)
+        # วิธีหลัก: เทียบ "วงตัวเราบนแผนที่ย่อ" กับตำแหน่งตอนมาร์คจุดไว้
+        # (เปลี่ยนมาใช้อันนี้ 2026-07-30 ตามที่ผู้ใช้เจอปัญหา: วิธีเดิมเทียบภาพพื้นหลัง
+        #  ทั้งกรอบ พอฟาร์มไปมอนเดินไปมา/เอฟเฟกต์สกิลบัง ภาพอ้างอิงเพี้ยนแล้วระบบคิดว่า
+        #  หลุดจุดตลอด เดินมั่วไปเรื่อย — ตำแหน่งวงตัวเราไม่สนใจฉากรอบตัวเลย จึงนิ่งกว่ามาก)
+        if self._anchor_dot is not None:
+            pc = find_player_dot(bgr)
+            if pc is not None:
+                return (self._anchor_dot[0] - pc[0], self._anchor_dot[1] - pc[1])
+        # หาวงตัวเราไม่เจอ (โดนจุดมอนทับ/แผนที่ถูกบัง) — ค่อยใช้วิธีเทียบภาพพื้นหลังแทน
         cur = Image.fromarray(bgr[:, :, ::-1]).convert("L")
         return _minimap_shift(self._anchor_img, cur)
 
