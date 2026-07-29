@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.41.0"
+APP_VERSION = "1.41.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1372,6 +1372,44 @@ def steer_around_blocked(dirs, mask, pc, reach, thresh=0.28):
     # ขยายเป็นระยะจริงก่อนแปลงเป็นทิศ (farm_direction คิดจากพิกเซล ไม่ใช่เวกเตอร์หน่วย)
     out = farm_direction(best[0] * reach, best[1] * reach, 3.0)
     return out or dirs
+
+
+class HomeTracker:
+    """รู้ว่าตอนนี้ห่างจาก "จุดที่มาร์คไว้" กี่พิกเซล แม้จุดนั้นจะหลุดออกนอกเฟรมแผนที่ไปแล้ว
+
+    เกมนี้แผนที่ย่อเลื่อนตามตัวเรา (ตัวเราอยู่กลางเฟรมเสมอ) จะเทียบ "วงตัวเรา" ไม่ได้เลย
+    และการเทียบภาพปัจจุบันกับภาพตอนมาร์ค (ห่างกันเป็นนาที) ก็เพี้ยนเพราะฉากเปลี่ยนหมด
+    วิธีนี้จึงวัดทีละก้าว: เทียบภาพเฟรมนี้กับเฟรมก่อนหน้า (ห่างกันเสี้ยววินาที ฉากแทบไม่
+    เปลี่ยน) ว่าพื้นหลังเลื่อนไปเท่าไหร่ แล้วบวกสะสมไว้ = ระยะจากจุดมาร์คจริง
+    (ผู้ใช้เสนอแนวทางนี้เอง 2026-07-30)"""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.dx = 0.0          # ตอนนี้อยู่ห่างจากจุดมาร์คเท่าไหร่ (พิกัดแผนที่)
+        self.dy = 0.0
+        self._prev = None      # ภาพแผนที่เฟรมก่อนหน้า (ระดับเทา)
+
+    def update(self, minimap_bgr):
+        """อัปเดตด้วยภาพแผนที่เฟรมล่าสุด -> (dx, dy) ระยะจากจุดมาร์ค"""
+        try:
+            from PIL import Image
+            cur = Image.fromarray(minimap_bgr[:, :, ::-1]).convert("L")
+            if self._prev is not None:
+                sx, sy = _minimap_shift(self._prev, cur)
+                # พื้นหลังเลื่อนไปทางไหน = เราเดินไปทางตรงข้าม
+                step = (sx * sx + sy * sy) ** 0.5
+                if step < 40:      # ก้าวใหญ่ผิดปกติ = วาร์ป/ฉากเปลี่ยน ไม่นับ กันค่าเพี้ยน
+                    self.dx -= sx
+                    self.dy -= sy
+            self._prev = cur
+        except Exception:
+            pass
+        return self.dx, self.dy
+
+    def dist(self):
+        return (self.dx * self.dx + self.dy * self.dy) ** 0.5
 
 
 def find_party_rows(screen_bgr):
@@ -4000,6 +4038,17 @@ class EasyMacroApp(ctk.CTk):
         self.follow_gap.insert(0, "25")
         self.follow_gap.pack(side="left")
         ctk.CTkLabel(row_fw, text="px", text_color="#888888").pack(side="left", padx=(4, 8))
+        row_home = ctk.CTkFrame(box)
+        row_home.pack(fill="x", pady=6)
+        self.walk_leash = ctk.CTkSwitch(row_home, text="🏠 ยึดจุดที่เริ่ม — ห่างเกิน",
+                                        font=ctk.CTkFont(size=14), command=self._save_config)
+        self.walk_leash.pack(side="left", padx=(12, 6), pady=8)
+        self.walk_leash_px = ctk.CTkEntry(row_home, width=70, justify="center")
+        self.walk_leash_px.insert(0, "70")
+        self.walk_leash_px.pack(side="left")
+        ctk.CTkLabel(row_home, text="px ให้เดินกลับ (ใช้ได้กับทุกรูปแบบเดิน)",
+                     text_color="#888888").pack(side="left", padx=8)
+
         self.walk_flip = ctk.CTkSwitch(row_fw, text="🔄 สลับทิศเดิน",
                                        font=ctk.CTkFont(size=14), command=self._save_config)
         self.walk_flip.pack(side="left", padx=(14, 4))
@@ -4177,6 +4226,8 @@ class EasyMacroApp(ctk.CTk):
 
     def _walk_loop(self, seq, step, pause):
         held = []
+        home = HomeTracker()       # รู้ระยะจากจุดที่เริ่มเดิน (สะสมทีละก้าว)
+        leash = self._walk_leash_px() if bool(self.walk_leash.get()) else 0
         # เปิดโหมดจอยไว้ = เดินด้วยสติ๊กด้วย (ไม่ต้องกดปุ่มค้าง ทิศนุ่มกว่า)
         pad_on = self._walk_pad_on()
         # เดินด้วยคีย์บอร์ด: เช็คก้าวแรกๆ ว่าตัวละครขยับจริงไหม — ถ้าเกมตั้ง input
@@ -4195,6 +4246,13 @@ class EasyMacroApp(ctk.CTk):
                         time.sleep(0.05)
                     if not self.walk_running.is_set():
                         break
+                    # ยึดจุดที่เริ่ม: ห่างเกินที่ตั้งไว้ = หยุดเดินตามรูปแบบ กลับจุดก่อน
+                    if leash:
+                        hdx, hdy = home.update(grab_bgr(self.aim_region))
+                        if (hdx * hdx + hdy * hdy) ** 0.5 > leash:
+                            back = self._walk_go_home(home, leash, pad_on, held)
+                            if back:
+                                continue
                     self._walk_at_rest.clear()
                     if pad_on:
                         vx, vy = self.keys_to_vec(keys)
@@ -4648,6 +4706,66 @@ class EasyMacroApp(ctk.CTk):
     def _set_walk_status(self, text, color=None):
         self.after(0, lambda: self.walk_status.configure(
             text=text, text_color=color or "#888888"))
+
+    def _walk_leash_px(self):
+        try:
+            return max(20.0, float(self.walk_leash_px.get()))
+        except (ValueError, AttributeError):
+            return 70.0
+
+    def _walk_go_home(self, home, leash, pad_on, held):
+        """เดินกลับจุดที่มาร์คไว้จนเข้าใกล้พอ — คืน True เมื่อเดินกลับไปแล้ว
+
+        แทนระบบ "เฝ้าจุดยืน" เดิมที่แยกเป็นอีกฟังก์ชัน (ต้องเปิดคู่กันและแย่งปุ่มกัน)
+        ตอนนี้รวมมาเป็นสวิตช์เดียวของโหมดเดิน ใช้ได้กับทุกรูปแบบ"""
+        t0 = time.time()
+        flip = bool(self.walk_flip.get())
+        chk_d, chk_t = None, time.time()
+        while self.walk_running.is_set() and time.time() - t0 < 20:
+            hdx, hdy = home.update(grab_bgr(self.aim_region))
+            dist = (hdx * hdx + hdy * hdy) ** 0.5
+            # เดินแล้วระยะไม่ลด = ทิศกลับด้าน (ยังไม่มีค่าจูนสติ๊ก) — สลับแล้วลองใหม่
+            if time.time() - chk_t > 1.5:
+                if chk_d is not None and dist > chk_d - 2:
+                    flip = not flip
+                    self._push_mini_log("🔄 เดินกลับแล้วระยะไม่ลด — สลับทิศให้แล้ว")
+                chk_d, chk_t = dist, time.time()
+            elif chk_d is None:
+                chk_d = dist
+            if flip:
+                hdx, hdy = -hdx, -hdy
+            if dist <= leash * 0.35:
+                self._set_walk_status(f"🏠 กลับถึงจุดที่เริ่มแล้ว (ห่าง {dist:.0f}px)", GREEN)
+                home.reset()
+                return True
+            # ทิศกลับ = ตรงข้ามกับที่เดินออกมา
+            dirs = farm_direction(-hdx, -hdy, 3.0)
+            if pad_on:
+                cal = self._pad_cal
+                v = (PadController.vec_from_cal(cal, -hdx, -hdy) if cal
+                     else self.keys_to_vec(dirs_to_keys(dirs, bool(self.walk_swap_lr.get()),
+                                                        bool(self.walk_swap_ud.get()))))
+                self._pad.move(v[0], v[1])
+            else:
+                want = dirs_to_keys(dirs, bool(self.walk_swap_lr.get()),
+                                    bool(self.walk_swap_ud.get()))
+                for k in list(held):
+                    if k not in want:
+                        try:
+                            pydirectinput.keyUp(k)
+                        except Exception:
+                            pass
+                        held.remove(k)
+                for k in want:
+                    if k not in held:
+                        try:
+                            pydirectinput.keyDown(k)
+                        except Exception:
+                            pass
+                        held.append(k)
+            self._set_walk_status(f"🏠 ห่างจุดที่เริ่ม {dist:.0f}px — กำลังเดินกลับ", ORANGE)
+            self._sleep_unless_stopped(self.walk_running, 0.2)
+        return False
 
     def _update_walk_ui(self):
         hk = self._hk("walk")
@@ -11548,6 +11666,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.macro_loops, "macro_loops"),
                                (self.walk_step, "walk_step"),
                                (self.follow_gap, "follow_gap"),
+                               (self.walk_leash_px, "walk_leash_px"),
                                (self.walk_letters, "walk_letters"),
                                (self.walk_pause, "walk_pause"),
                                (self.anchor_interval, "anchor_interval"),
@@ -11642,6 +11761,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.relog_channel.set(cfg["relog_channel"])
             if 0 <= int(cfg.get("relog_server_idx", 0)) < len(SERVERS):
                 self.relog_server.set(SERVERS[int(cfg.get("relog_server_idx", 0))])
+            if cfg.get("walk_leash"):
+                self.walk_leash.select()
             if cfg.get("walk_flip"):
                 self.walk_flip.select()
             if cfg.get("dc_on"):
@@ -11752,6 +11873,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "walk_input": self.walk_input.get(),
             "follow_gap": self.follow_gap.get(),
             "walk_flip": bool(self.walk_flip.get()),
+            "walk_leash": bool(self.walk_leash.get()),
+            "walk_leash_px": self.walk_leash_px.get(),
             "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
             "walk_pause": self.walk_pause.get(),
