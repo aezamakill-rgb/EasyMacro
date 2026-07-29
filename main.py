@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.40.0"
+APP_VERSION = "1.40.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1382,8 +1382,10 @@ def find_party_rows(screen_bgr):
     เพราะแถบปาร์ตี้เลื่อนขึ้นลงตามจำนวนไอคอนบัฟด้านบน"""
     import numpy as np
     h, w = screen_bgr.shape[:2]
-    x0, x1 = int(w * 0.02), int(w * 0.10)      # โซนแถบปาร์ตี้ (ซ้ายมือ)
-    y0, y1 = int(h * 0.15), int(h * 0.75)
+    # โซนแถบปาร์ตี้ (ซ้ายมือ) — เอาแค่ช่วงต้นของแถบเลือด เพราะเลือดเพื่อนไม่เต็มก็ได้
+    # (เจอจริง 2026-07-30: เลือดเหลือ ~45% ของแถบ ถ้าวัดทั้งแถบจะไม่ผ่านเกณฑ์เลย)
+    x0, x1 = int(w * 0.022), int(w * 0.058)
+    y0, y1 = int(h * 0.15), int(h * 0.80)
     zone = screen_bgr[y0:y1, x0:x1]
     b, g, r = (zone[:, :, 0].astype(int), zone[:, :, 1].astype(int),
                zone[:, :, 2].astype(int))
@@ -1391,7 +1393,7 @@ def find_party_rows(screen_bgr):
     frac = green.mean(axis=1)
     rows, run = [], []
     for i, v in enumerate(frac):
-        if v > 0.5:                            # แถวนี้เขียวเกินครึ่งความกว้างโซน = แถบเลือด
+        if v > 0.55:                           # เขียวเกินครึ่งของช่วงต้นแถบ = แถบเลือดสมาชิก
             run.append(i)
         elif run:
             if len(run) >= 3:
