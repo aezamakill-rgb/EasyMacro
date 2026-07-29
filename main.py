@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.40.6"
+APP_VERSION = "1.40.7"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3965,18 +3965,21 @@ class EasyMacroApp(ctk.CTk):
 
         row1 = ctk.CTkFrame(box)
         row1.pack(fill="x", pady=6)
-        ctk.CTkLabel(row1, text="🧭 รูปแบบเดิน", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 10), pady=10)
-        self.walk_pattern = ctk.CTkSegmentedButton(row1, values=list(WALK_PATTERNS))
+        # เลือกรูปแบบเป็นเมนูดรอปดาวน์ — เดิมเรียงเป็นปุ่มยาวออกข้างจนล้นหน้าต่าง
+        ctk.CTkLabel(row1, text="🧭 รูปแบบเดิน", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 8), pady=10)
+        self.walk_pattern = ctk.CTkOptionMenu(row1, values=list(WALK_PATTERNS), width=210,
+                                              command=lambda _v: self._save_config())
         self.walk_pattern.set("⭕ วงกลม")
         self.walk_pattern.pack(side="left")
         ctk.CTkLabel(row1, text="ตัวอักษร", font=ctk.CTkFont(size=13)
-                     ).pack(side="left", padx=(12, 4))
-        self.walk_letters = ctk.CTkEntry(row1, width=96, justify="center",
-                                         placeholder_text="เช่น AZ")
+                     ).pack(side="left", padx=(14, 4))
+        self.walk_letters = ctk.CTkEntry(row1, width=80, justify="center",
+                                         placeholder_text="AZ")
         self.walk_letters.insert(0, "A")
         self.walk_letters.pack(side="left")
-        ctk.CTkLabel(row1, text="(ใช้กับรูปแบบ 🔤 — พิมพ์ได้หลายตัว เดินไล่ทีละตัว)",
-                     text_color="#888888").pack(side="left", padx=6)
+        ctk.CTkLabel(box, text="ตัวอักษรใช้กับรูปแบบ 🔤 เท่านั้น — พิมพ์ได้หลายตัว เดินไล่ทีละตัว",
+                     text_color="#888888").pack(anchor="w", padx=14)
 
         row_in = ctk.CTkFrame(box)
         row_in.pack(fill="x", pady=6)
@@ -3986,8 +3989,8 @@ class EasyMacroApp(ctk.CTk):
             row_in, values=list(WALK_INPUTS), command=lambda _v: self._save_config())
         self.walk_input.set(WALK_INPUTS[0])
         self.walk_input.pack(side="left")
-        ctk.CTkLabel(row_in, text="(จอย = สติ๊กอนาล็อก ได้ทุกองศา / คีย์บอร์ด = WASD 8 ทิศ)",
-                     text_color="#888888").pack(side="left", padx=8)
+        ctk.CTkLabel(box, text="จอย = สติ๊กอนาล็อก ได้ทุกองศา / คีย์บอร์ด = WASD 8 ทิศ",
+                     text_color="#888888").pack(anchor="w", padx=14)
 
         row_fw = ctk.CTkFrame(box)
         row_fw.pack(fill="x", pady=6)
@@ -3996,16 +3999,19 @@ class EasyMacroApp(ctk.CTk):
         self.follow_gap = ctk.CTkEntry(row_fw, width=80, justify="center")
         self.follow_gap.insert(0, "25")
         self.follow_gap.pack(side="left")
-        ctk.CTkLabel(row_fw, text="px  (เพื่อนสายแทงค์ตั้งไกลหน่อยจะได้ไม่โดนรุม)",
-                     text_color="#888888").pack(side="left", padx=8)
+        ctk.CTkLabel(row_fw, text="px", text_color="#888888").pack(side="left", padx=(4, 8))
         self.walk_flip = ctk.CTkSwitch(row_fw, text="🔄 สลับทิศเดิน",
                                        font=ctk.CTkFont(size=14), command=self._save_config)
         self.walk_flip.pack(side="left", padx=(14, 4))
         ctk.CTkButton(row_fw, text="👥 เลือกเพื่อนที่จะตาม", width=180, fg_color="#444444",
                       hover_color="#555555", command=self._pick_follow_mate
                       ).pack(side="left", padx=(10, 6))
-        self.follow_name_label = ctk.CTkLabel(box, text="", text_color="#888888")
-        self.follow_name_label.pack(anchor="w", padx=12)
+        self.follow_name_label = ctk.CTkLabel(box, text="", text_color="#888888",
+                                              justify="left", wraplength=740)
+        self.follow_name_label.pack(anchor="w", padx=14)
+        ctk.CTkLabel(box, text="ใช้กับรูปแบบ 🤝 ตามเพื่อน — เพื่อนสายแทงค์ตั้งระยะไกลหน่อย"
+                              " จะได้ไม่โดนรุม / เดินสวนทางให้กด 🔄 สลับทิศเดิน",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=14)
 
         row2 = ctk.CTkFrame(box)
         row2.pack(fill="x", pady=6)
