@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.36.0"
+APP_VERSION = "1.37.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -378,6 +378,8 @@ WALK_PATTERNS = {
     "🎲 สุ่มเดิน": None,
     # เดินเป็นรูปตัวอักษร A-Z: เลือกตัวอักษรได้ในช่อง "ตัวอักษร" (ดู LETTER_WALKS)
     "🔤 ตัวอักษร A-Z": "letter",
+    # เดินเข้าหาจุดแดง (มอน) บนแผนที่ แล้วกลับมายืนจุดเดิมเมื่อมอนตาย — ไม่ยุ่งกับการตี
+    "🎯 หามอน+กลับจุดเดิม": "chase",
 }
 
 # วิธีสั่งเดินของแท็บ "เดิน+จุดยืน" — เลือกแยกจากแท็บบอทได้ (ผู้ใช้ขอ 2026-07-28:
@@ -1426,6 +1428,107 @@ def find_respawn_button(screen_bgr, min_area=None):
 # cue ฝังในโค้ดเป็น base64 PNG — ปล่อยอัพเดทเป็นไฟล์ .exe เดียวได้ ไม่ต้องแนบโฟลเดอร์รูป
 
 LOGIN_TPL_B64 = {
+    "switch": (
+        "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"),
+    "ok": (
+        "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"),
+    "channel": (
+        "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"),
     "close_en": (
         "iVBORw0KGgoAAAANSUhEUgAAALwAAAA0CAIAAAC/yMVJAAAIUUlEQVR42u2dW3PbxhXHD3YXWFwI8CpSlGVZl/ra1PGlU6fNTGf6"
         "kKbT6Uxe2knfOp102i/Qfo98gb7nKZ72KX3ttDONYye+yHFsyZYd0ZIIkiJBEMR90QeQtCzLI1HjiUN5/08UcAQODn7cPefgLCBc"
@@ -3111,6 +3214,7 @@ class EasyMacroApp(ctk.CTk):
         # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
         self._relog_busy = threading.Event()      # ตั้ง = มีเธรดออก-เข้าเกมทำงานอยู่จริง
+        self._last_channel = -1                   # แชนแนลที่สลับไปล่าสุด (ไว้วนหาแชนแนลถัดไป)
         self._walk_at_rest = threading.Event()    # ตั้ง = เดินออโต้ไม่ได้กดปุ่มค้างอยู่
         self._walk_at_rest.set()
         self._anchor_img = None                   # ภาพแผนที่อ้างอิงของจุดยืนที่มาร์คไว้
@@ -3880,7 +3984,12 @@ class EasyMacroApp(ctk.CTk):
             self._unstick_if_idle("เริ่มเดิน")
             self.walk_status.configure(text="")
             self.walk_running.set()
-            threading.Thread(target=self._walk_loop, args=(seq, step, pause), daemon=True).start()
+            if seq == "chase":
+                threading.Thread(target=self._walk_chase_loop, args=(step,),
+                                 daemon=True).start()
+            else:
+                threading.Thread(target=self._walk_loop, args=(seq, step, pause),
+                                 daemon=True).start()
         self._update_walk_ui()
 
     def _unstick_if_idle(self, what):
@@ -4021,6 +4130,137 @@ class EasyMacroApp(ctk.CTk):
                        if hasattr(self, "walk_status") else None)
         except Exception:
             pass
+
+    def _walk_chase_loop(self, step):
+        """เดินเข้าหาจุดแดงบนแผนที่ แล้วกลับมายืนจุดเดิมเสมอเมื่อจุดนั้นหายไป
+
+        ต่างจากแท็บ 🤖 บอท: อันนี้ "เดินอย่างเดียว" ไม่ยุ่งกับการเล็ง/ตี — ใช้คู่กับ
+        ⌨️ กดรัว ที่กดสกิลให้อยู่แล้ว เหมาะกับคนที่อยากคุมการตีเอง
+        จุดยืนเดิม = จุดที่ยืนตอนกดเริ่มเดิน (จำจากแผนที่ย่อ)"""
+        region = list(self.aim_region)
+        pad_on = self._walk_pad_on()
+        ms = map_scale(region[2] - region[0])
+        self_px = 9 * ms
+        near_px = 10 * ms          # ถึงตัวมอนแล้ว (หยุดเดิน ปล่อยให้กดรัวจัดการ)
+        home_px = 6 * ms           # ถึงจุดเดิมแล้ว
+        home = None
+        tgt = None                 # เป้าที่กำลังไล่ (จำไว้จนกว่ามันจะหาย)
+        tgt_gone = 0
+        held = []
+        pet = PetTracker()
+
+        def release():
+            if pad_on:
+                self._pad.move(0, 0)
+            for k in held:
+                try:
+                    pydirectinput.keyUp(k)
+                except Exception:
+                    pass
+            held.clear()
+
+        def go(dx, dy):
+            """เดินไปทิศ (dx, dy) บนแผนที่ — จอยใช้สติ๊ก คีย์บอร์ดใช้ WASD"""
+            dirs = farm_direction(dx, dy, 3.0)
+            if pad_on:
+                cal = self._pad_cal
+                v = (PadController.vec_from_cal(cal, dx, dy) if cal
+                     else self.keys_to_vec(dirs_to_keys(dirs, False, False)))
+                self._pad.move(v[0], v[1])
+                return
+            want = dirs_to_keys(dirs, bool(self.walk_swap_lr.get()),
+                                bool(self.walk_swap_ud.get()))
+            for k in list(held):
+                if k not in want:
+                    try:
+                        pydirectinput.keyUp(k)
+                    except Exception:
+                        pass
+                    held.remove(k)
+            for k in want:
+                if k not in held:
+                    try:
+                        pydirectinput.keyDown(k)
+                    except Exception:
+                        pass
+                    held.append(k)
+
+        try:
+            while self.walk_running.is_set():
+                while ((self.walk_paused.is_set() or self.relog_active.is_set())
+                        and self.walk_running.is_set()):
+                    release()
+                    time.sleep(0.1)
+                if not self.walk_running.is_set():
+                    break
+                frame = grab_bgr(region)
+                if not minimap_visible(frame):
+                    release()
+                    self._set_walk_status("🗺 มองไม่เห็นแผนที่ย่อ — รอจนกว่าจะเห็น", ORANGE)
+                    self._sleep_unless_stopped(self.walk_running, 1.0)
+                    continue
+                pc = find_player_dot(frame)
+                if pc is None:
+                    self._sleep_unless_stopped(self.walk_running, 0.2)
+                    continue
+                if home is None:
+                    home = pc
+                    self._set_walk_status("📍 จำจุดยืนนี้ไว้แล้ว — จะกลับมาที่นี่เสมอ", GREEN)
+                now = time.time()
+                dots = find_red_dots(mask_ui_icons(frame), sensitivity=3)
+                # ตัดจุดที่ทับตัวเราเอง + สัตว์เลี้ยงเก็บของ (ไม่ใช่มอน)
+                dots = [d for d in dots
+                        if (d[0] - pc[0]) ** 2 + (d[1] - pc[1]) ** 2 > self_px ** 2]
+                dots = pet.update(dots, pc[0], pc[1], now)
+                # ล็อคเป้าเดิมไว้จนกว่ามันจะหาย (ไม่สลับไปมาระหว่างมอนหลายตัว)
+                if tgt is not None:
+                    still = [d for d in dots
+                             if (d[0] - tgt[0]) ** 2 + (d[1] - tgt[1]) ** 2 <= (12 * ms) ** 2]
+                    if still:
+                        tgt = (still[0][0], still[0][1])
+                        tgt_gone = 0
+                    else:
+                        tgt_gone += 1
+                        if tgt_gone >= 3:   # หายจริง (ไม่ใช่แค่กระพริบ) = ตายแล้ว
+                            tgt = None
+                            tgt_gone = 0
+                            self._set_walk_status("💀 เป้าหมายหายแล้ว — กลับไปยืนจุดเดิม", GREEN)
+                if tgt is None and dots:
+                    d = min(dots, key=lambda p: (p[0] - pc[0]) ** 2 + (p[1] - pc[1]) ** 2)
+                    tgt = (d[0], d[1])
+                if tgt is not None:
+                    dx, dy = tgt[0] - pc[0], tgt[1] - pc[1]
+                    dist = (dx * dx + dy * dy) ** 0.5
+                    if dist <= near_px:
+                        release()
+                        self._set_walk_status(
+                            f"⚔️ ถึงตัวมอนแล้ว (ห่าง {dist:.0f}px) — ยืนตี", GREEN)
+                    else:
+                        go(dx, dy)
+                        self._set_walk_status(
+                            f"🎯 เดินเข้าหามอน (ห่าง {dist:.0f}px)", ORANGE)
+                else:
+                    hdx, hdy = home[0] - pc[0], home[1] - pc[1]
+                    hdist = (hdx * hdx + hdy * hdy) ** 0.5
+                    if hdist <= home_px:
+                        release()
+                        self._set_walk_status("🏠 ยืนรออยู่จุดเดิม — รอมอนเกิดใหม่", GREEN)
+                    else:
+                        go(hdx, hdy)
+                        self._set_walk_status(
+                            f"↩️ ไม่มีมอนแล้ว — เดินกลับจุดเดิม (ห่าง {hdist:.0f}px)", ORANGE)
+                self._walk_at_rest.set()
+                self._sleep_unless_stopped(self.walk_running, max(0.08, min(step, 0.3)))
+        except Exception as e:
+            self._set_walk_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+        finally:
+            release()
+            self._walk_at_rest.set()
+        self.after(0, self._update_walk_ui)
+
+    def _set_walk_status(self, text, color=None):
+        self.after(0, lambda: self.walk_status.configure(
+            text=text, text_color=color or "#888888"))
 
     def _update_walk_ui(self):
         hk = self._hk("walk")
@@ -4442,6 +4682,47 @@ class EasyMacroApp(ctk.CTk):
         self.health_label = ctk.CTkLabel(box, text="ปิดอยู่ — เปิดไว้ตอนออกไปข้างนอก จะรู้ทันทีถ้าบอทค้าง/ตาย/หลุดเกม",
                                          text_color="#888888", justify="left")
         self.health_label.pack(anchor="w", padx=12, pady=(0, 4))
+
+        ctk.CTkFrame(box, height=2, fg_color="#3a3a3a").pack(fill="x", pady=(10, 4))
+        ctk.CTkLabel(box, text="🤖 บอท Discord — สั่งงานจากมือถือได้ (ต้องมี Bot Token)",
+                     font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=8)
+        r_dc1 = ctk.CTkFrame(box)
+        r_dc1.pack(fill="x", pady=(2, 2))
+        ctk.CTkLabel(r_dc1, text="Bot Token:", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(12, 4), pady=6)
+        self.dc_token = ctk.CTkEntry(r_dc1, width=260, show="*",
+                                     placeholder_text="วาง Bot Token จาก Discord Developer Portal")
+        self.dc_token.pack(side="left", padx=2, fill="x", expand=True)
+        r_dc2 = ctk.CTkFrame(box)
+        r_dc2.pack(fill="x", pady=2)
+        ctk.CTkLabel(r_dc2, text="Channel ID:", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(12, 4), pady=6)
+        self.dc_channel = ctk.CTkEntry(r_dc2, width=170, placeholder_text="ไอดีห้องที่จะสั่งงาน")
+        self.dc_channel.pack(side="left", padx=2)
+        ctk.CTkLabel(r_dc2, text="ไอดีของฉัน:", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(10, 4))
+        self.dc_owner = ctk.CTkEntry(r_dc2, width=170,
+                                     placeholder_text="User ID ของคุณ (กันคนอื่นสั่ง)")
+        self.dc_owner.pack(side="left", padx=2)
+        r_dc3 = ctk.CTkFrame(box)
+        r_dc3.pack(fill="x", pady=2)
+        self.dc_on = ctk.CTkSwitch(r_dc3, text="🤖 เปิดรับคำสั่งจาก Discord",
+                                   font=ctk.CTkFont(size=14), command=self._toggle_dc_bot)
+        self.dc_on.pack(side="left", padx=(12, 6), pady=6)
+        ctk.CTkButton(r_dc3, text="ทดสอบส่ง", width=100, fg_color="#444444",
+                      hover_color="#555555",
+                      command=lambda: threading.Thread(
+                          target=lambda: self._dc_send("🤖 ทดสอบบอท Discord — ต่อสำเร็จ ✅\n"
+                                                       + self.DC_HELP), daemon=True).start()
+                      ).pack(side="left", padx=4)
+        self.dc_label = ctk.CTkLabel(box, text="ปิดอยู่", text_color="#888888", justify="left",
+                                     wraplength=760)
+        self.dc_label.pack(anchor="w", padx=12, pady=(0, 2))
+        ctk.CTkLabel(box, text="คำสั่ง: !สถานะ · !จอ · !เริ่ม · !หยุด · !กลับ · !แชนแนล 2 · !ช่วย\n"
+                              "วิธีเอา Token: discord.com/developers → New Application → Bot → Reset Token\n"
+                              "แล้วเชิญบอทเข้าเซิร์ฟเวอร์ (OAuth2 → URL Generator → bot + Send Messages/Read History)\n"
+                              "Channel ID / User ID: เปิด Developer Mode ใน Discord แล้วคลิกขวาห้อง/ชื่อตัวเอง → Copy ID",
+                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 6))
 
         r_boss = ctk.CTkFrame(box)
         r_boss.pack(fill="x", pady=4)
@@ -7462,6 +7743,186 @@ class EasyMacroApp(ctk.CTk):
                 self._notify(msg)   # ส่งภาพไม่ได้ อย่างน้อยข้อความต้องถึง
         threading.Thread(target=send, daemon=True).start()
 
+    # ---------------------------------------- 🤖 บอท Discord (สั่งงานจากมือถือ) ----
+    # Webhook ส่งออกได้อย่างเดียว — จะสั่งกลับต้องใช้ Bot Token แล้วคอยอ่านข้อความในห้อง
+    # (ใช้ REST API ตรงๆ ผ่าน urllib ไม่ต้องลงไลบรารีเพิ่ม แถมไปกับ .exe ได้เลย)
+    DC_API = "https://discord.com/api/v10"
+    DC_POLL = 5.0        # อ่านข้อความใหม่ทุกกี่วิ
+    DC_HELP = (
+        "**คำสั่งที่ใช้ได้**\n"
+        "`!สถานะ` / `!status` — สรุปว่าบอทเป็นยังไง (เลือด/เดิน/เจอมอน/ตาย)\n"
+        "`!จอ` / `!shot` — ส่งภาพหน้าจอเกมตอนนี้\n"
+        "`!เริ่ม` / `!start` — เริ่มชุดคอมโบ (กดรัว+บัพ+เดิน+บอท+เกิดใหม่)\n"
+        "`!หยุด` / `!stop` — หยุดทุกฟังก์ชันทันที\n"
+        "`!กลับ` / `!relog` — ล็อกอินกลับเข้าเกม (ตอนหลุด/ตายค้าง)\n"
+        "`!แชนแนล 2` / `!ch 2` — สลับไปแชนแนลที่ 2 (ไม่ใส่เลข = แชนแนลถัดไป)\n"
+        "`!ช่วย` / `!help` — รายการคำสั่งนี้")
+
+    def _dc_headers(self):
+        return {"Authorization": "Bot " + self.dc_token.get().strip(),
+                "Content-Type": "application/json", "User-Agent": "EasyMacro"}
+
+    def _dc_send(self, text, frame_bgr=None):
+        """ส่งข้อความ (แนบภาพได้) เข้าห้องที่ตั้งไว้ผ่าน Bot API"""
+        cid = self.dc_channel.get().strip()
+        if not cid or not self.dc_token.get().strip():
+            return
+        url = f"{self.DC_API}/channels/{cid}/messages"
+        try:
+            if frame_bgr is None:
+                data = json.dumps({"content": text[:1900]}).encode("utf-8")
+                req = urllib.request.Request(url, data=data, headers=self._dc_headers())
+            else:
+                import cv2
+                small = cv2.resize(frame_bgr, (1280, 720))
+                ok, buf = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+                if not ok:
+                    return self._dc_send(text)
+                bound = "----EasyMacroBoundary"
+                head = ('--%s\r\nContent-Disposition: form-data; name="content"\r\n\r\n'
+                        '%s\r\n' % (bound, text[:1900]))
+                mid = ('--%s\r\nContent-Disposition: form-data; name="file"; '
+                       'filename="screen.jpg"\r\nContent-Type: image/jpeg\r\n\r\n' % bound)
+                body = (head.encode("utf-8") + mid.encode("utf-8") + buf.tobytes()
+                        + ("\r\n--%s--\r\n" % bound).encode("utf-8"))
+                hd = dict(self._dc_headers())
+                hd["Content-Type"] = "multipart/form-data; boundary=" + bound
+                req = urllib.request.Request(url, data=body, headers=hd)
+            urllib.request.urlopen(req, timeout=20)
+        except Exception:
+            pass
+
+    def _dc_fetch(self):
+        """ดึงข้อความใหม่ในห้อง -> [(id, ผู้ส่ง, ข้อความ)] เรียงเก่า->ใหม่"""
+        cid = self.dc_channel.get().strip()
+        url = f"{self.DC_API}/channels/{cid}/messages?limit=10"
+        if self._dc_last:
+            url += "&after=" + self._dc_last
+        req = urllib.request.Request(url, headers=self._dc_headers())
+        with urllib.request.urlopen(req, timeout=15) as r:
+            msgs = json.loads(r.read().decode("utf-8"))
+        out = []
+        for m in reversed(msgs):
+            out.append((m.get("id"), (m.get("author") or {}).get("id"),
+                        (m.get("author") or {}).get("username", "?"),
+                        m.get("content", "")))
+        if out:
+            self._dc_last = out[-1][0]
+        return out
+
+    def _dc_allowed(self, uid):
+        """รับคำสั่งเฉพาะเจ้าของ — ไม่งั้นใครอยู่ในห้องก็สั่งเครื่องเราได้"""
+        owner = self.dc_owner.get().strip()
+        return bool(owner) and str(uid) == owner
+
+    def _dc_handle(self, text):
+        """ตีความคำสั่ง -> ข้อความตอบกลับ (คืน (ข้อความ, แนบภาพไหม))"""
+        t = text.strip().lower().lstrip("!/ ")
+        arg = ""
+        if " " in t:
+            t, arg = t.split(" ", 1)
+        if t in ("ช่วย", "help", "คำสั่ง"):
+            return self.DC_HELP, False
+        if t in ("สถานะ", "status", "stat"):
+            hl = getattr(self, "_hl", None)
+            if hl is None:
+                v = self._health_vitals()
+                where = ("อยู่ในเกม" if v["in_game"] else
+                         ("ไม่เจอหน้าต่างเกม" if not v["win"] else "อยู่นอกเกม (หน้าเมนู)"))
+                hp = f"{v['hp']:.0f}%" if v["hp"] is not None else "อ่านไม่ได้"
+                return f"🩺 {where} | เลือด {hp} (ยังไม่ได้เปิดเฝ้าสุขภาพบอท)", False
+            self._health_report()
+            return "🩺 ส่งสรุปให้แล้ว", False
+        if t in ("จอ", "shot", "ภาพ", "screen"):
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            return "📸 หน้าจอเกมตอนนี้", True
+        if t in ("เริ่ม", "start", "go"):
+            self.after(0, self.toggle_combo)
+            return "▶️ สั่งเริ่มชุดคอมโบแล้ว", False
+        if t in ("หยุด", "stop", "พัก"):
+            self.after(0, self._stop_all_actions)
+            return "⏹ สั่งหยุดทุกฟังก์ชันแล้ว", False
+        if t in ("กลับ", "relog", "login"):
+            threading.Thread(target=self._dc_relog, daemon=True).start()
+            return "🔌 กำลังพาตัวละครกลับเข้าเกม...", False
+        if t in ("แชนแนล", "ch", "channel"):
+            idx = None
+            if arg.strip().isdigit():
+                idx = max(0, int(arg.strip()) - 1)
+            threading.Thread(target=self._dc_switch_ch, args=(idx,), daemon=True).start()
+            return "🔀 กำลังสลับแชนแนล...", False
+        return None, False
+
+    def _dc_relog(self):
+        cfg = {"hwnd": None}
+        try:
+            ok = self._relog_logout_do(cfg, self.revive_running if
+                                       self.revive_running.is_set() else threading.Event(),
+                                       lambda t, c=None: self._push_mini_log(t))
+        except Exception as e:
+            ok = False
+            self._dc_send(f"⚠️ ล็อกอินกลับไม่สำเร็จ: {str(e) or type(e).__name__}")
+        self._dc_send("✅ กลับเข้าเกมแล้ว" if ok else "⚠️ ล็อกอินกลับไม่สำเร็จ")
+
+    def _dc_switch_ch(self, idx):
+        ok = self.switch_channel(idx, lambda t, c=None: self._push_mini_log(t))
+        self._dc_send("✅ สลับแชนแนลแล้ว" if ok else "⚠️ สลับแชนแนลไม่สำเร็จ")
+
+    def _dc_loop(self):
+        """คอยอ่านคำสั่งในห้อง Discord แล้วทำตาม (รันเป็นเธรดพื้นหลัง)"""
+        self._dc_send("🤖 บอทพร้อมรับคำสั่งแล้ว — พิมพ์ `!ช่วย` เพื่อดูคำสั่งทั้งหมด")
+        fails = 0
+        while self.dc_on.get():
+            time.sleep(self.DC_POLL)
+            try:
+                msgs = self._dc_fetch()
+                fails = 0
+            except Exception as e:
+                fails += 1
+                if fails == 3:
+                    self._push_mini_log(f"⚠️ บอท Discord อ่านข้อความไม่ได้: "
+                                        f"{str(e) or type(e).__name__}")
+                continue
+            for _mid, uid, uname, text in msgs:
+                if not text.startswith(("!", "/")):
+                    continue
+                if not self._dc_allowed(uid):
+                    self._dc_send(f"⛔ ไม่รับคำสั่งจาก {uname} (ตั้งรับเฉพาะเจ้าของเครื่อง)")
+                    continue
+                try:
+                    reply, want_shot = self._dc_handle(text)
+                except Exception as e:
+                    reply, want_shot = f"⚠️ ทำคำสั่งไม่สำเร็จ: {str(e) or type(e).__name__}", False
+                if reply is None:
+                    self._dc_send("❓ ไม่รู้จักคำสั่งนี้ — พิมพ์ `!ช่วย` ดูรายการคำสั่ง")
+                    continue
+                frame = None
+                if want_shot:
+                    try:
+                        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+                        frame = grab_bgr((0, 0, sw, sh))
+                    except Exception:
+                        frame = None
+                self._dc_send(reply, frame)
+
+    def _toggle_dc_bot(self):
+        if self.dc_on.get():
+            if not self.dc_token.get().strip() or not self.dc_channel.get().strip():
+                self.dc_on.deselect()
+                self.dc_label.configure(text="⚠️ ต้องใส่ Bot Token และ Channel ID ก่อน",
+                                        text_color=ORANGE)
+                return
+            if getattr(self, "_dc_thread", None) is not None and self._dc_thread.is_alive():
+                return
+            self._dc_last = None
+            self._dc_thread = threading.Thread(target=self._dc_loop, daemon=True)
+            self._dc_thread.start()
+            self.dc_label.configure(text="🤖 รับคำสั่งจาก Discord อยู่ — พิมพ์ !ช่วย ในห้องนั้น",
+                                    text_color=GREEN)
+        else:
+            self.dc_label.configure(text="ปิดอยู่", text_color="#888888")
+        self._save_config()
+
     def _enabled_buff_keys(self):
         """ปุ่มบัพที่ติ๊กเปิดในแท็บกดบัพ (ไว้ร่ายใหม่หลังเกิดใหม่)"""
         keys = []
@@ -7799,6 +8260,143 @@ class EasyMacroApp(ctk.CTk):
         self._push_mini_log("⚠️ ป๊อปอัพถามปิดเกมค้างอยู่ ปิดให้ไม่ได้ — ไม่กดอะไรต่อ "
                             "(กันเผลอกด Ok ปิดเกม)" + (f" ภาพ: {shot}" if shot else ""))
         return True
+
+    # ---------------------------------------- 🔀 สลับแชนแนลจากภาพจอ ----
+    # ปุ่ม "Channel N (จำนวนคน)" อยู่มุมขวาบนเหนือแผนที่ย่อ คลิกแล้วมีรายการแชนแนลไหลลงมา
+    # วัดจากจอจริง 2560x1440 (2026-07-29): ปุ่มสูง ~34px, รายการเริ่มใต้ปุ่ม ~52px
+    # แต่ละแถวสูง ~45.5px  ทุกค่าย่อตามจอด้วย ui_scale()
+    CH_ROW_H = 45.5      # ระยะห่างระหว่างแถวในรายการ (px ที่จอ 2560x1440)
+    CH_FIRST_DY = 52     # ระยะจากกลางปุ่มถึงกลางแถวแรก
+    CH_MAX = 8           # รองรับสูงสุดกี่แชนแนล (เกมมี 4 แต่เผื่อเพิ่ม)
+
+    def _ui_click(self, x, y):
+        """คลิก UI ในเกม (ปุ่ม Channel ฯลฯ) — หน่วงนานกว่า _login_click
+
+        วัดจากจอจริง 2026-07-29: หน่วง 0.15 วิ ของ _login_click สั้นเกินไปสำหรับ UI
+        ในเกม (เมาส์ยังไม่ทันหยุดนิ่ง เกมไม่รับคลิก) 0.3 วิ กดติดทุกครั้ง"""
+        self.mouse_ctl.position = (int(x), int(y))
+        time.sleep(0.3)
+        self.mouse_ctl.click(Button.left, 1)
+
+    def _channel_button(self):
+        """หาปุ่ม Channel มุมขวาบน -> (x, y) กลางคำว่า Channel หรือ None"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        # สแกนเฉพาะมุมขวาบน (เร็วกว่าเต็มจอ และกันไปเจอคำว่า Channel ในแชท)
+        x0, y0 = int(sw * 0.78), 0
+        hit = find_cue_any(grab_bgr((x0, y0, sw, int(sh * 0.12))), "channel", 0.70)
+        return (hit[0] + x0, hit[1] + y0) if hit else None
+
+    def _channel_rows_visible(self):
+        """รายการแชนแนลเปิดอยู่ไหม -> จำนวนแถวที่เห็น (0 = ยังไม่เปิด)
+
+        ดูจาก 'แถบทึบสีเข้มเรียงกันใต้ปุ่ม' — ไม่ต้องอ่านตัวอักษร จึงใช้ได้ทุกภาษา"""
+        import numpy as np
+        btn = self._channel_button()
+        if btn is None:
+            return 0
+        s = ui_scale()
+        x, y = btn
+        n = 0
+        for i in range(self.CH_MAX):
+            cy = int(y + (self.CH_FIRST_DY + i * self.CH_ROW_H) * s)
+            box = (int(x - 20 * s), cy - int(6 * s), int(x + 120 * s), cy + int(6 * s))
+            try:
+                px = grab_bgr(box)
+            except Exception:
+                break
+            if px is None or px.size == 0:
+                break
+            m = float(np.mean(px))
+            sd = float(np.std(px))
+            # วัดจากจอจริง: แถวรายการเป็นแผ่นเทาสว่าง + ตัวอักษรขาว -> mean 136-144
+            # std ~81 ส่วนนอกรายการ (แผนที่ย่อ/พื้นดำ) mean 33-51 std 16-23 แยกกันชัด
+            if m > 100 and sd > 45:
+                n += 1
+            else:
+                break
+        return n
+
+    def _channel_open(self, tries=3):
+        """เปิดรายการแชนแนล -> (x, y ของปุ่ม, จำนวนแถว) หรือ (None, 0)"""
+        for _ in range(tries):
+            btn = self._channel_button()
+            if btn is None:
+                return None, 0
+            if self._channel_rows_visible() >= 2:
+                return btn, self._channel_rows_visible()
+            self._ui_click(btn[0], btn[1])
+            time.sleep(0.7)
+            n = self._channel_rows_visible()
+            if n >= 2:
+                return btn, n
+        return None, 0
+
+    def _channel_close(self):
+        """ปิดรายการแชนแนลถ้ายังค้างอยู่ (กดปุ่มเดิมซ้ำ = ปิด)"""
+        if self._channel_rows_visible() >= 2:
+            btn = self._channel_button()
+            if btn:
+                self._ui_click(btn[0], btn[1])
+                time.sleep(0.4)
+
+    def scan_channels(self, st=None):
+        """สแกนว่าตอนนี้มีกี่แชนแนลให้เลือก — คืนจำนวน (0 = หาไม่เจอ)"""
+        st = st or (lambda t, c=None: None)
+        btn, n = self._channel_open()
+        if not n:
+            st("⚠️ ไม่เจอปุ่ม Channel มุมขวาบน (อยู่ในเกมไหม? แผนที่ถูกบังหรือเปล่า)", RED)
+            return 0
+        st(f"🔀 เจอ {n} แชนแนลให้เลือก", GREEN)
+        self._channel_close()
+        return n
+
+    def switch_channel(self, idx=None, st=None):
+        """สลับไปแชนแนลที่ต้องการ (idx เริ่มจาก 0) — ไม่ระบุ = แชนแนลถัดไปวนไปเรื่อยๆ
+
+        ทำแทนการอัดมาโครเปลี่ยนห้องแบบเดิม: หาปุ่มจากภาพเอง คลิกเลือกแถวให้เลย
+        คืน True เมื่อกดเลือกแล้ว"""
+        st = st or (lambda t, c=None: None)
+        btn, n = self._channel_open()
+        if not n:
+            st("⚠️ เปิดรายการแชนแนลไม่ได้", RED)
+            return False
+        if idx is None:
+            idx = (self._last_channel + 1) % n
+        idx = max(0, min(n - 1, int(idx)))
+        s = ui_scale()
+        cy = int(btn[1] + (self.CH_FIRST_DY + idx * self.CH_ROW_H) * s)
+        self._ui_click(btn[0] + int(40 * s), cy)
+        time.sleep(0.8)
+        # เกมถามยืนยันอีกชั้น "Switch to Channel N?" (ปุ่ม Close ซ้าย / Ok ขวา) —
+        # ไม่กด Ok ก็ไม่เปลี่ยนอะไรเลย (เจอจากจอจริง 2026-07-29 กว่าจะรู้ว่าติดตรงนี้)
+        if not self._confirm_switch(st):
+            st("⚠️ คลิกแชนแนลแล้วแต่ไม่เจอกล่องยืนยัน — ยังอยู่แชนแนลเดิม", ORANGE)
+            self._channel_close()
+            return False
+        self._last_channel = idx
+        st(f"🔀 สลับไปแชนแนลที่ {idx + 1} แล้ว — รอโหลดแมพใหม่", GREEN)
+        time.sleep(4.0)   # เปลี่ยนแชนแนล = โหลดแมพใหม่ รอให้เข้าเกมก่อน
+        return True
+
+    def _confirm_switch(self, st=None):
+        """กด Ok ในกล่อง "Switch to Channel N?" — คืน True เมื่อกดแล้วกล่องหายไป
+
+        กล่องนี้หน้าตาเหมือนกล่องถามปิดเกมเป๊ะ (Close ซ้าย / Ok ขวา) จึงต้องยืนยันจาก
+        ข้อความ "Switch to" ก่อนเสมอ ห้ามกด Ok มั่ว ไม่งั้นวันดีคืนดีไปกด Ok ของกล่อง
+        ถามปิดเกมเข้า = เกมปิดทิ้ง"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        for _ in range(3):
+            frame = grab_bgr((0, 0, sw, sh))
+            if not find_cue_any(frame, "switch", 0.70):
+                return False
+            ok = find_cue_any(frame, "ok", 0.70)
+            if not ok:
+                return False
+            self._ui_click(ok[0], ok[1])
+            time.sleep(1.0)
+            if not find_cue_any(grab_bgr((0, 0, sw, sh)), "switch", 0.70):
+                return True
+        return False
 
     def _save_stuck_shot(self, tag):
         """เก็บภาพจอตอนบอทค้างหาปุ่มไม่เจอ ไว้ให้ผู้ใช้ส่งมาดู -> path หรือ None
@@ -10538,6 +11136,9 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.farm_max_mins, "farm_max_mins"),
                                (self.notify_url, "notify_url"),
                                (self.health_mins, "health_mins"),
+                               (self.dc_token, "dc_token"),
+                               (self.dc_channel, "dc_channel"),
+                               (self.dc_owner, "dc_owner"),
                                (self.channel_secs, "channel_secs")):
                 if key in cfg:
                     entry.delete(0, tk.END)
@@ -10604,6 +11205,9 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self._refresh_pad_picker()
             if cfg.get("buff_smart"):
                 self.buff_smart.select()
+            if cfg.get("dc_on"):
+                self.dc_on.select()
+                self.after(5000, self._toggle_dc_bot)
             if cfg.get("health_on"):
                 # เปิดค้างไว้จากรอบก่อน — เริ่มเฝ้าต่อให้เลย (ผู้ใช้ตั้งใจเปิดทิ้งไว้
                 # ตอนออกไปข้างนอก เปิดโปรแกรมใหม่แล้วต้องเฝ้าต่อเองไม่ต้องมากดซ้ำ)
@@ -10754,6 +11358,10 @@ start "" /d "{exe_dir}" "{exe_path}"
             "notify_url": self.notify_url.get(),
             "health_mins": self.health_mins.get(),
             "health_on": bool(self.health_on.get()),
+            "dc_token": self.dc_token.get(),
+            "dc_channel": self.dc_channel.get(),
+            "dc_owner": self.dc_owner.get(),
+            "dc_on": bool(self.dc_on.get()),
             "channel_on": bool(self.channel_on.get()),
             "channel_secs": self.channel_secs.get(),
             "walk_swap_lr": bool(self.walk_swap_lr.get()),
