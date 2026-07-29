@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.40.1"
+APP_VERSION = "1.40.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4407,13 +4407,20 @@ class EasyMacroApp(ctk.CTk):
             self.follow_name_label.configure(text="ตามเพื่อนที่อยู่ใกล้เราที่สุด (ไม่เจาะจงคน)",
                                              text_color="#888888")
         else:
+            import numpy as np
+            self._follow_tpl = np.ascontiguousarray(crop)
             try:
-                Image.fromarray(crop[:, :, ::-1]).save(FOLLOW_NAME_FILE)
-            except OSError:
-                pass
-            self._follow_tpl = crop.copy()
-            self.follow_name_label.configure(text="✅ ล็อคเพื่อนที่จะตามแล้ว (เทียบจากชื่อ)",
-                                             text_color=GREEN)
+                # ต้อง ascontiguousarray ก่อน — ภาพที่ครอปมาเป็น "มุมมอง" ของภาพใหญ่
+                # (สลับ BGR->RGB ยิ่งทำให้ไม่ต่อเนื่อง) Image.fromarray จะพังเงียบๆ
+                # แล้วไฟล์ไม่ถูกเขียน พอเปิดโปรแกรมใหม่ชื่อที่เลือกไว้ก็หาย
+                arr = np.ascontiguousarray(crop[:, :, ::-1])
+                Image.fromarray(arr).save(FOLLOW_NAME_FILE)
+                self.follow_name_label.configure(
+                    text="✅ ล็อคเพื่อนที่จะตามแล้ว (เทียบจากชื่อ)", text_color=GREEN)
+            except Exception as e:
+                self.follow_name_label.configure(
+                    text=f"⚠️ เลือกได้แต่บันทึกภาพชื่อไม่สำเร็จ ({str(e) or type(e).__name__}) "
+                         f"— ใช้ได้จนกว่าจะปิดโปรแกรม", text_color=ORANGE)
         win.destroy()
 
     def _follow_name_tpl(self):
