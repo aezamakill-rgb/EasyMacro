@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.40.5"
+APP_VERSION = "1.40.6"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3998,6 +3998,9 @@ class EasyMacroApp(ctk.CTk):
         self.follow_gap.pack(side="left")
         ctk.CTkLabel(row_fw, text="px  (เพื่อนสายแทงค์ตั้งไกลหน่อยจะได้ไม่โดนรุม)",
                      text_color="#888888").pack(side="left", padx=8)
+        self.walk_flip = ctk.CTkSwitch(row_fw, text="🔄 สลับทิศเดิน",
+                                       font=ctk.CTkFont(size=14), command=self._save_config)
+        self.walk_flip.pack(side="left", padx=(14, 4))
         ctk.CTkButton(row_fw, text="👥 เลือกเพื่อนที่จะตาม", width=180, fg_color="#444444",
                       hover_color="#555555", command=self._pick_follow_mate
                       ).pack(side="left", padx=(10, 6))
@@ -4266,7 +4269,7 @@ class EasyMacroApp(ctk.CTk):
         home_px = 6 * ms           # ถึงจุดเดิมแล้ว
         home = None
         tgt = None                 # เป้าที่กำลังไล่ (จำไว้จนกว่ามันจะหาย)
-        flip = [False]             # ทิศกลับด้านไหม (จับเองจากผลการเดิน)
+        flip = [bool(self.walk_flip.get())]   # สลับทิศตามสวิตช์ (ปรับเองได้ทันที)
         tgt_gone = 0
         held = []
         pet = PetTracker()
@@ -4491,7 +4494,7 @@ class EasyMacroApp(ctk.CTk):
         name_ok = 0.0      # เห็นชื่อคนที่เลือกล่าสุดเมื่อไหร่
         name_next = 0.0    # เวลาถัดไปที่จะเทียบชื่อ (การเทียบภาพเต็มจอแพง)
         last_mate = None   # ตำแหน่งเพื่อนล่าสุดที่เห็น (กันจุดกระพริบ)
-        flip = [False]     # เดินสวนทางอยู่ไหม (ลูปจับเองแล้วกลับทิศให้)
+        flip = [bool(self.walk_flip.get())]   # สลับทิศตามสวิตช์ + ลูปปรับเองได้อีก
         chk_d, chk_t = None, 0.0
 
         def release():
@@ -4599,9 +4602,13 @@ class EasyMacroApp(ctk.CTk):
                 if dist > keep:
                     go(dx, dy)
                     # เดินไป 2 วิแล้วยิ่งห่าง = ทิศกลับด้าน (ยังไม่มีค่าจูนสติ๊ก) -> สลับให้
-                    if chk_d is None or time.time() - chk_t > 2.0:
-                        if chk_d is not None and dist > chk_d + 6:
+                    if chk_d is None or time.time() - chk_t > 1.2:
+                        if chk_d is not None and dist > chk_d + 3:
                             flip[0] = not flip[0]
+                            # จำไว้ในสวิตช์ด้วย รอบหน้าจะได้เดินถูกทิศตั้งแต่แรก
+                            self.after(0, lambda f=flip[0]: (
+                                self.walk_flip.select() if f else self.walk_flip.deselect(),
+                                self._save_config()))
                             self._push_mini_log("🔄 เดินแล้วยิ่งห่างจากเพื่อน — สลับทิศให้แล้ว")
                         chk_d, chk_t = dist, time.time()
                     self._set_walk_status(
@@ -11620,6 +11627,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.relog_channel.set(cfg["relog_channel"])
             if 0 <= int(cfg.get("relog_server_idx", 0)) < len(SERVERS):
                 self.relog_server.set(SERVERS[int(cfg.get("relog_server_idx", 0))])
+            if cfg.get("walk_flip"):
+                self.walk_flip.select()
             if cfg.get("dc_on"):
                 self.dc_on.select()
                 self.after(5000, self._toggle_dc_bot)
@@ -11727,6 +11736,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "walk_pattern": self.walk_pattern.get(),
             "walk_input": self.walk_input.get(),
             "follow_gap": self.follow_gap.get(),
+            "walk_flip": bool(self.walk_flip.get()),
             "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
             "walk_pause": self.walk_pause.get(),
