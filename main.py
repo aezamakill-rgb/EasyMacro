@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.54.2"
+APP_VERSION = "1.55.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -5078,6 +5078,27 @@ class EasyMacroApp(ctk.CTk):
         except (ValueError, AttributeError):
             return 0.0
 
+    def _zoom_map_out(self, clicks=8):
+        """สกรอลลงบนมินิแมพจนซูมออกสุด — ให้สเกลแผนที่เท่ากันทุกครั้ง/ทุกตัวละคร
+
+        วัดจากเกมจริง 2026-07-30: สกรอลขึ้น=ซูมเข้า ลง=ซูมออก และค่าเริ่มต้นคือออกสุด
+        อยู่แล้ว — แต่เกมจำระดับซูมไว้ ถ้าเผลอซูมเข้าค้าง ตัววัดระยะ/ค่าจูน/กรอบ
+        จะเพี้ยนทั้งชุดโดยไม่รู้ตัว จึงบังคับออกสุดก่อนจูนเสมอ (แนวคิดจากผู้ใช้:
+        ซูมออกเห็นวงกว้าง ภูมิประเทศนิ่งเยอะขึ้น ตัวเทียบภาพจับคู่แม่นขึ้น)"""
+        try:
+            x1, y1, x2, y2 = self.aim_region
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            old = self.mouse_ctl.position
+            self.mouse_ctl.position = (cx, cy)
+            time.sleep(0.3)
+            for _ in range(int(clicks)):
+                self.mouse_ctl.scroll(0, -1)
+                time.sleep(0.15)
+            time.sleep(0.4)
+            self.mouse_ctl.position = old
+        except Exception:
+            pass
+
     def _tune_map_speed(self):
         """จูนความเร็วตัวละครเทียบมินิแมพ — เดินสั้นๆ 2 ทิศ วัดว่ามินิแมพเลื่อนกี่ px/วินาที
 
@@ -5093,7 +5114,8 @@ class EasyMacroApp(ctk.CTk):
                 if wins:
                     focus_window(wins[0][0])
                     time.sleep(0.5)
-                self._set_walk_status("📐 กำลังจูน — เดินสั้นๆ 2 ทิศ อย่าเพิ่งกดอะไร...", ORANGE)
+                self._set_walk_status("📐 ซูมแผนที่ออกสุด แล้วจูน — อย่าเพิ่งกดอะไร...", ORANGE)
+                self._zoom_map_out()   # สเกลต้องออกสุดก่อนจูนเสมอ (เกมจำระดับซูมเก่าไว้)
                 got = []
                 for vx, vy in ((1.0, 0.0), (0.0, 1.0)):
                     h = HomeTracker()
@@ -5122,6 +5144,14 @@ class EasyMacroApp(ctk.CTk):
                         "⚠️ จูนไม่ได้ — ตัวละครไม่ขยับ (ติดกำแพง? เกมไม่รับจอย?)", RED)
                     return
                 sp = sum(got) / len(got)
+                # ค่าใหม่ต่ำกว่าครึ่งของค่าเดิมมาก = ตอนจูนโดนมอน/กำแพงบล็อกทาง
+                # (เจอจริง: จูนกลางฝูงมอนได้ 6 ทั้งที่ค่าจริง 42) — อย่าทับค่าดีทิ้ง
+                old_sp = self._map_speed_val()
+                if old_sp > 1 and sp < old_sp * 0.5:
+                    self._set_walk_status(
+                        f"⚠️ จูนได้ {sp:.0f} px/วิ ต่ำผิดปกติ (เดิม {old_sp:.0f}) — น่าจะโดน"
+                        f"มอน/กำแพงบล็อก ใช้ค่าเดิมต่อ ไปยืนที่โล่งแล้วจูนใหม่", ORANGE)
+                    return
                 iv = max(0.05, min(0.40, 18.0 / max(1.0, sp)))
                 self.after(0, lambda: (self.map_speed.delete(0, tk.END),
                                        self.map_speed.insert(0, f"{sp:.0f}"),
