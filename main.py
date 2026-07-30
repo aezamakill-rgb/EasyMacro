@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.58.0"
+APP_VERSION = "1.58.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -9399,8 +9399,18 @@ class EasyMacroApp(ctk.CTk):
                         stop_msg = ("🛑 ตายซ้ำถี่เกินไป (5 ครั้ง/นาที) — "
                                     "จุดฟาร์มอันตรายไป? หยุดเฝ้าแล้ว")
                         break
-                    if self._revive_do(cfg) is not False:
-                        death_times.clear()   # จัดการรอบนี้ผ่าน — เริ่มนับใหม่
+                    ok = self._revive_do(cfg)
+                    if ok is False:
+                        # ล็อกอินกลับล้ม — ตั้งคิวลองใหม่แบบเว้นระยะ "ที่นี่" เอง
+                        # (flow เดิมหวังพึ่งสาขา _watch_disconnect แต่สาขานั้นถูกกั้น
+                        #  ด้วย relog_active ที่เพิ่งตั้งไป = ไม่มีใครตั้ง retry เลย
+                        #  บอทจึงรีลองรัวๆ ไม่เว้น 60 วิ หรือถ้าหลุดไปหน้าเมนูแล้ว
+                        #  ก็ค้างสถานะ "ยังไม่ตาย" ถาวร — หลักฐาน: stuck_shots
+                        #  17 ใบใน 3 นาที 2026-07-30)
+                        if not self._retry_later(wst, "ล็อกอินกลับไม่สำเร็จ"):
+                            break   # _retry_later แจ้งเตือน+หยุดทุกระบบให้แล้ว
+                    # ตั้งใจไม่ล้าง death_times ตอนสำเร็จ — เดิมล้างทุกครั้งทำให้กันชน
+                    # "เกิดปุ๊บโดนรุมตายปั๊บวนไม่จบ" (5 ครั้ง/นาที) ไม่มีวันทำงานจริง
                 elif (bool(self.autoopen_on.get()) and not self.relog_active.is_set()
                         and not self._login_busy.is_set()
                         and not self._watch_disconnect(cfg, wst)):
