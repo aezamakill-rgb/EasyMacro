@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.49.0"
+APP_VERSION = "1.49.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -10983,10 +10983,11 @@ class EasyMacroApp(ctk.CTk):
                   "play": "เล่นมาโคร", "buff": "กดบัพ", "walk": "เดินออโต้",
                   "anchor": "จุดยืน", "aim": "บอท",
                   "revive": "ตายเกิดใหม่", "heal": "ฮีลเลือด", "grabmon": "เก็บรูปมอน",
-                  "combo": "ปุ่มรวม"}
+                  "wasdpad": "คุมเอง", "combo": "ปุ่มรวม"}
         # แถบล่างโชว์เฉพาะปุ่มที่ตั้งไว้แล้ว (ปุ่มรวมยังไม่ตั้งก็ไม่ต้องโชว์)
         self.footer_label.configure(text="ปุ่มลัด:  " + "  |  ".join(
-            f"{self._hk(a)} {labels[a]}" for a, _ in HOTKEY_ACTIONS if self.hotkeys.get(a)))
+            f"{self._hk(a)} {labels.get(a, a)}" for a, _ in HOTKEY_ACTIONS
+            if self.hotkeys.get(a)))
 
     # ----------------------------------------------------------- สถานะ ----
     def _set_status(self, text, color):
