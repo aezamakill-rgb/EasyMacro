@@ -102,6 +102,7 @@ if getattr(sys, "frozen", False):
 else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
+PROFILE_DIR = os.path.join(APP_DIR, "profiles")   # โปรไฟล์ตั้งค่าแยกตามตัวละคร
 MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโครวาร์ปกลับจุดฟาร์ม
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
@@ -111,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.56.2"
+APP_VERSION = "1.57.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4062,6 +4063,59 @@ class EasyMacroApp(ctk.CTk):
                 pass
         self._save_config()
 
+    def _profile_names(self):
+        try:
+            return sorted(os.path.splitext(f)[0] for f in os.listdir(PROFILE_DIR)
+                          if f.endswith(".json"))
+        except OSError:
+            return []
+
+    def _save_profile(self):
+        """เก็บการตั้งค่าปัจจุบันทั้งชุดเป็นโปรไฟล์ (ไฟล์ละตัวละคร)"""
+        import shutil
+        bad = set('\\/:*?"<>|')
+        name = "".join(c for c in self.profile_name.get().strip() if c not in bad)
+        if not name:
+            self.profile_label.configure(text="⚠️ พิมพ์ชื่อโปรไฟล์ก่อน (เช่น พระ / วิซ)",
+                                         text_color=ORANGE)
+            return
+        try:
+            self._save_config()
+            os.makedirs(PROFILE_DIR, exist_ok=True)
+            shutil.copyfile(CONFIG_FILE, os.path.join(PROFILE_DIR, name + ".json"))
+            self.profile_pick.configure(values=self._profile_names())
+            self.profile_pick.set(name)
+            self.profile_label.configure(text=f"✅ บันทึกโปรไฟล์ \"{name}\" แล้ว",
+                                         text_color=GREEN)
+        except Exception as e:
+            self.profile_label.configure(text=f"⚠️ {str(e) or type(e).__name__}", text_color=RED)
+
+    def _load_profile(self):
+        """โหลดโปรไฟล์: หยุดทุกฟังก์ชัน เขียนทับ config แล้วเปิดโปรแกรมใหม่ให้เอง
+
+        เปิดใหม่ทั้งตัวเพราะการตั้งค่ากระจายอยู่หลายร้อยช่อง การไล่ยัดค่าสดๆ เสี่ยงตกหล่น
+        — เปิดใหม่ = ทุกช่องถูกอ่านจาก config เหมือนเปิดโปรแกรมปกติ ชัวร์กว่า"""
+        import shutil
+        import subprocess
+        name = self.profile_pick.get()
+        path = os.path.join(PROFILE_DIR, name + ".json")
+        if not os.path.isfile(path):
+            self.profile_label.configure(text="⚠️ ยังไม่มีโปรไฟล์ให้โหลด — บันทึกก่อน",
+                                         text_color=ORANGE)
+            return
+        try:
+            self._stop_all_actions()
+            shutil.copyfile(path, CONFIG_FILE)
+            self.profile_label.configure(text=f"📂 โหลด \"{name}\" — กำลังเปิดโปรแกรมใหม่...",
+                                         text_color=GREEN)
+            if getattr(sys, "frozen", False):
+                subprocess.Popen([sys.executable])
+            else:
+                subprocess.Popen([sys.executable, os.path.abspath(__file__)])
+            self.after(600, self.destroy)
+        except Exception as e:
+            self.profile_label.configure(text=f"⚠️ {str(e) or type(e).__name__}", text_color=RED)
+
     def _remove_buff_row(self):
         """ลบช่องบัพล่างสุด (เหลืออย่างน้อย 1 ช่อง) — คู่กับปุ่ม ➕ เพิ่มช่องบัพ"""
         if len(self.buff_rows) <= 1:
@@ -5073,7 +5127,26 @@ class EasyMacroApp(ctk.CTk):
         self._ovl_win, self._ovl_cv = win, cv
         self._ovl_home = HomeTracker(self._map_speed_val(), gate=self._move_cmd_active)
         self._ovl_home.update(grab_bgr(self.aim_region))
+        self._ovl_state = None
+        threading.Thread(target=self._ovl_worker, daemon=True).start()
         self._ovl_draw()
+
+    def _ovl_worker(self):
+        """คำนวณของ overlay ในเธรดพื้นหลัง (แคปจอ + วัดระยะ + หาตัวเรา)
+
+        เดิมทำทั้งหมดใน _ovl_draw บนเธรด UI — กิน 75ms ทุก 250ms ทำเธรดหลักสะดุด
+        117ms จนรู้สึกหน่วงตอนสลับแท็บ (วัดจริง 2026-07-30) ตอนนี้ UI แค่วาดเส้น"""
+        while self.ovl_on.get() and self._ovl_win is not None:
+            try:
+                frame = grab_bgr(self.aim_region)
+                dx, dy = self._ovl_home.update(frame)
+                found = find_player_dot(frame)
+                if found:
+                    self._ovl_me = found
+                self._ovl_state = (dx, dy, found is not None)
+            except Exception:
+                pass
+            time.sleep(0.15)
 
     def _ovl_close(self):
         win = getattr(self, "_ovl_win", None)
@@ -5099,11 +5172,15 @@ class EasyMacroApp(ctk.CTk):
             x1, y1, x2, y2 = self.aim_region
             w, h = x2 - x1, y2 - y1
             self._ovl_win.geometry(f"{w}x{h}+{x1}+{y1}")   # กรอบแผนที่ขยับก็ตามไป
-            frame = grab_bgr(self.aim_region)
-            dx, dy = self._ovl_home.update(frame)
+            # ค่าคำนวณมาจากเธรดพื้นหลัง (_ovl_worker) — ตรงนี้แค่วาด ห้ามแคป/คำนวณเอง
+            st = self._ovl_state
+            if st is None:
+                self.after(self.OVL_TICK, self._ovl_draw)
+                return
+            dx, dy, found = st
             cv = self._ovl_cv
             cv.delete("all")
-            me = find_player_dot(frame) or (w / 2, h / 2)
+            me = getattr(self, "_ovl_me", None) or (w / 2, h / 2)
             # จุดที่มาร์คไว้ = ตำแหน่งตัวเรา ลบระยะที่เดินออกมา (จึงนิ่งอยู่กับฉากเกม)
             mx, my = me[0] - dx, me[1] - dy
             r = self._walk_leash_px()
@@ -11101,6 +11178,26 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkButton(head, text="🖱️ ทดสอบปุ่มเม้าส์", width=140,
                       fg_color="#444444", hover_color="#555555",
                       command=self._open_input_tester).pack(side="right", padx=4)
+
+        prow = ctk.CTkFrame(box)
+        prow.pack(fill="x", pady=(2, 6))
+        ctk.CTkLabel(prow, text="👤 โปรไฟล์", font=ctk.CTkFont(size=14, weight="bold")
+                     ).pack(side="left", padx=(12, 6), pady=8)
+        self.profile_pick = ctk.CTkOptionMenu(prow, values=self._profile_names() or ["(ยังไม่มี)"],
+                                              width=170)
+        self.profile_pick.pack(side="left", padx=2)
+        ctk.CTkButton(prow, text="📂 โหลด", width=80, fg_color="#444444",
+                      hover_color="#555555", command=self._load_profile
+                      ).pack(side="left", padx=4)
+        self.profile_name = ctk.CTkEntry(prow, width=150, placeholder_text="ชื่อโปรไฟล์ เช่น พระ")
+        self.profile_name.pack(side="left", padx=(14, 2))
+        ctk.CTkButton(prow, text="💾 บันทึก", width=90, fg_color="#444444",
+                      hover_color="#555555", command=self._save_profile
+                      ).pack(side="left", padx=4)
+        self.profile_label = ctk.CTkLabel(box, text="เก็บการตั้งค่าทั้งหมดไว้เป็นชุดๆ ต่อตัวละคร — "
+                                          "สลับตัวละครแล้วโหลดโปรไฟล์ ไม่ต้องตั้งใหม่",
+                                          text_color="#888888")
+        self.profile_label.pack(anchor="w", padx=14)
 
         self._notify_box = box    # ให้ส่วนแจ้งเตือน/บอท Discord มาสร้างในแท็บนี้
         self.hotkey_btns = {}
