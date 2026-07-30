@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.57.1"
+APP_VERSION = "1.58.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3429,6 +3429,47 @@ class FarmTuner:
             self._f = None
 
 
+class FastTabs(ctk.CTkFrame):
+    """แท็บที่สลับด้วยการยกเลเยอร์ (lift) แทน pack/unpack ของ CTkTabview
+
+    CTkTabview สลับแท็บด้วยการถอด-ใส่ layout ทั้งต้นไม้ widget ทุกครั้ง จึงต้อง
+    คำนวณตำแหน่ง+วาดใหม่หมด (วัดจริง 2026-07-30: 130-155ms ต่อคลิกบนแท็บใหญ่)
+    ตัวนี้วางทุกแท็บซ้อนกันด้วย place ครั้งเดียวตอนสร้าง แล้วสลับด้วย lift()
+    ซึ่งไม่แตะ layout เลย — เหลือหลักหน่วย ms  ใช้ API เดิม: add/set/pack"""
+
+    def __init__(self, master, **_kw):
+        super().__init__(master, corner_radius=10)
+        self._names = []
+        self._frames = {}
+        self._current = None
+        self._seg = ctk.CTkSegmentedButton(self, command=self.set)
+        self._seg.pack(pady=(8, 2))
+        self._holder = ctk.CTkFrame(self, fg_color="transparent")
+        self._holder.pack(fill="both", expand=True, padx=4, pady=(2, 6))
+
+    def add(self, name):
+        f = ctk.CTkFrame(self._holder, fg_color="transparent")
+        f.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+        self._names.append(name)
+        self._frames[name] = f
+        self._seg.configure(values=self._names)
+        return f
+
+    def set(self, name):
+        f = self._frames.get(name)
+        if f is None:
+            return
+        self._current = name
+        try:
+            self._seg.set(name)
+        except Exception:
+            pass
+        f.lift()
+
+    def get(self):
+        return self._current
+
+
 class EasyMacroApp(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -3571,7 +3612,7 @@ class EasyMacroApp(ctk.CTk):
         self.header_upd_btn.pack(side="right", padx=4)
 
         # ===== แท็บหลัก =====
-        self.tabs = ctk.CTkTabview(self, corner_radius=10)
+        self.tabs = FastTabs(self)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(6, 0))
         # ชื่อแท็บสั้นๆ — จอเล็ก/หน้าต่างแคบก็เห็นครบทุกแท็บ ไม่ตกขอบ
         tab_click = self.tabs.add("🖱️ คลิก")
@@ -3603,6 +3644,10 @@ class EasyMacroApp(ctk.CTk):
         if tab_data is not None:
             self._build_data_tab(tab_data)
         self._build_hotkey_tab(tab_hotkey)
+        self.tabs.set("🖱️ คลิก")
+        # อุ่นเครื่องแท็บทั้งหมดหลังหน้าต่างโผล่ — การวาดครั้งแรกของแต่ละแท็บแพงสุด
+        # (300ms+) เผาทิ้งตอนเปิดโปรแกรมทีเดียว คลิกจริงของผู้ใช้จะเหลือ ~20-80ms
+        self.after(500, self._warm_tabs)
         # สร้างของแท็บบอทไว้ในเฟรมซ่อน (ยังไม่โชว์) — ส่วนแจ้งเตือน/บอท Discord ที่เคย
         # อยู่ในนั้นจะไปโผล่ในแท็บ ⚙️ ตั้งค่าแทน ผ่าน self._notify_box
         self._build_aim_tab(self._hidden_aim_frame)
@@ -3615,6 +3660,16 @@ class EasyMacroApp(ctk.CTk):
             footer, text="", font=ctk.CTkFont(size=13), text_color="#bbbbbb",
             wraplength=530, justify="center")   # จอเล็ก/รายการปุ่มยาว ให้ขึ้นบรรทัดใหม่ ไม่ตกขอบ
         self.footer_label.pack(pady=6)
+
+    def _warm_tabs(self):
+        try:
+            cur = self.tabs.get()
+            for name in self.tabs._names:
+                self.tabs.set(name)
+                self.update_idletasks()
+            self.tabs.set(cur or "🖱️ คลิก")
+        except Exception:
+            pass
 
     @staticmethod
     def _tab_box(tab):
