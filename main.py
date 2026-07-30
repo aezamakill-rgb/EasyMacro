@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.54.1"
+APP_VERSION = "1.54.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1445,7 +1445,10 @@ class HomeTracker:
     STEP_MAX = 30.0    # เกินนี้ = เลื่อนไกลจนจับคู่ผิด ค่าที่ได้เชื่อไม่ได้
     IV_MIN, IV_MAX = 0.05, 0.40
 
-    HOME_CONF = 90.0    # ความมั่นใจขั้นต่ำที่ยอมให้ "ดึงกลับจุดมาร์ค" (จุดเดิม~544 คนละที่~13)
+    # จอโล่งจุดเดิม conf~544 / คนละที่~13 แต่ "กลางสนามรบ" มอน+เอฟเฟกต์เต็มแผนที่
+    # จุดเดิมได้แค่ ~83 (วัดจริง 2026-07-30) — ใช้เกณฑ์ 70 แต่ต้องผ่าน 2 ครั้งติด
+    # และผลทั้งสองครั้งต้องตรงกัน (กันยอดหลอกที่โผล่ครั้งเดียว)
+    HOME_CONF = 70.0
     HOME_EVERY = 1.5    # เทียบกับภาพจุดมาร์คทุกกี่วิ
 
     def __init__(self, tuned_speed=0.0, gate=None):
@@ -1459,6 +1462,7 @@ class HomeTracker:
         self._prev = None      # ภาพแผนที่เฟรมก่อนหน้า (ระดับเทา)
         self._home_img = None
         self._home_next = 0.0
+        self._home_cand = None
         # รู้ความเร็วจากตัวจูนแล้ว = ตั้งจังหวะพอดีตั้งแต่ครั้งแรก ไม่ต้องรอปรับตัว
         self._iv = (max(self.IV_MIN, min(self.IV_MAX, self.STEP_OK / self.tuned))
                     if self.tuned > 1 else 0.20)
@@ -1491,7 +1495,16 @@ class HomeTracker:
                 self._home_next = now + self.HOME_EVERY
                 hx, hy, conf = _minimap_shift_conf(self._home_img, cur)
                 if conf >= self.HOME_CONF and (hx * hx + hy * hy) ** 0.5 <= 60:
-                    self.dx, self.dy = float(-hx), float(-hy)
+                    cand = (float(-hx), float(-hy))
+                    prev_c = self._home_cand
+                    self._home_cand = cand
+                    # ยืนยันซ้ำ: ครั้งก่อนก็มั่นใจและชี้ตำแหน่งใกล้กัน (<=12px) ค่อยดึงจริง
+                    if (prev_c is not None
+                            and (cand[0] - prev_c[0]) ** 2
+                            + (cand[1] - prev_c[1]) ** 2 <= 12 ** 2):
+                        self.dx, self.dy = cand
+                else:
+                    self._home_cand = None
             if self._prev is not None:
                 sx, sy = _minimap_shift(self._prev, cur)
                 step = (sx * sx + sy * sy) ** 0.5
@@ -4468,23 +4481,43 @@ class EasyMacroApp(ctk.CTk):
                             back = self._walk_go_home(home, leash, pad_on, held)
                             if back:
                                 continue
+
+                    def hold_leg(secs):
+                        """ค้างขาเดิน secs วิ พร้อมป้อนภาพให้ตัววัดถี่ๆ -> True ถ้าหลุดกรอบ
+
+                        เดิมป้อนตัววัดครั้งเดียวต่อขา — ขาละ 4 วิที่ความเร็ว ~42px/วิ
+                        เลื่อนไป ~168px เกินระยะที่ตัวเทียบภาพจับได้ ตัววัดเลยตาบอด
+                        และกรอบถูกเช็คแค่ระหว่างขา จึงหลุดไปไกลถึง 200px+ ก่อนถูกดึงกลับ
+                        (เจอจาก log จริงตอนรันชุดคอมโบ 2026-07-30)"""
+                        t0 = time.time()
+                        while self.walk_running.is_set() and time.time() - t0 < secs:
+                            time.sleep(0.1)
+                            hx2, hy2 = home.update(grab_bgr(self.aim_region))
+                            if leash and (hx2 * hx2 + hy2 * hy2) ** 0.5 > leash:
+                                return True
+                        return False
+
                     self._walk_at_rest.clear()
                     if pad_on:
                         vx, vy = self.keys_to_vec(keys)
                         self._pad.move(vx, vy)
-                        self._sleep_unless_stopped(self.walk_running, step)
+                        out = hold_leg(step)
                         self._pad.move(0, 0)
                         self._walk_at_rest.set()
+                        if out:
+                            self._walk_go_home(home, leash, pad_on, held)
                         continue
                     if kb_check is not None and kb_check % 3 == 0:
                         kb_dot0 = find_player_dot(grab_bgr(self.aim_region))
                     for k in keys:
                         pydirectinput.keyDown(k)
                         held.append(k)
-                    self._sleep_unless_stopped(self.walk_running, step)
+                    out = hold_leg(step)
                     for k in keys:
                         pydirectinput.keyUp(k)
                     held.clear()
+                    if out:
+                        self._walk_go_home(home, leash, pad_on, held)
                     if kb_check is not None:
                         kb_check += 1
                         if kb_check % 3 == 0:
@@ -5177,7 +5210,10 @@ class EasyMacroApp(ctk.CTk):
                 chk_d = dist
             if flip:
                 hdx, hdy = -hdx, -hdy
-            if dist <= leash * 0.35:
+            # เป้าแค่ "กลับเข้ามาในกรอบ" (70%) พอ — เดิมตั้ง 35% ซึ่งกลางวงมอนที่บล็อก
+            # ทางแทบเข้าไม่ถึง เลยเดินฝ่ามอนจนหมดเวลา 20 วิทุกรอบ แล้วแพทเทิร์นก็ลาก
+            # ออกไปอีก วนซ้ำไม่จบ (log จริง 2026-07-30: ระยะค้าง ~100px ตลอดการรัน)
+            if dist <= leash * 0.7:
                 self._set_walk_status(f"🏠 กลับถึงจุดที่เริ่มแล้ว (ห่าง {dist:.0f}px)", GREEN)
                 home.reset()
                 return True
