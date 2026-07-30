@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.55.1"
+APP_VERSION = "1.56.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3451,6 +3451,7 @@ class EasyMacroApp(ctk.CTk):
         self._rstick_org = None                        # จุดที่เริ่มคลิกขวาค้าง (หมุนกล้อง)
         self._ovl_win = self._ovl_cv = self._ovl_home = None   # overlay จุดมาร์ค
         self._relog_busy = threading.Event()      # ตั้ง = มีเธรดออก-เข้าเกมทำงานอยู่จริง
+        self.buff_casting = threading.Event()     # กำลังร่ายบัพหลัก — กดรัวพักก่อน
         self._team = {}                            # สถานะเครื่องอื่นในทีม
         self._team_next = 0.0
         self._last_channel = -1                   # แชนแนลที่สลับไปล่าสุด (ไว้วนหาแชนแนลถัดไป)
@@ -3996,7 +3997,8 @@ class EasyMacroApp(ctk.CTk):
                     row["status"].configure(text="⚠️ กรอกปุ่มและวินาที (อย่างน้อย 1)",
                                             text_color=ORANGE)
                     return
-                buffs.append({"idx": i, "key": key, "secs": secs})
+                buffs.append({"idx": i, "key": key, "secs": secs,
+                              "main": bool(row["main"].get())})
             if not buffs:
                 self.buff_rows[0]["status"].configure(text="⚠️ ยังไม่ได้ติ๊กใช้ช่องไหนเลย",
                                                       text_color=ORANGE)
@@ -4023,6 +4025,10 @@ class EasyMacroApp(ctk.CTk):
         row.pack(fill="x", pady=3)
         enabled = ctk.CTkCheckBox(row, text="", width=50)
         enabled.pack(side="left", padx=(14, 0), pady=7)
+        main = ctk.CTkCheckBox(row, text="หลัก", width=58, checkbox_width=17,
+                               checkbox_height=17, font=ctk.CTkFont(size=11),
+                               command=self._save_config)
+        main.pack(side="left", padx=(0, 2))
         key = ctk.CTkEntry(row, width=90, justify="center",
                            placeholder_text=f"เช่น f{i + 1}")
         key.pack(side="left", padx=(4, 2))
@@ -4032,10 +4038,44 @@ class EasyMacroApp(ctk.CTk):
         status = ctk.CTkLabel(row, text="—", text_color="#888888", anchor="w")
         status.pack(side="left", padx=8, fill="x", expand=True)
         self.buff_rows.append({"enabled": enabled, "key": key, "secs": secs,
-                               "status": status, "frame": row})
+                               "status": status, "frame": row, "main": main})
         if hasattr(self, "buff_count_label"):
             self.buff_count_label.configure(text=f"ตอนนี้มี {len(self.buff_rows)} ช่อง")
         return self.buff_rows[-1]
+
+    def _cast_main_buff(self, b, bg_hwnd=None, tries=3):
+        """ร่าย "บัพหลัก" ให้ติดชัวร์: พักกดรัว → กด → เช็คไอคอนว่าขึ้นจริง → ไม่ขึ้นกดซ้ำ
+
+        บัพหลักของแต่ละอาชีพกดครั้งเดียวติดยาว แต่ตอนกดรัวทำงานอยู่ ปุ่มบัพมักถูกกลืน
+        (เกมกำลังร่ายสกิลอื่น) — ผู้ใช้เจอจริง 2026-07-30 ว่าบัพแทบไม่เคยติด
+        จึงหยุดกดรัวชั่วคราว แล้วยืนยันจากจำนวนไอคอนใต้หลอดเลือดว่าเพิ่มขึ้นจริง"""
+        self.buff_casting.set()
+        try:
+            time.sleep(0.4)          # ให้ปุ่มรัวที่ค้างในคิวเกมระบายออกก่อน
+            for attempt in range(1, tries + 1):
+                try:
+                    before, _z = self.count_buff_icons()
+                except Exception:
+                    before = -1
+                self._press_token(b["key"], bg_hwnd)
+                time.sleep(1.4)      # รอเกมร่ายจบ + ไอคอนขึ้น
+                try:
+                    after, _z = self.count_buff_icons()
+                except Exception:
+                    after = -1
+                full = self._buff_full_n()
+                if before >= 0 and (after > before or (full and after >= full)):
+                    self.after(0, self._set_buff_status, b["idx"],
+                               f"✅ บัพหลักติดแล้ว (ไอคอน {before}→{after})", GREEN)
+                    return True
+                self.after(0, self._set_buff_status, b["idx"],
+                           f"🔁 บัพหลักยังไม่ขึ้น — กดใหม่ {attempt}/{tries}", ORANGE)
+                time.sleep(0.5)
+            self.after(0, self._set_buff_status, b["idx"],
+                       "⚠️ กด 3 รอบไอคอนไม่ขึ้น (มานาพอไหม? ปุ่มถูกช่องไหม?)", RED)
+            return False
+        finally:
+            self.buff_casting.clear()
 
     def _buff_loop(self, buffs, gap, bg_hwnd=None):
         """กดบัพทีละตัวตามคิว — บัพร่ายพร้อมกันไม่ได้ เลยเว้นช่วง gap วิ หลังร่ายแต่ละตัว
@@ -4089,11 +4129,16 @@ class EasyMacroApp(ctk.CTk):
             if due and now - last_press >= gap:
                 b = due[0]   # กดตัวเดียวต่อรอบหน่วง เรียงตามลำดับช่องบนจอ
                 try:
-                    self._press_token(b["key"], bg_hwnd)
+                    if b.get("main"):
+                        ok = self._cast_main_buff(b, bg_hwnd)
+                        # บัพหลักติดแล้วอยู่ยาว — เช็คซ้ำห่างๆ พอ (ไอคอนหายค่อยร่ายใหม่)
+                        b["next"] = time.time() + (max(b["secs"], 120) if ok else 8)
+                    else:
+                        self._press_token(b["key"], bg_hwnd)
+                        b["next"] = now + b["secs"]
                 except Exception:
-                    pass
-                last_press = now
-                b["next"] = now + b["secs"]
+                    b["next"] = now + b["secs"]
+                last_press = time.time()
             if now - last_ui >= 0.2:
                 last_ui = now
                 for b in buffs:
@@ -11446,6 +11491,10 @@ class EasyMacroApp(ctk.CTk):
             try:
                 if bg_hwnd and not _user32.IsWindow(bg_hwnd):
                     break   # หน้าต่างเกมถูกปิดไปแล้ว — หยุดเอง
+                # กำลังร่ายบัพหลักอยู่ — พักกดรัวก่อน ไม่งั้นปุ่มชนกันบัพไม่ติด
+                # (ผู้ใช้เจอจริง 2026-07-30: เปิดกดรัวแล้วบัพแทบไม่เคยติด)
+                while self.buff_casting.is_set() and self.spammer_running.is_set():
+                    time.sleep(0.1)
                 self._press_token(keys[i % len(keys)], bg_hwnd)
             except Exception:
                 pass  # ปุ่มที่พิมพ์มาไม่รู้จัก — ข้ามไป
@@ -12638,6 +12687,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                 row["secs"].insert(0, saved.get("secs", ""))
                 if saved.get("enabled"):
                     row["enabled"].select()
+                if saved.get("main"):
+                    row["main"].select()
         except (FileNotFoundError, json.JSONDecodeError):
             pass
         self._refresh_login_char_label()
@@ -12738,7 +12789,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "hotkeys": self.hotkeys,
             "buffs": [{"enabled": bool(r["enabled"].get()),
                        "key": r["key"].get(),
-                       "secs": r["secs"].get()} for r in self.buff_rows],
+                       "secs": r["secs"].get(),
+                       "main": bool(r["main"].get())} for r in self.buff_rows],
         }
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
