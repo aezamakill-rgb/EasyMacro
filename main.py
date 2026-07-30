@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.50.0"
+APP_VERSION = "1.51.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1407,6 +1407,10 @@ class HomeTracker:
     เปลี่ยน) ว่าพื้นหลังเลื่อนไปเท่าไหร่ แล้วบวกสะสมไว้ = ระยะจากจุดมาร์คจริง
     (ผู้ใช้เสนอแนวทางนี้เอง 2026-07-30)"""
 
+    STEP_OK = 18.0     # ขนาดก้าวที่ตัวเทียบภาพจับได้แม่นที่สุด (px ต่อ 1 ครั้งที่วัด)
+    STEP_MAX = 30.0    # เกินนี้ = เลื่อนไกลจนจับคู่ผิด ค่าที่ได้เชื่อไม่ได้
+    IV_MIN, IV_MAX = 0.05, 0.40
+
     def __init__(self):
         self.reset()
 
@@ -1414,19 +1418,42 @@ class HomeTracker:
         self.dx = 0.0          # ตอนนี้อยู่ห่างจากจุดมาร์คเท่าไหร่ (พิกัดแผนที่)
         self.dy = 0.0
         self._prev = None      # ภาพแผนที่เฟรมก่อนหน้า (ระดับเทา)
+        self._iv = 0.20        # เว้นกี่วิค่อยวัดครั้งถัดไป (ปรับเองตามความเร็วตัวละคร)
+        self._next = 0.0
+        self.speed = 0.0       # ความเร็วที่วัดได้ (px ของแผนที่ ต่อวินาที)
 
-    def update(self, minimap_bgr):
-        """อัปเดตด้วยภาพแผนที่เฟรมล่าสุด -> (dx, dy) ระยะจากจุดมาร์ค"""
+    def update(self, minimap_bgr, now=None):
+        """อัปเดตด้วยภาพแผนที่เฟรมล่าสุด -> (dx, dy) ระยะจากจุดมาร์ค
+
+        เรียกถี่แค่ไหนก็ได้ — ตัวมันเว้นจังหวะเอง และ "ปรับจังหวะตามความเร็วตัวละคร"
+        ให้แต่ละครั้งที่วัดตัวละครเลื่อนราว 18px เสมอ (ช่วงที่ตัวเทียบภาพแม่นที่สุด)
+        เพราะตัวละครแต่ละตัวเดินเร็วไม่เท่ากัน (ผู้ใช้ชี้ 2026-07-30) ถ้าใช้จังหวะคงที่
+        ตัวที่เดินเร็วจะเลื่อนเกินระยะที่จับคู่ได้ วัดไม่ติด แล้วระยะสะสมขาดหายไปเรื่อยๆ"""
+        now = now or time.time()
+        if now < self._next:
+            return self.dx, self.dy
+        dt = max(1e-3, self._iv)
+        self._next = now + self._iv
         try:
             from PIL import Image
             cur = Image.fromarray(minimap_bgr[:, :, ::-1]).convert("L")
             if self._prev is not None:
                 sx, sy = _minimap_shift(self._prev, cur)
-                # พื้นหลังเลื่อนไปทางไหน = เราเดินไปทางตรงข้าม
                 step = (sx * sx + sy * sy) ** 0.5
-                if step < 40:      # ก้าวใหญ่ผิดปกติ = วาร์ป/ฉากเปลี่ยน ไม่นับ กันค่าเพี้ยน
+                if step <= self.STEP_MAX:
                     self.dx -= sx
                     self.dy -= sy
+                    if step > 1.0:
+                        self.speed = step / dt
+                        # ก้าวใหญ่ไป = วัดถี่ขึ้น / ก้าวเล็กไป = วัดห่างได้ (ประหยัดซีพียู)
+                        want = self.STEP_OK / max(1.0, self.speed)
+                        self._iv = max(self.IV_MIN, min(self.IV_MAX,
+                                                        self._iv * 0.6 + want * 0.4))
+                else:
+                    # เลื่อนเกินที่จับคู่ได้ = ตัวละครเร็วกว่าจังหวะที่ตั้งไว้มาก
+                    # หั่นจังหวะลงครึ่งหนึ่งทันที รอบหน้าจะจับได้ (ไม่ปล่อยให้ขาดยาว)
+                    self._iv = max(self.IV_MIN, self._iv * 0.5)
+                    self._next = now + self._iv
             self._prev = cur
         except Exception:
             pass
@@ -5032,7 +5059,7 @@ class EasyMacroApp(ctk.CTk):
             self._set_walk_status(f"🏠 ห่างจุดที่เริ่ม {dist:.0f}px — กำลังเดินกลับ", ORANGE)
             # ต้องเว้นจังหวะให้แผนที่เลื่อนพอที่จะวัดได้ — วัดถี่เกิน (0.2 วิ) ภาพแทบไม่ต่าง
             # ตัววัดจะคืน 0 ทุกครั้ง ระยะเลยไม่ลดสักที (เจอจริง 2026-07-30: ค้าง 100px)
-            self._sleep_unless_stopped(self.walk_running, 0.45)
+            self._sleep_unless_stopped(self.walk_running, 0.05)
         return False
 
     def _update_walk_ui(self):
