@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.58.2"
+APP_VERSION = "1.58.3"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1703,6 +1703,55 @@ def find_respawn_button(screen_bgr, min_area=None):
 # cue ฝังในโค้ดเป็น base64 PNG — ปล่อยอัพเดทเป็นไฟล์ .exe เดียวได้ ไม่ต้องแนบโฟลเดอร์รูป
 
 LOGIN_TPL_B64 = {
+    # ไอคอน ⚙️ ตั้งค่า มุมขวาล่างของจอเกม — ทางสำรองเปิดเมนูตอนเกมโหมดจอยเมิน Esc
+    # (เมาส์คลิกได้ทุกโหมด) ไอคอนเป็นรูปล้วนไม่มีตัวหนังสือ ไม่ต้องแยกสองภาษา
+    "gear": (
+        "iVBORw0KGgoAAAANSUhEUgAAADQAAAA0CAIAAABKGoy8AAANuElEQVRYCa3Be5Cdd0HG8e/ze99z9pzds0k2m93N7ja3NpQSLEwoLYiD"
+        "oykX24iAFB1lvBQLKnSYYXBkBlQGZfzDcQqCU8HpWFHUQenUWyDl0qFYLoVCoCkpJcFi2mSzt2zSvZ09531/j+95d0+yucE/fD5SpddG"
+        "CGznFBwlmVLe4kJHpl1JInDv3R/68z96FyWF1AhEQSJfoevItHEEPvWPH/uTd72NdbRxzGlVAoNsIwlkIwkQaU1gBxyRcaTDOOJIVy2t"
+        "HZlezh1Z50sPfeF3Xv8qriTlyMmccwzmzjtue/C/72cdbdllRxWQMVbB2EakdZxTsAXGGJyxzqFnlhq9PVwiES+/fteJZ45zOUcmlkh6"
+        "WC9SWGku3HD1QIyRLg3uMJLAHdgCQhChApaCAVvg2KZr97XX/+eXH6skkVWilYV2jPVKCERKz9mccIkjE0tJ2pObQnMlALVKZJUpmJXn"
+        "j/bSpS07KeTGERmJUBFKEShgSia2KX1vtpmowioR87AcY1SgkNHXQyDSFQ0Gc4HIYivkREoJK7W0hzU5sGe0yjkD24VsC5AcggipJBsQ"
+        "grxF6b8efvy6Pc+jFM1ShgPXNDjPTK3QYVbFSIc5Z7FFHlklMGD3JEoDpRzintEaqzbvFOAoFG0piJCC6JCE8xalo6dzSsvtEBWj2NUI"
+        "gcg6p1shy4FIV4xgVi21QuaIuYAp5DHv60kScmDPtg1kTUCDO20LMNiACBVAkg2OOKN09HQO2CzlFMZ6Q08SuVAk/N98BGIEs8ack0c6"
+        "zAVMHvO+apIoB37/137poS8eBDS4AwnjaNEhQoWCQeCIc0r/O+fcEVhoBYW4q59LLefh1FIEYgSzxpyTRzrMeaaQx3xDTwI5xD2jNVYN"
+        "7FAQJceoAqECSNiAKcSM0tHTOaXFjJ0NJC7y1DyFGOkwa8wqm2g6zHmmkMd8Q08COTHuGa9R0sB2CykAAscoQhUMCGxLcmxTOno6p7SY"
+        "EcU1DdZ76mwgRCBGcFhsth86dBwYG+i//uotSYU80mEuYAq9FUQhf+sbb3n44S8Aqm2i3o8wkoKjBSJUKdjIIAqxTemj//wfN//CLwKt"
+        "PLQdgbHesJIzsxwVKKy0/Lmv/zAkkUKkw5QiECMo3nrT83Ii55g85ht6KtAG9oxW6dLANjAdMhKS0h5HC5tVIrYoffjvP/Xq17w+iFYe"
+        "VvIIhECHiZGDX/8B50Q6TCkCMXJOfy287IXXUDCFPOaNahKUA47x+TtqZHRsHAeFICOiCRKhgkSMqMN5G0zpyZkcCIH5lYAiEAKF/3n0"
+        "mfn2CutlcXxzX+oVwGZyIVtus8aRADm3/PRzoynkMQc29LBq8tTkz+/dxqpN40JYdpSCCBVJjhEJZ9iUjkw7IQIZYSWLrBKf/spTIYmU"
+        "Yh52DfXlZES6IpGu9tTZrJlHVpl9N+wMSilFZ5tqKaU9o1VW9Wykp1/CRiAQmEs8OZ0DhqU2iFUPPHLcalMaafRVqpFCpKAcJ5HIeW7n"
+        "SiCcmF4kgUhh34t3BqWUeitZGlIKWbZnWy8X2TAuLufIpJMQgVZOO4IozJxZfvTJkwjMtsE+EykY5fH03Ol3/spLYtai9O67PnndC28i"
+        "AAGIjhMzywhM4eabrhYBsLMNtSACsGe0yiVE15/d9dE3vPE3SeskMRGrFjMwHQqf/uoPgiIwvqlHaaAQOXPq6Xf86su4rLT2d597QgQg"
+        "d/vUTIvShr7qTc/fjjOgtxrSEOjIgMcPf/vjd3/owL//KyUBRyZMErlQIpZbISMGUfjsI09FR8DKtm3pJ1L4wNtv+/7jj/Aj3fPgsYQO"
+        "m5OzLTrivhuvDnQYGrU0gRxwRtdv3faqb33lYR15eolKD4HzBISVFTIipSQJB7/6JB3hqsE6pc/cd8+/fPj9nFMbloRBuDmLM7ruefBY"
+        "QseJmRZkwEuu29HfX6FrQ42cFGesc/1Yr45MGEUCzZU29ACRaLpEIUQeePQokCSMbupTJDi+ad8OVqX9qvRiEAXbkmxoTlK67vqfefdf"
+        "fRzI4dTMEqVX3LibrkhXm/4Gq+745Vt1ZCJH4LDYjojLOvS9k1NnF4Gdw2l0BXjba25YeHaGVT3DEgYMiQTOrSQ4muYkpXsfPEbpxMwS"
+        "pVfcuJuuCJhVSUJvhcJj3/yaPv/E2bFNG4DFdqQgLvXAI0cpbR+sA7nj7ft2UVJtxLYkRMEggcEgeXkSDNx1/zcGNg4AJ2ZakAH7btwd"
+        "WBMBs0b091B47Jvf1sHDc4BhZiFuqFWu2tIHbahEznvgkaOUtg/WgTzG22/eRSnUR2xsJBAYC2whCxk3J4G9L7/lHe//CLCSMzO3BLz0"
+        "+h2NWoVSpJRROHVmsScNwLEnvqODh+eAHGbnM8Q5CWkiRgf6euvJA488iQKwfbAO5A6379tGh1QbNhYyxkgi0GEbhLw8SSGt3fvZx4G2"
+        "mZpdAl507fimjfWF5ezkmeUsjwlrchhtpMBT3z+sg4fngBxm5zMK4lLHT05TumqgGhKyNm9+xW5Kqo9gCrYlbAggiChgw/IUsPPaF77v"
+        "o/cBbTM1uwQMbhmoVaqcFymlDpv7A3DsicM6eHgOyGF2PuMcsd7xk9OUxjf3AY7xzTfvoqT6iGNEEmKVQAY5mvZZ8hXgnX/5Ty940UuA"
+        "EzOtnAwYHx1KCKyJdKVJ2FwPwLEnDuvg4Tkgh9kzGQkXEKuOPz1NQmHrQDVRBbj9lTvI6OgZVFKxLReQsJBkRyEvT1G698FjlE7MLOV0"
+        "bB8d4bxIV5qEzfUAHD3yLR08PAfkcOYMORmFhPNEITj88MQk0FcPm/rqQO72Hft2U1J9xCDJtoxthMDNKbruffAYpeMzS5S2j45wXqRr"
+        "U71aTSLwb5/4ax04NJGkNdaJsJIx26TqjFU5x09NUxofrFK6fd9uupQ26OmXcB4dkezmFF33PHgsAcz8SpxbaAL1am1ocCNr4pa+alDk"
+        "Qvv3Dgnx6cfmAhczzM63Yh5IKBx/ZprSxv600RMAw5v37ebHufszR+o9VYzN06ebEANhdHQwIQAmjjSqEFnHMDM18duvfoEofeRTDz3n"
+        "uS/gQjnMnskotUhPTUxQGt1SDXTk8NZXXhfzjCv4289/vxICpvDMbDMSgYQwPjpEqZIwUA9cIP3Dt9zy3Ue/BojLOXB4LqFj5kyMRErP"
+        "TE7HmNERtm6pJazJM+649afImqzz3rvv3/3c6+k6/Wy20G5R2jY6IlbF4UYVIrB/7xCXEJfzpjvf+xu/+weAYfpMi67jE7OQUdq6pTfh"
+        "csxFJs+0VvKM0vjoUEKgI/akYWMt0JHu3zvARdI+0RgnRtoLtOdZ58Bjc0EUzs43W3mglBFPTsxCpCNsqKeNvlTmsgwRJmabkUipUatt"
+        "HtgIETCMNFJK+188RM6aUKV3iyRsqW/UMUoUbLM8RenaPS/64Ce/QGnqTBMIdLTh5MSsiXQlpMMbq5WUc2zml+P8cpaT0TW8eaDWk9I1"
+        "3KhBRmn/3iFK2nAVGEMQWPRulSPIWHR4eYrSgUNzJCCWW9n8UmSdicnZdsz4sUwhUTo+OsA6fdW0r0op7N87yKpQVd+QbUmAsaiPSDga"
+        "kGSb1lniCvC62+98yzveR5I6Y3qxxYUMJyemgdyRK0gIg0MbeyqpuMBwowYZcPute6cmnmFVY0wSBsmOgFQfAYxlkMBenqJ04NA0pYmF"
+        "LOEKMvKUZ8/Ozy82WWd062AIITGISw03apAB+/cOUVJjFAXbkgDbKlAfBoQAY0lemqR04NA0pamFjJ8oiaG+FMhifO0NI5TUPw4YYxSE"
+        "keojYGMUsGnO4hz4m/u+tv3qa4BmxrPNjJ+04UZKR9i/d5BV/WNCFGyDhKgPi4KQbVieonTg0CxE4NSzWQj8xA311aQMePttP/fDH3wX"
+        "UP+YjSgYCRC1YQVshGzTnKJ04NA0HWFioZVwRQP1aiUJXMpMLTa5ssHeahIi8P47f/3rX/4coMYYkm0hO6pAfURBdg5SlJtTYOC+b0zU"
+        "0pRSKw9zyy1xseFGyo80uZCJi+VmtL8GGR1h/95BSmqMI2wLbApS3yg2CCIG280pSgcOzUFG16mFLHDeplq1mkZ+jDCx0EpYk8NoI2Wd"
+        "73z1i+952xtZ1RgDgoIdkTBS31aMbYQkG5ZO0XXgW7Mocl46tdAEAmxppJTe83tv+M4jXwJqtVqz2aR04NA0a9KphSawqV6rJkBG1/69"
+        "Q3SpfxxjWxLYRkL0jQrZUdh0CLw0SVeSpPc/OpGwXgoZa9L9ewe4nAOHplmTQsY6n7//Ex/803dyjhI1tmIDBkm2haT+MaJxhwSSoyks"
+        "T7LOy165/71/8QnIuEC2f+8oV3bg0CxE1suy/TeOso56hwmp6ZBkW3TYSP3jdpRENDZgkMB23mblNOt84GP3773pZyEC7Ty+7sUjdKlv"
+        "K9hK5NyLk5Re+vP7//iuf4AIwTF77U1jeZ6zXmNMiA7bSAIbhMBS/zhgR4wQjpSMRYeXZ3HGegEi66l3KxIhYBDOVlie4ZwUMi6ixhgS"
+        "NpKjJSTZpiDZxhaNcUACG+FoHAW2kTCow4sTXEl9WAqWISABkryyQOssl1UfUlp1NAKDEDIWGDAICYzUfxUYBHbMFYJtGTtKAUfARqLg"
+        "pUnWq/Sr2mtbCgZREAp0eeEE61X6VdvgaAnbCsKAwKwR2CAJ+/8BWJq4bYauMu0AAAAASUVORK5CYII="),
     "switch": (
         "iVBORw0KGgoAAAANSUhEUgAAAJsAAAAhCAIAAABBUk7IAAAPK0lEQVR42u1aeViT55Y/WcieEJKQkJVAEpIAkbV4VaRYe3WGq460"
         "xY5Vq21tOx0H26c6S1urvY6t0+vTqvXaetu7PNWxOt621qWKPBVXBBFB9iVAIkgSAgRI8kG2L8wfX/wIuFyq9mlnnpy/3rzLeZff"
@@ -9549,11 +9598,91 @@ class EasyMacroApp(ctk.CTk):
             self.walk_paused.clear()   # ขอพักไว้ตอนเริ่ม — คืนให้เดินออโต้ทำงานต่อ
 
     # -------- ล็อกอินกลับอัตโนมัติ: ออกจากระบบแบบไม่ปิดเกม + เปิดเกมใหม่เมื่อหลุด --------
-    def _login_click(self, x, y):
+    def _login_click(self, x, y, dodge_ms=4000):
         """คลิกซ้ายด้วยเม้าส์จริงที่พิกัดจอ (หน้าเมนู/ล็อกอินต้องคลิกจริง คลิกจำลองไม่ติด)"""
+        self._dodge_own_window(x, y, dodge_ms)
         self.mouse_ctl.position = (int(x), int(y))
         time.sleep(0.15)
         self.mouse_ctl.click(Button.left, 1)
+
+    def _post_relog_burst(self):
+        """เพิ่งเกิดกลางดงมอน — รีบฮีล+บัพให้ 1 รอบทันที ก่อนลูปปกติจะหมุนมาถึง
+
+        ผู้ใช้ชี้ 2026-07-31: เกิดจุดเดิม = กลางดงมอนสเตอร์ ถ้ารอคิวบัพปกติ
+        (ทีละตัว + ยืนยันไอคอน 1.4 วิ/ตัว) ตายซ้ำก่อนบัพครบ  รอบด่วนนี้กดเลย
+        ไม่รอยืนยัน — ลูปบัพปกติจะตามเก็บตกตัวที่ไม่ติดเองทีหลัง  กดตอนที่
+        กดรัวยังพักอยู่ (relog_active ยังไม่เคลียร์) ปุ่มบัพเลยไม่ถูกกลืน"""
+        try:
+            did = []
+            # ฮีลก่อน — เอาชีวิตรอดเป็นอันดับแรก
+            if self.heal_running.is_set():
+                for r in (self._heal_row_values() or []):
+                    self._press_token(r.get("key"), None)
+                    time.sleep(0.25)
+                    did.append("ฮีล")
+            # แล้วไล่บัพทุกช่องที่ติ๊กใช้ (บัพหลักก่อน)
+            if self.buff_running.is_set():
+                rows = []
+                for row in self.buff_rows:
+                    try:
+                        if row["enabled"].get() and row["key"].get().strip():
+                            rows.append((bool(row["main"].get()),
+                                         row["key"].get().strip().lower()))
+                    except Exception:
+                        continue
+                for _is_main, key in sorted(rows, key=lambda t: not t[0]):
+                    self._press_token(key, None)
+                    time.sleep(0.45)
+                    did.append(key)
+            if did:
+                self._push_mini_log(f"⚡ เกิดกลางดงมอน — ฮีล+บัพด่วน 1 รอบ ({len(did)} ปุ่ม) "
+                                    "แล้วปล่อยกดรัวต่อทันที")
+        except Exception:
+            pass
+
+    def _mouse_wiggle(self):
+        """ขยับเมาส์สั้นๆ ให้เกมสลับกลับ 'โหมดเมาส์/คีย์บอร์ด' ก่อนกด Esc
+
+        เกมจำโหมดจากอุปกรณ์ล่าสุด: บอทเล่นด้วยจอยจำลอง -> โหมดจอย -> เมิน Esc
+        ทั้งแผง (ต้นเหตุตัวละครนอนตายทั้งคืน 2026-07-30) วัดจริง 2026-07-31:
+        ขยับเมาส์ 5 จังหวะสั้นๆ แล้ว Esc กลับมาเปิดเมนูติดทันที — ขยับกลางจอ
+        เหนือป๊อปอัพตาย (แค่เลื่อน ไม่คลิก จึงไม่ไปโดนปุ่มอะไร)"""
+        try:
+            cx, cy = self.winfo_screenwidth() // 2, self.winfo_screenheight() // 2
+            for dx, dy in ((0, 0), (24, 18), (0, 36), (-24, 18), (0, 0)):
+                self.mouse_ctl.position = (cx + dx, cy + dy)
+                time.sleep(0.06)
+            time.sleep(0.4)
+        except Exception:
+            pass
+
+    def _dodge_own_window(self, x, y, restore_ms=4000):
+        """หน้าต่างโปรแกรม (topmost) ทับจุดที่จะคลิกอยู่ไหม — ทับก็ขยับหลบชั่วคราว
+
+        เจอจริง 2026-07-31: หน้าต่างโปรแกรมวางทับไอคอน ⚙️ มุมขวาล่างของเกมพอดี
+        คลิกเลยโดนหน้าต่างตัวเองแทนปุ่มของเกม (topmost บังตลอด) — ย้ายไปฝั่งตรงข้าม
+        ของจุดที่จะคลิกแป๊บนึงแล้วกลับที่เดิมเอง"""
+        try:
+            wx, wy = self.winfo_rootx(), self.winfo_rooty()
+            ww, wh = self.winfo_width(), self.winfo_height()
+            if not (wx - 8 <= x <= wx + ww + 8 and wy - 8 <= y <= wy + wh + 8):
+                return
+            if getattr(self, "_dodge_orig", None) is None:
+                self._dodge_orig = (wx, wy)
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            nx = 8 if x > sw / 2 else max(8, sw - ww - 8)
+            ny = 8 if y > sh / 2 else max(8, sh - wh - 48)
+            self.after(0, lambda: self.geometry(f"+{nx}+{ny}"))
+
+            def restore():
+                pos = getattr(self, "_dodge_orig", None)
+                if pos is not None:
+                    self._dodge_orig = None
+                    self.geometry(f"+{pos[0]}+{pos[1]}")
+            self.after(restore_ms, restore)
+            time.sleep(0.5)   # รอหน้าต่างขยับพ้นก่อนค่อยคลิก
+        except Exception:
+            pass
 
     def _wait_login_cue(self, name, rev, timeout, threshold=0.75):
         """รอจนเห็นภาพ cue บนจอ -> (x, y) กลาง cue หรือ None (หมดเวลา/ถูกสั่งหยุด)"""
@@ -10019,6 +10148,7 @@ class EasyMacroApp(ctk.CTk):
             wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
             if wins:
                 cfg["hwnd"] = wins[0][0]
+            self._post_relog_burst()   # เกิดกลางดงมอน — ฮีล+บัพด่วนทันที
             st("✅ กู้กลับเข้าเกมได้แล้ว", GREEN)
             return True
         except Exception:
@@ -10039,7 +10169,9 @@ class EasyMacroApp(ctk.CTk):
             if wins:
                 cfg["hwnd"] = wins[0][0]
                 focus_window(wins[0][0])
-                time.sleep(0.4)
+                # 1.2 วิ ไม่ใช่ 0.4: เกมเพิ่งได้โฟกัสจะกลืนคีย์ช่วงแรก — วัดจริง
+                # 2026-07-31: กด Esc หลังโฟกัส 0.4 วิ จอไม่ขยับเลย, รอ 1.0-1.2 วิ ติดทันที
+                time.sleep(1.2)
             # ไม่ได้อยู่ในเกมแล้ว (หลุดมาค้างหน้าเมนูก่อนหน้านี้) — ห้ามกด Esc เด็ดขาด
             # เพราะ Esc ที่หน้าเมนูเด้งป๊อปอัพ 'ปิดเกมไหม?' (ปุ่ม Ok = เกมปิดจริง)
             # ดูซ้ำหลายรอบ: จอกำลังสลับ (โหลด/เฟด) จะไม่เห็นทั้งเมนูและแผนที่ย่อ
@@ -10066,23 +10198,57 @@ class EasyMacroApp(ctk.CTk):
             # กด Esc ครั้งเดียวเมนูตั้งค่าเปิดขึ้นมาเลย (v1.43.4 เคยกดปิดป๊อปอัพก่อน
             # กลายเป็นกด 2 ครั้ง ครั้งที่สองไปปิดเมนูที่เพิ่งเปิด = ผิด ถอดออกแล้ว)
             hit = None
-            for _ in range(3):   # Esc ซ้ำได้ — เผื่อมีหน้าต่างอื่นค้าง Esc แรกไปปิดมันแทน
+            for attempt in range(4):   # ขยับเมาส์+Esc เป็นหลัก, คลิก ⚙️ เป็นทางสำรอง
                 if not rev.is_set():
                     return False
+                if wins:
+                    # ยืนยันโฟกัสทุกรอบ — โฟกัสหลุดจากเกม = ทุกทางที่เหลือพังตามหมด
+                    focus_window(wins[0][0])
+                    time.sleep(0.6)
                 before = grab_bgr((0, 0, sw0, sh0))
-                pydirectinput.press("esc")
+                if attempt != 2:
+                    # ต้นเหตุตัวละครนอนตายทั้งคืน (2026-07-30): บอทเล่นด้วยจอยจำลอง
+                    # -> เกมสลับเป็น 'โหมดจอย' -> เมิน Esc จากคีย์บอร์ด, ปุ่ม Start
+                    # ของจอยก็ไม่เปิดเมนู (กด 2 รอบ เงียบ), ป๊อปอัพตายบล็อกคลิก UI อีก
+                    # = ทางตันทุกทาง  ทางออกเดียวที่วัดได้จริง 2026-07-31: *ขยับเมาส์*
+                    # สั้นๆ เกมจะสลับกลับโหมดเมาส์ทันที แล้ว Esc ก็กลับมาใช้ได้
+                    self._mouse_wiggle()
+                    pydirectinput.press("esc")
+                else:
+                    # ทางสำรอง: คลิกไอคอน ⚙️ มุมขวาล่างด้วยเมาส์ — เปิดเมนูเดียวกัน
+                    # (ช่วยเฉพาะตอนยังไม่ตาย: ป๊อปอัพ 'คุณตายแล้ว' บล็อกคลิก UI ทั้งจอ
+                    # วัดจริง 2026-07-31 คลิก ⚙️ ตอนตาย = เงียบ)
+                    # เกณฑ์ 0.75: จอมืดตอนตายคะแนนเหลือ ~0.91 ยังห่าง ส่วน 0.62 เคยจับ
+                    # ไอคอนอื่นผิดตัว (0.626) — ห้ามลดต่ำกว่านี้
+                    gear = find_cue_any(before, "gear", 0.75)
+                    if not gear:
+                        # หน้าต่างเราเอง (topmost) อาจบัง ⚙️ จนหาไม่เจอ — หลบแล้วหาใหม่
+                        # (2515/2560, 1395/1440 = ตำแหน่ง ⚙️ ตามสัดส่วนจอ)  หลบ 15 วิ
+                        # จะได้ไม่เด้งกลับกลางคันแล้วทำให้ screen_changed เข้าใจผิด
+                        self._dodge_own_window(int(sw0 * 0.983), int(sh0 * 0.969), 15000)
+                        before = grab_bgr((0, 0, sw0, sh0))
+                        gear = find_cue_any(before, "gear", 0.75)
+                    if gear:
+                        self._push_mini_log("🖱️ Esc ไม่ตอบสนอง — ลองคลิกไอคอน ⚙️ เปิดเมนูแทน")
+                        self._login_click(gear[0], gear[1], dodge_ms=15000)
+                    else:
+                        self._mouse_wiggle()
+                        pydirectinput.press("esc")
                 # เกณฑ์ 0.68: เมาส์ที่ค้างบนปุ่มทำให้พื้นปุ่มเปลี่ยนสี (hover) คะแนน
                 # ตกเหลือ ~0.74 — วัดจากจอจริง ถ้าใช้ 0.75 จะหาไม่เจอทั้งที่ปุ่มอยู่ตรงนั้น
                 hit = self._wait_login_cue("logout", rev, 6, threshold=0.66)
                 if hit:
                     break
-                # เมนูเปิดขึ้นแล้ว (จอเปลี่ยนไปเยอะ) แต่ยังหาปุ่มไม่เจอ — ห้ามกด Esc ซ้ำ
-                # เพราะ Esc ครั้งต่อไปจะไปปิดเมนูที่เพิ่งเปิด แล้วครั้งถัดไปจะกลายเป็น
-                # Esc ตอนอยู่หน้าเมนู = เด้งป๊อปอัพถามปิดเกม (ผู้ใช้เจอจริงบนโน้ตบุ๊ก
-                # 2026-07-28: จบด้วยเกมถูกปิด) รอต่อไปอีกหน่อยแล้วค่อยตัดสินใจ
                 if screen_changed(before, grab_bgr((0, 0, sw0, sh0))):
+                    # จอเปลี่ยนเยอะ — อาจเป็นเมนูเพิ่งเปิดแต่ cue ยังไม่ติด รอซ้ำอีกรอบ
+                    # ด้วยเกณฑ์ต่ำลง  แต่ *ห้าม break ทิ้งทางสำรอง*: จุดฟาร์มมีมอน/
+                    # เอฟเฟกต์ขยับทั้งจอ screen_changed จริงแทบทุกครั้งทั้งที่เมนูไม่เปิด
+                    # (เจอจริง 2026-07-31: break ตรงนี้ทำให้ไม่เคยได้ลองทางสำรองเลย —
+                    # คืนที่ตัวละครนอนตายทั้งคืนก็ตายท่านี้)  ส่วนกรณีเมนูเปิดอยู่แล้ว
+                    # แต่หาปุ่มไม่เจอแทบเป็นไปไม่ได้: วัดจริงเมนูเปิด logout = 0.9999
                     hit = self._wait_login_cue("logout", rev, 8, threshold=0.62)
-                    break
+                    if hit:
+                        break
             if not hit:
                 # กด Esc แล้วไม่เจอเมนูตั้งค่า — อาจไปโดนป๊อปอัพ 'ปิดเกมไหม?' เข้า
                 # ต้องกด Close ปิดทิ้งเสมอ ห้ามปล่อยค้าง (ปุ่ม Ok ข้างๆ = เกมปิด)
@@ -10140,6 +10306,8 @@ class EasyMacroApp(ctk.CTk):
             wins = find_game_windows(title)
             if wins:
                 cfg["hwnd"] = wins[0][0]
+            # เกิดกลางดงมอน — ฮีล+บัพด่วนก่อนทำอย่างอื่น (ผู้ใช้ขอ 2026-07-31)
+            self._post_relog_burst()
             # ตั้งแชนแนลไว้ = สลับให้เลยหลังเข้าเกม (จุดตายเดิมอาจมีคนแย่ง/มอนโดนเก็บหมด)
             chi = self._relog_channel_idx()
             if chi is not None:
@@ -10184,6 +10352,7 @@ class EasyMacroApp(ctk.CTk):
             st("⏳ เกมเปิดแล้ว — รอหน้าเลือกเซิฟเวอร์...", ORANGE)
             if not self._login_server_screen_to_game(rev, st, first_wait=150):
                 return False
+            self._post_relog_burst()   # เกิดจุดเดิมกลางดงมอน — ฮีล+บัพด่วนทันที
             st("✅ เปิดเกม+ล็อกอินกลับเข้าเกมสำเร็จ", GREEN)
             return True
         finally:
