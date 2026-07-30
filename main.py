@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.44.1"
+APP_VERSION = "1.44.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -11313,13 +11313,22 @@ class EasyMacroApp(ctk.CTk):
     # injected=True คือ event ที่โปรแกรม (เรา/มาโคร) ยิงเอง — ไม่นับเป็นการกดปุ่มลัด
     WASD_VEC = {"w": (0.0, -1.0), "s": (0.0, 1.0), "a": (-1.0, 0.0), "d": (1.0, 0.0)}
 
+    # รหัสปุ่มจริงของ W A S D (Windows virtual-key) — ต้องดูจากรหัส ไม่ใช่ตัวอักษร
+    # เพราะถ้าคีย์บอร์ดสลับเป็นภาษาไทย ปุ่ม W จะได้ตัวอักษร "ไ" ออกมาแทน (เจอจริง
+    # 2026-07-30: กด W ได้ char='ไ' แต่ vk=87 เสมอ) ทำให้เทียบตัวอักษรแล้วไม่เคยตรง
+    WASD_VK = {87: "w", 65: "a", 83: "s", 68: "d"}
+
     def _wasd_char(self, key):
-        """ตัวอักษรของปุ่มที่กด (เฉพาะ w/a/s/d) หรือ None"""
+        """ปุ่มที่กดเป็น w/a/s/d ไหม -> คืน 'w'/'a'/'s'/'d' หรือ None (ดูจากรหัสปุ่มก่อน)"""
+        vk = getattr(key, "vk", None)
+        if vk in self.WASD_VK:
+            return self.WASD_VK[vk]
         ch = getattr(key, "char", None)
-        if not ch:
-            return None
-        ch = ch.lower()
-        return ch if ch in self.WASD_VEC else None
+        if ch:
+            ch = ch.lower()
+            if ch in self.WASD_VEC:
+                return ch
+        return None
 
     def _wasd_pad_loop(self):
         """ส่งทิศที่ผู้ใช้กด W A S D ออกทางจอยจำลอง — ใช้ตอนเกมตั้ง input เป็นจอย
