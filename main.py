@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.53.0"
+APP_VERSION = "1.54.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -468,6 +468,34 @@ def _minimap_shift(ref, cur):
     if dx > w // 2:
         dx -= w
     return int(dx), int(dy)
+
+
+def _minimap_shift_conf(ref, cur):
+    """เหมือน _minimap_shift แต่คืน (dx, dy, ความมั่นใจ) ด้วย
+
+    ความมั่นใจ = ความแหลมของยอด correlation (ยอด/ค่าเฉลี่ย) — วัดจากจอจริง 2026-07-30:
+    ภาพจุดเดียวกัน ~544, ภาพคนละที่ ~13 แยกกันชัด ใช้ตัดสินได้ว่า "ผลเทียบเชื่อได้ไหม"
+    (ตัว _minimap_shift เดิมคืนตำแหน่งยอดเสมอแม้ภาพไม่เกี่ยวกันเลย = ค่าขยะ)"""
+    import numpy as np
+    a = np.asarray(ref, dtype=float).copy()
+    b = np.asarray(cur, dtype=float).copy()
+    h, w = a.shape
+    m = max(6, min(h, w) // 8)
+    cy, cx = h // 2, w // 2
+    a[cy - m:cy + m, cx - m:cx + m] = a.mean()
+    b[cy - m:cy + m, cx - m:cx + m] = b.mean()
+    win = np.outer(np.hanning(h), np.hanning(w))
+    fa = np.fft.fft2((a - a.mean()) * win)
+    fb = np.fft.fft2((b - b.mean()) * win)
+    r = fb * np.conj(fa)
+    corr = np.abs(np.fft.ifft2(r / (np.abs(r) + 1e-9)))
+    dy, dx = np.unravel_index(int(np.argmax(corr)), corr.shape)
+    conf = float(corr.max() / (corr.mean() + 1e-9))
+    if dy > h // 2:
+        dy -= h
+    if dx > w // 2:
+        dx -= w
+    return int(dx), int(dy), conf
 
 
 # ==================== ส่งปุ่มเข้าเกมโดยตรง (ไม่กวนหน้าต่างอื่น) ====================
@@ -934,12 +962,18 @@ class PadController:
         self.pad.release_button(button=b)
         self.pad.update()
 
+    def moving(self, within=0.6):
+        """สติ๊กเพิ่งถูกดันภายในกี่วิที่ผ่านมาไหม (ไว้บอกว่ากำลังสั่งเดินอยู่จริง)"""
+        return self.pad is not None and (time.time() - getattr(self, "last_move_t", 0.0)) < within
+
     def move(self, dx, dy):
         """สั่งเดินไปทิศ (dx, dy) บนพิกัดแผนที่ — สติ๊กอนาล็อกได้ทุกองศา
         (คีย์บอร์ด WASD ได้แค่ 8 ทิศ) ค่า 0,0 = หยุดเดิน"""
         if self.pad is None:
             return
         n = (dx * dx + dy * dy) ** 0.5
+        if n > 0.05:
+            self.last_move_t = time.time()
         if n < 1e-6:
             self.pad.left_joystick_float(x_value_float=0.0, y_value_float=0.0)
         else:
@@ -1411,8 +1445,12 @@ class HomeTracker:
     STEP_MAX = 30.0    # เกินนี้ = เลื่อนไกลจนจับคู่ผิด ค่าที่ได้เชื่อไม่ได้
     IV_MIN, IV_MAX = 0.05, 0.40
 
-    def __init__(self, tuned_speed=0.0):
+    HOME_CONF = 90.0    # ความมั่นใจขั้นต่ำที่ยอมให้ "ดึงกลับจุดมาร์ค" (จุดเดิม~544 คนละที่~13)
+    HOME_EVERY = 1.5    # เทียบกับภาพจุดมาร์คทุกกี่วิ
+
+    def __init__(self, tuned_speed=0.0, gate=None):
         self.tuned = float(tuned_speed or 0.0)   # px มินิแมพต่อวินาที (จากตัวจูน)
+        self.gate = gate                         # คืน False = ไม่ได้สั่งเดินอยู่ (หยุดสะสม)
         self.reset()
 
     def reset(self):
@@ -1420,6 +1458,7 @@ class HomeTracker:
         self.dy = 0.0
         self._prev = None      # ภาพแผนที่เฟรมก่อนหน้า (ระดับเทา)
         self._home_img = None
+        self._home_next = 0.0
         # รู้ความเร็วจากตัวจูนแล้ว = ตั้งจังหวะพอดีตั้งแต่ครั้งแรก ไม่ต้องรอปรับตัว
         self._iv = (max(self.IV_MIN, min(self.IV_MAX, self.STEP_OK / self.tuned))
                     if self.tuned > 1 else 0.20)
@@ -1444,13 +1483,15 @@ class HomeTracker:
             cur = Image.fromarray(minimap_bgr[:, :, ::-1]).convert("L")
             if self._home_img is None:
                 self._home_img = cur            # ภาพ ณ จุดที่มาร์คไว้
-            # กลับมาใกล้จุดมาร์คแล้ว = เทียบกับภาพตอนมาร์คได้ตรงๆ (ฉากยังคล้ายพอจับคู่ได้)
-            # เอาค่านั้นมาแทนค่าสะสม เพื่อล้างความคลาดเคลื่อนที่สะสมมาระหว่างทาง
-            # (ผู้ใช้เจอ 2026-07-30: เดินเข้าจุดมาร์คแล้วกรอบค่อยๆ เพี้ยนออกทีละนิด)
-            if self.dist() < 45:
-                hx, hy = _minimap_shift(self._home_img, cur)
-                if (hx * hx + hy * hy) ** 0.5 <= 45:
-                    self.dx, self.dy = -hx, -hy
+            # เทียบกับภาพจุดมาร์คตรงๆ เป็นระยะ — เชื่อเฉพาะตอน "ความมั่นใจสูง" เท่านั้น
+            # จึงทำได้เสมอไม่ต้องจำกัดระยะ: ยืนอยู่ที่จุดมาร์คแต่ค่าสะสมไหลไปไกลแค่ไหน
+            # ก็ดึงกลับมาถูก (ผู้ใช้เจอ 2026-07-30: ยืนที่จุดมาร์คแต่กรอบเลื่อนหนีไปแล้ว
+            # ตัวเดิมจำกัด 45px เลยไม่ยอมดึงกลับ)
+            if now >= self._home_next:
+                self._home_next = now + self.HOME_EVERY
+                hx, hy, conf = _minimap_shift_conf(self._home_img, cur)
+                if conf >= self.HOME_CONF and (hx * hx + hy * hy) ** 0.5 <= 60:
+                    self.dx, self.dy = float(-hx), float(-hy)
             if self._prev is not None:
                 sx, sy = _minimap_shift(self._prev, cur)
                 step = (sx * sx + sy * sy) ** 0.5
@@ -1459,7 +1500,8 @@ class HomeTracker:
                 sane = True
                 if self.tuned > 1:
                     sane = step <= max(6.0, self.tuned * dt * 2.2)
-                if step <= self.STEP_MAX and sane:
+                moving = True if self.gate is None else bool(self.gate())
+                if step <= self.STEP_MAX and sane and moving:
                     self.dx -= sx
                     self.dy -= sy
                     if step > 1.0:
@@ -4395,7 +4437,7 @@ class EasyMacroApp(ctk.CTk):
 
     def _walk_loop(self, seq, step, pause):
         held = []
-        home = HomeTracker(self._map_speed_val())   # รู้ระยะจากจุดที่เริ่มเดิน
+        home = HomeTracker(self._map_speed_val(), gate=self._move_cmd_active)
         leash = self._walk_leash_px() if bool(self.walk_leash.get()) else 0
         # เปิดโหมดจอยไว้ = เดินด้วยสติ๊กด้วย (ไม่ต้องกดปุ่มค้าง ทิศนุ่มกว่า)
         pad_on = self._walk_pad_on()
@@ -4911,7 +4953,7 @@ class EasyMacroApp(ctk.CTk):
         except Exception:
             pass
         self._ovl_win, self._ovl_cv = win, cv
-        self._ovl_home = HomeTracker(self._map_speed_val())
+        self._ovl_home = HomeTracker(self._map_speed_val(), gate=self._move_cmd_active)
         self._ovl_home.update(grab_bgr(self.aim_region))
         self._ovl_draw()
 
@@ -4976,6 +5018,22 @@ class EasyMacroApp(ctk.CTk):
         except Exception:
             pass
         self.after(self.OVL_TICK, self._ovl_draw)
+
+    def _move_cmd_active(self):
+        """ตอนนี้มี "คำสั่งเดิน" จากทางไหนอยู่ไหม (สติ๊ก / WASD ที่คนกด / ลูปเดินคีย์บอร์ด)
+
+        ตัววัดระยะใช้ตัดสินว่าควรสะสมการเลื่อนของแผนที่ไหม — ไม่ได้สั่งเดินแต่แผนที่ขยับ
+        คือมอน/ผู้เล่นอื่น/เอฟเฟกต์ ไม่ใช่เราเดิน เอามาสะสมแล้วจุดมาร์คไหลเอง"""
+        try:
+            if self._wasd_held:
+                return True
+            if self._pad.moving():
+                return True
+            if self.walk_running.is_set() and not self.walk_paused.is_set():
+                return True
+            return self.aim_running.is_set() and not self.relog_active.is_set()
+        except Exception:
+            return True
 
     def _map_speed_val(self):
         try:
@@ -7121,7 +7179,7 @@ class EasyMacroApp(ctk.CTk):
         death_next = 0.0   # เวลาถัดไปที่จะสแกนหาปุ่มเกิดใหม่ (ตรวจตายในโหมดฟาร์ม)
         death_times = []   # เวลาที่ตายล่าสุด — กันลูปตายซ้ำถี่ไม่จบ
         leash_home = None  # (เลิกใช้แล้ว — เก็บไว้กันโค้ดเก่าอ้างถึง)
-        farm_home = HomeTracker(self._map_speed_val())   # ระยะจากจุดเริ่มฟาร์ม
+        farm_home = HomeTracker(self._map_speed_val(), gate=self._move_cmd_active)
         farm_start = time.time()   # สถิติ: เวลาเริ่มฟาร์ม / นับตี / นับตาย
         stat_kills = 0
         stat_deaths = 0
