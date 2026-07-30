@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.45.0"
+APP_VERSION = "1.46.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3342,6 +3342,7 @@ class EasyMacroApp(ctk.CTk):
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
         self._wasd_held = set()                        # ปุ่ม WASD ที่ผู้ใช้กดค้างอยู่
         self._rstick_org = None                        # จุดที่เริ่มคลิกขวาค้าง (หมุนกล้อง)
+        self._ovl_win = self._ovl_cv = self._ovl_home = None   # overlay จุดมาร์ค
         self._relog_busy = threading.Event()      # ตั้ง = มีเธรดออก-เข้าเกมทำงานอยู่จริง
         self._team = {}                            # สถานะเครื่องอื่นในทีม
         self._team_next = 0.0
@@ -4098,6 +4099,19 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(row_wp, text="(ใช้ตอนเกมตั้ง input เป็นจอย แล้วกด WASD เดินไม่ได้)",
                      text_color="#888888").pack(side="left", padx=6)
 
+        row_ovl = ctk.CTkFrame(box)
+        row_ovl.pack(fill="x", pady=6)
+        self.ovl_on = ctk.CTkSwitch(row_ovl, text="👁 แสดงจุดมาร์คบนแผนที่",
+                                    font=ctk.CTkFont(size=14), command=self._toggle_overlay)
+        self.ovl_on.pack(side="left", padx=(12, 6), pady=8)
+        self.ovl_shape = ctk.CTkSegmentedButton(row_ovl, values=["⭕ วงกลม", "⬛ สี่เหลี่ยม"],
+                                                command=lambda _v: self._save_config())
+        self.ovl_shape.set("⭕ วงกลม")
+        self.ovl_shape.pack(side="left", padx=4)
+        ctk.CTkButton(row_ovl, text="📍 มาร์คใหม่ตรงนี้", width=150, fg_color="#444444",
+                      hover_color="#555555", command=self._ovl_mark_here
+                      ).pack(side="left", padx=8)
+
         row_home = ctk.CTkFrame(box)
         row_home.pack(fill="x", pady=6)
         self.walk_leash = ctk.CTkSwitch(row_home, text="🏠 ยึดจุดที่เริ่ม — ห่างเกิน",
@@ -4772,6 +4786,99 @@ class EasyMacroApp(ctk.CTk):
     def _set_walk_status(self, text, color=None):
         self.after(0, lambda: self.walk_status.configure(
             text=text, text_color=color or "#888888"))
+
+    # ---------------------------------------- 👁 overlay จุดมาร์คบนแผนที่ ----
+    # หน้าต่างใสวางทับแผนที่ย่อ วาดจุดที่มาร์คไว้ + วงขอบเขต ให้เห็นด้วยตาว่าบอทจะเดิน
+    # ได้ไกลแค่ไหน — จุดต้อง "อยู่นิ่งกับฉากเกม" ไม่เลื่อนตามไอคอนตัวเรา (ผู้ใช้ขอ)
+    OVL_TICK = 250        # วาดใหม่ทุกกี่มิลลิวินาที
+
+    def _toggle_overlay(self):
+        if self.ovl_on.get():
+            self._ovl_open()
+        else:
+            self._ovl_close()
+        self._save_config()
+
+    def _ovl_open(self):
+        if getattr(self, "_ovl_win", None) is not None:
+            return
+        x1, y1, x2, y2 = self.aim_region
+        win = tk.Toplevel(self)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-transparentcolor", "#010101")   # สีนี้ = ทะลุไปเห็นเกม
+        win.configure(bg="#010101")
+        win.geometry(f"{x2 - x1}x{y2 - y1}+{x1}+{y1}")
+        cv = tk.Canvas(win, bg="#010101", highlightthickness=0,
+                       width=x2 - x1, height=y2 - y1)
+        cv.pack(fill="both", expand=True)
+        # ไม่ให้หน้าต่างนี้รับคลิก (คลิกทะลุไปที่เกม) — ไม่งั้นจะบังการเล่น
+        try:
+            import ctypes
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+            style = ctypes.windll.user32.GetWindowLongW(hwnd, -20)   # GWL_EXSTYLE
+            ctypes.windll.user32.SetWindowLongW(
+                hwnd, -20, style | 0x80000 | 0x20)                   # LAYERED | TRANSPARENT
+        except Exception:
+            pass
+        self._ovl_win, self._ovl_cv = win, cv
+        self._ovl_home = HomeTracker()
+        self._ovl_home.update(grab_bgr(self.aim_region))
+        self._ovl_draw()
+
+    def _ovl_close(self):
+        win = getattr(self, "_ovl_win", None)
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        self._ovl_win = self._ovl_cv = None
+
+    def _ovl_mark_here(self):
+        """มาร์คจุดใหม่ตรงที่ยืนอยู่ตอนนี้"""
+        if getattr(self, "_ovl_home", None) is not None:
+            self._ovl_home.reset()
+            self._ovl_home.update(grab_bgr(self.aim_region))
+        self._push_mini_log("📍 มาร์คจุดใหม่ตรงนี้แล้ว")
+
+    def _ovl_draw(self):
+        """วาดจุดมาร์ค + วงขอบเขตใหม่ทุก ~0.25 วิ"""
+        if not self.ovl_on.get() or getattr(self, "_ovl_win", None) is None:
+            return
+        try:
+            x1, y1, x2, y2 = self.aim_region
+            w, h = x2 - x1, y2 - y1
+            self._ovl_win.geometry(f"{w}x{h}+{x1}+{y1}")   # กรอบแผนที่ขยับก็ตามไป
+            frame = grab_bgr(self.aim_region)
+            dx, dy = self._ovl_home.update(frame)
+            cv = self._ovl_cv
+            cv.delete("all")
+            me = find_player_dot(frame) or (w / 2, h / 2)
+            # จุดที่มาร์คไว้ = ตำแหน่งตัวเรา ลบระยะที่เดินออกมา (จึงนิ่งอยู่กับฉากเกม)
+            mx, my = me[0] - dx, me[1] - dy
+            r = self._walk_leash_px()
+            # ย่อสัญลักษณ์ตามขนาดแผนที่จริงของจอนี้ — จอเล็กแผนที่เล็ก ถ้าใช้ px คงที่
+            # กากบาท/จุดจะใหญ่จนบังแผนที่ (แนวเดียวกับที่ทำทั้งโปรแกรม)
+            s = max(0.5, min(1.6, w / 320.0))
+            cross, dot, mine = 7 * s, 3 * s, 4 * s
+            col = "#ffd24a"
+            if self.ovl_shape.get().startswith("⬛"):
+                cv.create_rectangle(mx - r, my - r, mx + r, my + r, outline=col, width=2)
+            else:
+                cv.create_oval(mx - r, my - r, mx + r, my + r, outline=col, width=2)
+            cv.create_line(mx - cross, my, mx + cross, my, fill=col, width=2)
+            cv.create_line(mx, my - cross, mx, my + cross, fill=col, width=2)
+            cv.create_oval(mx - dot, my - dot, mx + dot, my + dot, fill=col, outline="")
+            cv.create_oval(me[0] - mine, me[1] - mine, me[0] + mine, me[1] + mine,
+                           outline="#5ad1ff", width=2)
+            dist = (dx * dx + dy * dy) ** 0.5
+            cv.create_text(6 * s, h - 8 * s, anchor="w", fill=col,
+                           font=("Segoe UI", max(7, int(9 * s)), "bold"),
+                           text=f"ห่างจุดมาร์ค {dist:.0f}/{r:.0f}px")
+        except Exception:
+            pass
+        self.after(self.OVL_TICK, self._ovl_draw)
 
     def _walk_leash_px(self):
         try:
@@ -12080,6 +12187,11 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.relog_channel.set(cfg["relog_channel"])
             if 0 <= int(cfg.get("relog_server_idx", 0)) < len(SERVERS):
                 self.relog_server.set(SERVERS[int(cfg.get("relog_server_idx", 0))])
+            if cfg.get("ovl_shape") in ("⭕ วงกลม", "⬛ สี่เหลี่ยม"):
+                self.ovl_shape.set(cfg["ovl_shape"])
+            if cfg.get("ovl_on"):
+                self.ovl_on.select()
+                self.after(2500, self._toggle_overlay)
             if cfg.get("wasd_pad"):
                 self.wasd_pad.select()
                 self.after(3000, self._toggle_wasd_pad)
@@ -12199,6 +12311,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "walk_flip": bool(self.walk_flip.get()),
             "walk_leash": bool(self.walk_leash.get()),
             "wasd_pad": bool(self.wasd_pad.get()),
+            "ovl_on": bool(self.ovl_on.get()),
+            "ovl_shape": self.ovl_shape.get(),
             "walk_leash_px": self.walk_leash_px.get(),
             "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
