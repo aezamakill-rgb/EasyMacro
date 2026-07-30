@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.44.2"
+APP_VERSION = "1.45.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3341,6 +3341,7 @@ class EasyMacroApp(ctk.CTk):
         # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
         self._wasd_held = set()                        # ปุ่ม WASD ที่ผู้ใช้กดค้างอยู่
+        self._rstick_org = None                        # จุดที่เริ่มคลิกขวาค้าง (หมุนกล้อง)
         self._relog_busy = threading.Event()      # ตั้ง = มีเธรดออก-เข้าเกมทำงานอยู่จริง
         self._team = {}                            # สถานะเครื่องอื่นในทีม
         self._team_next = 0.0
@@ -4091,7 +4092,7 @@ class EasyMacroApp(ctk.CTk):
         row_wp = ctk.CTkFrame(box)
         row_wp.pack(fill="x", pady=6)
         self.wasd_pad = ctk.CTkSwitch(
-            row_wp, text="🎮 ให้ปุ่ม W A S D ที่เรากดเอง สั่งจอยจำลองแทน",
+            row_wp, text="🎮 คุมเอง: W A S D เดิน + คลิกขวาค้างลาก = หมุนกล้อง",
             font=ctk.CTkFont(size=14), command=self._toggle_wasd_pad)
         self.wasd_pad.pack(side="left", padx=(12, 6), pady=8)
         ctk.CTkLabel(row_wp, text="(ใช้ตอนเกมตั้ง input เป็นจอย แล้วกด WASD เดินไม่ได้)",
@@ -11370,6 +11371,44 @@ class EasyMacroApp(ctk.CTk):
             self._toggle_wasd_pad()
         self._refresh_status()
 
+    RSTICK_SPAN = 260.0    # ลากเมาส์กี่พิกเซล = ดันสติ๊กขวาสุด
+
+    def _rstick_loop(self):
+        """คลิกขวาค้างแล้วลากเมาส์ = ดันสติ๊กขวา (หมุนมุมกล้อง) — ใช้ตอนเกมอยู่โหมดจอย
+        ที่เมาส์หมุนกล้องไม่ได้แล้ว (ผู้ใช้ขอ 2026-07-30)"""
+        last = None
+        while self.wasd_pad.get():
+            org = self._rstick_org
+            if org is None:
+                if last != (0.0, 0.0):
+                    try:
+                        self._pad.pad.right_joystick_float(x_value_float=0.0,
+                                                           y_value_float=0.0)
+                        self._pad.pad.update()
+                    except Exception:
+                        pass
+                    last = (0.0, 0.0)
+            else:
+                try:
+                    x, y = self.mouse_ctl.position
+                    dx = max(-1.0, min(1.0, (x - org[0]) / self.RSTICK_SPAN))
+                    dy = max(-1.0, min(1.0, (y - org[1]) / self.RSTICK_SPAN))
+                    cur = (round(dx, 2), round(dy, 2))
+                    if cur != last:
+                        # แกน y ของจอชี้ลง แต่สติ๊กชี้ขึ้น — กลับด้านให้ตรงกัน
+                        self._pad.pad.right_joystick_float(x_value_float=dx,
+                                                           y_value_float=-dy)
+                        self._pad.pad.update()
+                        last = cur
+                except Exception:
+                    pass
+            time.sleep(0.03)
+        try:
+            self._pad.pad.right_joystick_float(x_value_float=0.0, y_value_float=0.0)
+            self._pad.pad.update()
+        except Exception:
+            pass
+
     def _toggle_wasd_pad(self):
         if self.wasd_pad.get():
             if not self._pad.start(on_log=self._push_mini_log):
@@ -11377,7 +11416,9 @@ class EasyMacroApp(ctk.CTk):
                 self._push_mini_log("🎮 เปิดจอยเสมือนไม่ได้ — ใช้ WASD→จอย ไม่ได้")
                 return
             self._wasd_held = set()
+            self._rstick_org = None
             threading.Thread(target=self._wasd_pad_loop, daemon=True).start()
+            threading.Thread(target=self._rstick_loop, daemon=True).start()
             self._push_mini_log("🎮 WASD→จอย เปิดแล้ว — เดินด้วย W A S D ได้ตามปกติ")
         self._save_config()
 
@@ -11407,6 +11448,10 @@ class EasyMacroApp(ctk.CTk):
         self._held_hotkeys.discard(key_to_id(key))
 
     def _on_hotkey_click(self, x, y, button, pressed, injected=False):
+        # คลิกขวาค้าง (คนกดเอง) = เริ่มหมุนกล้องด้วยสติ๊กขวา ปล่อย = คืนสติ๊กกลับกลาง
+        if not injected and bool(getattr(self, "wasd_pad", None) and self.wasd_pad.get()):
+            if getattr(button, "name", "") == "right":
+                self._rstick_org = (x, y) if pressed else None
         if injected or self._capturing:
             return
         hid = button_to_id(button)
