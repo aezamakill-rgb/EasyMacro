@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.46.0"
+APP_VERSION = "1.47.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -6911,7 +6911,8 @@ class EasyMacroApp(ctk.CTk):
         roam_t = 0.0
         death_next = 0.0   # เวลาถัดไปที่จะสแกนหาปุ่มเกิดใหม่ (ตรวจตายในโหมดฟาร์ม)
         death_times = []   # เวลาที่ตายล่าสุด — กันลูปตายซ้ำถี่ไม่จบ
-        leash_home = None  # โหมดปักหลัก: ตำแหน่งจุดเริ่มบนแผนที่ (เดินหามอนรอบนี้ แล้วกลับ)
+        leash_home = None  # (เลิกใช้แล้ว — เก็บไว้กันโค้ดเก่าอ้างถึง)
+        farm_home = HomeTracker()   # ระยะจากจุดเริ่มฟาร์ม (สะสมทีละก้าว)
         farm_start = time.time()   # สถิติ: เวลาเริ่มฟาร์ม / นับตี / นับตาย
         stat_kills = 0
         stat_deaths = 0
@@ -7161,24 +7162,29 @@ class EasyMacroApp(ctk.CTk):
                 # โหมดปักหลัก: ยืนจุดเริ่ม เดินหามอนแค่รอบๆ ในรัศมี แล้วกลับจุดเดิม
                 # (ไม่ไล่มอนไกล/หลังกำแพง — แก้ปัญหาเดินติดขอบ)
                 if cfg["leash_r"]:
-                    if leash_home is None and pdot:
-                        leash_home = pdot        # มาร์คจุดเริ่มครั้งแรกที่เห็นตัวเรา
-                    if leash_home is not None:
-                        hdx, hdy = leash_home[0] - pc[0], leash_home[1] - pc[1]
-                        hdist = (hdx * hdx + hdy * hdy) ** 0.5
+                    # วัดระยะจากจุดเริ่มด้วยการสะสมการเลื่อนของแผนที่ทีละก้าว —
+                    # เดิมเทียบตำแหน่งวงตัวเรา แต่แผนที่เกมนี้เลื่อนตามตัวเรา วงจึงอยู่กลาง
+                    # เฟรมเสมอ ระยะเลยเป็น 0 ตลอด = ขอบเขตฟาร์มไม่เคยทำงานจริง
+                    # (บั๊กเดียวกับที่เจอในระบบเฝ้าจุดยืน แก้ไปแล้วใน v1.42.0)
+                    hdx, hdy = farm_home.update(frame)
+                    hdist = farm_home.dist()
+                    if True:
                         if hdist > tuner.leash_r:
                             # ห่างจุดเริ่มเกินรัศมี → เดินกลับจุดเริ่มก่อน (ไม่สนใจมอน)
-                            want = want_keys(farm_direction(hdx, hdy, 3.0), hdx, hdy)
+                            want = want_keys(farm_direction(-hdx, -hdy, 3.0), -hdx, -hdy)
                             hold_keys(want)
                             self._set_aim_status(
-                                f"↩️ กลับจุดยืน (ห่าง {hdist:.0f}px) — ปักหลักไม่ไล่มอนไกล", ORANGE)
+                                f"↩️ ออกนอกกรอบฟาร์ม (ห่าง {hdist:.0f}/{tuner.leash_r:.0f}px)"
+                                f" — เดินกลับเข้ากรอบ", ORANGE)
                             idle_t = roam_dir = roam_gray = roam_pc = None
                             self._sleep_unless_stopped(self.aim_running, 0.12)
                             continue
-                        # เลือกตีเฉพาะมอนที่อยู่ในรัศมีรอบจุดเริ่ม (ตัวไกล/หลังกำแพง ไม่ไล่)
+                        # เลือกตีเฉพาะมอนที่ยังอยู่ในกรอบ — จุดเริ่มอยู่ที่ (ตัวเรา - ระยะที่
+                        # เดินออกมา) บนแผนที่ ตัวไหนไกลกว่ากรอบไม่ต้องไล่ (กันหลุดขอบเขต)
+                        hx, hy = pc[0] - hdx, pc[1] - hdy
                         dots = [d for d in dots
-                                if (d[0] - leash_home[0]) ** 2
-                                + (d[1] - leash_home[1]) ** 2 <= tuner.leash_r ** 2]
+                                if (d[0] - hx) ** 2 + (d[1] - hy) ** 2
+                                <= tuner.leash_r ** 2]
                 # เว้นจุดฟ้าใกล้ตัวเรา (กันจับ 'ไอคอนตัวเราสีฟ้าตอนเข้าปาร์ตี้' เป็นวาร์ปแล้วเลี่ยงตัวเอง)
                 # จุดวาร์ป: ผ่าน PortalTracker ยืนยันต่อเนื่องหลายเฟรม (กันเอฟเฟกต์สกิลฟ้ากระพริบ)
                 portals = [(x - pc[0], y - pc[1])
