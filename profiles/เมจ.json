@@ -1,0 +1,195 @@
+{
+  "click_interval": "100",
+  "click_button": "ซ้าย",
+  "click_mode": "จุดที่กำหนด",
+  "click_pos": [
+    1278,
+    718
+  ],
+  "spam_keys": "1,2,3,5,6",
+  "pad_spam": [],
+  "spam_interval": "300",
+  "buff_gap": "0.5",
+  "buff_full_n": "2",
+  "buff_smart": false,
+  "macro_loops": "0",
+  "record_moves": false,
+  "walk_pattern": "⭕ วงกลม",
+  "walk_input": "🎮 จอย",
+  "follow_gap": "15",
+  "walk_flip": true,
+  "walk_leash": true,
+  "wasd_pad": false,
+  "ovl_on": true,
+  "ovl_shape": "⬛ สี่เหลี่ยม",
+  "farm_zone_px": "20",
+  "map_speed": "7",
+  "walk_leash_px": "1",
+  "walk_letters": "z",
+  "walk_step": "4",
+  "walk_pause": "1",
+  "anchor_region": [
+    2212,
+    65,
+    2532,
+    385
+  ],
+  "screen_size": [
+    2560,
+    1440
+  ],
+  "anchor_interval": "30",
+  "anchor_tol": "3",
+  "aim_region": [
+    2212,
+    65,
+    2532,
+    385
+  ],
+  "attack_keys": "pad:RB",
+  "attack_secs": "5",
+  "walk_step_secs": "5",
+  "reach_px": "100",
+  "avoid_px": "50",
+  "point_reach": "150",
+  "revive_walk_secs": "30",
+  "revive_home": [
+    154.9814814814815,
+    154.36666666666667
+  ],
+  "heal_rows": [
+    {
+      "enabled": true,
+      "bar": "hp",
+      "pct": "80",
+      "key": "9",
+      "cd": "0.3"
+    },
+    {
+      "enabled": false,
+      "bar": "hp",
+      "pct": "70",
+      "key": "",
+      "cd": "0.5"
+    },
+    {
+      "enabled": false,
+      "bar": "mp",
+      "pct": "25",
+      "key": "",
+      "cd": "0.5"
+    }
+  ],
+  "aim_cal": null,
+  "skill_mode": "เล็งตัว (เม้าส์ชี้มอน)",
+  "aoe_group": false,
+  "leash_on": true,
+  "leash_r": "20",
+  "avoid_boss": false,
+  "cam_search": false,
+  "learn_mon": false,
+  "pad_cal": {
+    "ex": [
+      45.0,
+      0.0
+    ],
+    "ey": [
+      0.0,
+      45.0
+    ]
+  },
+  "pad_mode": true,
+  "pad_keys": "RB,A,LB,X",
+  "flee_hp_on": true,
+  "flee_hp_pct": "30",
+  "rebuff_on": true,
+  "relog_on": true,
+  "relog_exe": "D:\\SteamLibrary\\steamapps\\common\\SpiritVale\\SpiritVale.exe",
+  "relog_wait": "90",
+  "relog_pre": "8",
+  "relog_mode": "logout",
+  "relog_char_idx": 0,
+  "relog_server_idx": 1,
+  "relog_channel": "ไม่เปลี่ยน",
+  "autoopen_on": true,
+  "relog_start_buff": true,
+  "relog_start_spam": true,
+  "relog_start_walk": true,
+  "farm_max_mins": "0",
+  "human_break": false,
+  "notify_url": "https://discord.com/api/webhooks/1531639655525515456/fyBKRIl4siKP5C-9LmXms3jwdmDhljeTE-ramkrjHU04JglcXo8zk4-haO0kW9qIMZ_g",
+  "health_mins": "30",
+  "health_on": true,
+  "dc_token": "",
+  "dc_channel": "",
+  "dc_owner": "",
+  "dc_on": false,
+  "dc_node": "",
+  "dc_team": false,
+  "channel_on": true,
+  "channel_secs": "60",
+  "walk_swap_lr": false,
+  "walk_swap_ud": false,
+  "aim_sens": 5,
+  "topmost": true,
+  "mini_pos": [
+    404,
+    1
+  ],
+  "combo_funcs": [
+    "spammer",
+    "buff",
+    "walk",
+    "revive",
+    "heal"
+  ],
+  "bg_mode": true,
+  "hotkeys": {
+    "clicker": "key:f6",
+    "spammer": "key:f7",
+    "record": "key:f8",
+    "play": "key:f9",
+    "buff": "key:f14",
+    "walk": "key:f15",
+    "anchor": "key:f5",
+    "aim": "vk:107",
+    "point": "vk:106",
+    "revive": "vk:111",
+    "wasdpad": "key:right",
+    "heal": "vk:109",
+    "grabmon": "key:f4",
+    "combo": "key:f16"
+  },
+  "buffs": [
+    {
+      "enabled": false,
+      "key": "5",
+      "secs": "",
+      "main": false
+    },
+    {
+      "enabled": false,
+      "key": "",
+      "secs": "",
+      "main": false
+    },
+    {
+      "enabled": false,
+      "key": "",
+      "secs": "",
+      "main": false
+    },
+    {
+      "enabled": false,
+      "key": "",
+      "secs": "",
+      "main": false
+    },
+    {
+      "enabled": false,
+      "key": "",
+      "secs": "",
+      "main": false
+    }
+  ]
+}

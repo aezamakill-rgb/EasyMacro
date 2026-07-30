@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.57.0"
+APP_VERSION = "1.57.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1452,6 +1452,41 @@ class HomeTracker:
     HOME_CONF = 70.0
     HOME_EVERY = 1.5    # เทียบกับภาพจุดมาร์คทุกกี่วิ
 
+    _win_cache = {}    # Hanning window ต่อขนาดภาพ (คำนวณครั้งเดียวพอ)
+
+    @staticmethod
+    def _prep_fft(img):
+        """แปลงภาพเป็น FFT ที่พร้อม correlate (ปิดกลาง+ขอบจาง) — cache ได้ต่อภาพ
+
+        เดิมทุกการเทียบแปลงใหม่ทั้งสองภาพ (3 FFT/ครั้ง) ทั้งที่ภาพอ้างอิงเป็นภาพเดิม
+        ที่เพิ่งแปลงไปเมื่อรอบก่อน — cache ไว้เหลือ 2 FFT/ครั้ง (วัดจริง 2026-07-30:
+        overlay กิน CPU 43.5% ของคอร์ ส่วนใหญ่คืองานนี้)"""
+        import numpy as np
+        a = np.asarray(img, dtype=float).copy()
+        h, w = a.shape
+        m = max(6, min(h, w) // 8)
+        cy, cx = h // 2, w // 2
+        a[cy - m:cy + m, cx - m:cx + m] = a.mean()
+        win = HomeTracker._win_cache.get((h, w))
+        if win is None:
+            win = np.outer(np.hanning(h), np.hanning(w))
+            HomeTracker._win_cache[(h, w)] = win
+        return np.fft.fft2((a - a.mean()) * win), (h, w)
+
+    @staticmethod
+    def _shift_from_fft(fa, fb, shape):
+        import numpy as np
+        r = fb * np.conj(fa)
+        corr = np.abs(np.fft.ifft2(r / (np.abs(r) + 1e-9)))
+        dy, dx = np.unravel_index(int(np.argmax(corr)), corr.shape)
+        conf = float(corr.max() / (corr.mean() + 1e-9))
+        h, w = shape
+        if dy > h // 2:
+            dy -= h
+        if dx > w // 2:
+            dx -= w
+        return int(dx), int(dy), conf
+
     def __init__(self, tuned_speed=0.0, gate=None):
         self.tuned = float(tuned_speed or 0.0)   # px มินิแมพต่อวินาที (จากตัวจูน)
         self.gate = gate                         # คืน False = ไม่ได้สั่งเดินอยู่ (หยุดสะสม)
@@ -1462,6 +1497,8 @@ class HomeTracker:
         self.dy = 0.0
         self._prev = None      # ภาพแผนที่เฟรมก่อนหน้า (ระดับเทา)
         self._home_img = None
+        self._home_fft = None
+        self._prev_fft = None
         self._home_next = 0.0
         self._home_cand = None
         # รู้ความเร็วจากตัวจูนแล้ว = ตั้งจังหวะพอดีตั้งแต่ครั้งแรก ไม่ต้องรอปรับตัว
@@ -1486,15 +1523,17 @@ class HomeTracker:
         try:
             from PIL import Image
             cur = Image.fromarray(minimap_bgr[:, :, ::-1]).convert("L")
+            cur_fft, shp = self._prep_fft(cur)
             if self._home_img is None:
                 self._home_img = cur            # ภาพ ณ จุดที่มาร์คไว้
+                self._home_fft = (cur_fft, shp)
             # เทียบกับภาพจุดมาร์คตรงๆ เป็นระยะ — เชื่อเฉพาะตอน "ความมั่นใจสูง" เท่านั้น
             # จึงทำได้เสมอไม่ต้องจำกัดระยะ: ยืนอยู่ที่จุดมาร์คแต่ค่าสะสมไหลไปไกลแค่ไหน
             # ก็ดึงกลับมาถูก (ผู้ใช้เจอ 2026-07-30: ยืนที่จุดมาร์คแต่กรอบเลื่อนหนีไปแล้ว
             # ตัวเดิมจำกัด 45px เลยไม่ยอมดึงกลับ)
             if now >= self._home_next:
                 self._home_next = now + self.HOME_EVERY
-                hx, hy, conf = _minimap_shift_conf(self._home_img, cur)
+                hx, hy, conf = self._shift_from_fft(self._home_fft[0], cur_fft, shp)
                 if conf >= self.HOME_CONF and (hx * hx + hy * hy) ** 0.5 <= 60:
                     cand = (float(-hx), float(-hy))
                     prev_c = self._home_cand
@@ -1506,8 +1545,8 @@ class HomeTracker:
                         self.dx, self.dy = cand
                 else:
                     self._home_cand = None
-            if self._prev is not None:
-                sx, sy = _minimap_shift(self._prev, cur)
+            if self._prev_fft is not None:
+                sx, sy, _c = self._shift_from_fft(self._prev_fft, cur_fft, shp)
                 step = (sx * sx + sy * sy) ** 0.5
                 # รู้ความเร็วที่จูนไว้ = คาดได้ว่าช่วงนี้ควรเลื่อนราวเท่าไร ค่าที่หลุดจาก
                 # นั้นมากๆ คือจับคู่ภาพผิด (มอนบัง/ฉากซ้ำ) ทิ้งดีกว่าเอามาสะสม
@@ -1534,6 +1573,7 @@ class HomeTracker:
                     self._iv = max(self.IV_MIN, self._iv * 0.5)
                     self._next = now + self._iv
             self._prev = cur
+            self._prev_fft = cur_fft
         except Exception:
             pass
         return self.dx, self.dy
@@ -5136,17 +5176,21 @@ class EasyMacroApp(ctk.CTk):
 
         เดิมทำทั้งหมดใน _ovl_draw บนเธรด UI — กิน 75ms ทุก 250ms ทำเธรดหลักสะดุด
         117ms จนรู้สึกหน่วงตอนสลับแท็บ (วัดจริง 2026-07-30) ตอนนี้ UI แค่วาดเส้น"""
+        n = 0
         while self.ovl_on.get() and self._ovl_win is not None:
             try:
                 frame = grab_bgr(self.aim_region)
                 dx, dy = self._ovl_home.update(frame)
-                found = find_player_dot(frame)
-                if found:
-                    self._ovl_me = found
-                self._ovl_state = (dx, dy, found is not None)
+                n += 1
+                found = None
+                if n % 3 == 1:      # หาตัวเราแค่ 1 ใน 3 รอบพอ (มันแทบไม่ขยับบนแผนที่)
+                    found = find_player_dot(frame)
+                    if found:
+                        self._ovl_me = found
+                self._ovl_state = (dx, dy, self._ovl_me is not None)
             except Exception:
                 pass
-            time.sleep(0.15)
+            time.sleep(0.22)
 
     def _ovl_close(self):
         win = getattr(self, "_ovl_win", None)
