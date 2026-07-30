@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.43.0"
+APP_VERSION = "1.43.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -6953,7 +6953,7 @@ class EasyMacroApp(ctk.CTk):
                 # ตายไหม? — สแกนปุ่มเกิดใหม่ทุก ~1.5 วิ (ถ้าไม่ได้เปิดแท็บเกิดใหม่แยกไว้)
                 # ตายแล้ว = หยุดฟาร์มทุกอย่าง ทำ flow เกิดใหม่+กลับจุดฟาร์มให้จบก่อน แล้วค่อยฟาร์มต่อ
                 if not self.revive_running.is_set() and now >= death_next:
-                    death_next = now + 1.5
+                    death_next = now + 0.6
                     if find_respawn_button(grab_bgr((0, 0,
                             self.winfo_screenwidth(), self.winfo_screenheight())))                             and self._confirm_dead():
                         release()
@@ -8686,7 +8686,8 @@ class EasyMacroApp(ctk.CTk):
                     stop_msg = f"🛑 แคปหน้าจอไม่ได้ติดกัน 15 ครั้ง ({msg}) — หยุดเฝ้าแล้ว"
                     break
                 self._sleep_unless_stopped(self.revive_running, 2.0)
-            self._sleep_unless_stopped(self.revive_running, 1.0)
+            # สแกนถี่ขึ้น (เดิม 1.0 วิ) — ผู้ใช้บอกว่ากว่าจะรู้ว่าตายช้าเกินไป
+            self._sleep_unless_stopped(self.revive_running, 0.35)
         if stop_msg:
             # หยุดเองเมื่อไหร่ต้องบอกให้รู้เสมอ — ทั้งบนจอ, Discord และ log ในโปรแกรม
             self._set_revive_status(stop_msg, RED)
@@ -8712,7 +8713,7 @@ class EasyMacroApp(ctk.CTk):
                 return True   # เลือดหมด = ตายจริงแน่นอน
         except Exception:
             pass
-        time.sleep(0.6)
+        time.sleep(0.35)   # รอสั้นลง (เดิม 0.6) — พอกันเอฟเฟกต์สกิลแวบเดียวแล้ว
         try:
             return find_respawn_button(grab_bgr((0, 0, sw, sh))) is not None
         except Exception:
