@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.56.0"
+APP_VERSION = "1.56.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3865,6 +3865,9 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkButton(addrow, text="➕ เพิ่มช่องบัพ", width=150, fg_color="#444444",
                       hover_color="#555555", command=lambda: self._add_buff_row()
                       ).pack(side="left", padx=(14, 6), pady=4)
+        ctk.CTkButton(addrow, text="➖ ลบช่องล่างสุด", width=150, fg_color="#444444",
+                      hover_color="#555555", command=self._remove_buff_row
+                      ).pack(side="left", padx=(0, 6), pady=4)
         self.buff_count_label = ctk.CTkLabel(addrow, text=f"ตอนนี้มี {len(self.buff_rows)} ช่อง",
                                              text_color="#888888")
         self.buff_count_label.pack(side="left", padx=6)
@@ -4042,6 +4045,23 @@ class EasyMacroApp(ctk.CTk):
         if hasattr(self, "buff_count_label"):
             self.buff_count_label.configure(text=f"ตอนนี้มี {len(self.buff_rows)} ช่อง")
         return self.buff_rows[-1]
+
+    def _remove_buff_row(self):
+        """ลบช่องบัพล่างสุด (เหลืออย่างน้อย 1 ช่อง) — คู่กับปุ่ม ➕ เพิ่มช่องบัพ"""
+        if len(self.buff_rows) <= 1:
+            self.buff_count_label.configure(text="เหลือช่องเดียว ลบไม่ได้")
+            return
+        if self.buff_running.is_set():
+            self.buff_count_label.configure(text="⚠️ หยุดกดบัพก่อนค่อยลบช่อง")
+            return
+        row = self.buff_rows.pop()
+        try:
+            row["frame"].pack_forget()
+            self.after(0, row["frame"].destroy)   # ทำลายบนเธรดหลักเสมอ (กัน TclError)
+        except Exception:
+            pass
+        self.buff_count_label.configure(text=f"ตอนนี้มี {len(self.buff_rows)} ช่อง")
+        self._save_config()
 
     def _cast_main_buff(self, b, bg_hwnd=None, tries=3):
         """ร่าย "บัพหลัก" ให้ติดชัวร์: พักกดรัว → กด → เช็คไอคอนว่าขึ้นจริง → ไม่ขึ้นกดซ้ำ
