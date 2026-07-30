@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.49.1"
+APP_VERSION = "1.50.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4104,6 +4104,19 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(row_wp, text="(ใช้ตอนเกมตั้ง input เป็นจอย แล้วกด WASD เดินไม่ได้)",
                      text_color="#888888").pack(side="left", padx=6)
 
+        row_map = ctk.CTkFrame(box)
+        row_map.pack(fill="x", pady=6)
+        ctk.CTkLabel(row_map, text="🗺 กรอบแผนที่", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 6), pady=8)
+        ctk.CTkButton(row_map, text="🎯 จัดให้ตัวเราอยู่กลาง", width=180, fg_color="#444444",
+                      hover_color="#555555", command=self._center_map_region
+                      ).pack(side="left", padx=4)
+        ctk.CTkButton(row_map, text="✏️ ลากกรอบเอง", width=140, fg_color="#444444",
+                      hover_color="#555555", command=self._pick_aim_region
+                      ).pack(side="left", padx=4)
+        self.map_region_label = ctk.CTkLabel(row_map, text="", text_color="#888888")
+        self.map_region_label.pack(side="left", padx=8)
+
         row_fz = ctk.CTkFrame(box)
         row_fz.pack(fill="x", pady=6)
         ctk.CTkLabel(row_fz, text="🚧 กรอบฟาร์มของบอท", font=ctk.CTkFont(size=14)
@@ -4255,6 +4268,13 @@ class EasyMacroApp(ctk.CTk):
                 self._toggle_wasd_pad()
                 self._push_mini_log("🚶 เริ่มเดินออโต้ — ปิดโหมดคุมเองให้แล้ว")
             self.walk_status.configure(text="")
+            # กดเริ่ม = มาร์คจุดตรงนี้ให้เสมอ และเปิดภาพจุดมาร์คบนแผนที่ให้ดูด้วย
+            if getattr(self, "ovl_on", None) is not None:
+                if not self.ovl_on.get():
+                    self.ovl_on.select()
+                    self._toggle_overlay()
+                else:
+                    self._ovl_mark_here()
             self.walk_running.set()
             if seq == "chase":
                 threading.Thread(target=self._walk_chase_loop, args=(step,),
@@ -4903,6 +4923,36 @@ class EasyMacroApp(ctk.CTk):
         except Exception:
             pass
         self.after(self.OVL_TICK, self._ovl_draw)
+
+    def _center_map_region(self):
+        """ขยับกรอบแผนที่ให้ไอคอนตัวเราอยู่ตรงกลางพอดี
+
+        จุดมาร์ค/วงขอบเขตทั้งหมดอ้างอิงตำแหน่งตัวเรา ถ้ากรอบไม่ตรง (เช่นย้ายมาจอเล็ก)
+        ทุกอย่างจะเพี้ยนตามกันหมด — ปุ่มนี้วัดแล้วจัดให้เองในคลิกเดียว"""
+        try:
+            x1, y1, x2, y2 = self.aim_region
+            w, h = x2 - x1, y2 - y1
+            me = find_player_dot(grab_bgr(self.aim_region))
+            if me is None:
+                self.map_region_label.configure(
+                    text="⚠️ หาไอคอนตัวเราไม่เจอ — ลากกรอบให้ครอบแผนที่ก่อน", text_color=ORANGE)
+                return
+            dx, dy = int(round(me[0] - w / 2)), int(round(me[1] - h / 2))
+            sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            nx1 = max(0, min(sw - w, x1 + dx))
+            ny1 = max(0, min(sh - h, y1 + dy))
+            self.aim_region = [nx1, ny1, nx1 + w, ny1 + h]
+            self._save_config()
+            self._ovl_me = None
+            me2 = find_player_dot(grab_bgr(self.aim_region))
+            off = (((me2[0] - w / 2) ** 2 + (me2[1] - h / 2) ** 2) ** 0.5) if me2 else -1
+            self.map_region_label.configure(
+                text=f"✅ จัดแล้ว (ตัวเราห่างกลางกรอบ {off:.1f}px)" if off >= 0
+                else "✅ จัดกรอบแล้ว", text_color=GREEN)
+            self._push_mini_log(f"🎯 จัดกรอบแผนที่ให้ตัวเราอยู่กลางแล้ว (เลื่อน {dx},{dy}px)")
+        except Exception as e:
+            self.map_region_label.configure(text=f"⚠️ {str(e) or type(e).__name__}",
+                                            text_color=RED)
 
     def _sync_farm_zone(self):
         """ช่อง "กรอบฟาร์ม" ในแท็บเดิน = ค่าเดียวกับรัศมีปักหลักของแท็บบอท"""
