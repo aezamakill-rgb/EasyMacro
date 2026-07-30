@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.51.0"
+APP_VERSION = "1.52.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1418,7 +1418,9 @@ class HomeTracker:
         self.dx = 0.0          # ตอนนี้อยู่ห่างจากจุดมาร์คเท่าไหร่ (พิกัดแผนที่)
         self.dy = 0.0
         self._prev = None      # ภาพแผนที่เฟรมก่อนหน้า (ระดับเทา)
+        self._home_img = None
         self._iv = 0.20        # เว้นกี่วิค่อยวัดครั้งถัดไป (ปรับเองตามความเร็วตัวละคร)
+        self._home_img = None  # ภาพแผนที่ตอนมาร์คจุด (ไว้เทียบตรงๆ ตอนกลับมาใกล้)
         self._next = 0.0
         self.speed = 0.0       # ความเร็วที่วัดได้ (px ของแผนที่ ต่อวินาที)
 
@@ -1437,6 +1439,15 @@ class HomeTracker:
         try:
             from PIL import Image
             cur = Image.fromarray(minimap_bgr[:, :, ::-1]).convert("L")
+            if self._home_img is None:
+                self._home_img = cur            # ภาพ ณ จุดที่มาร์คไว้
+            # กลับมาใกล้จุดมาร์คแล้ว = เทียบกับภาพตอนมาร์คได้ตรงๆ (ฉากยังคล้ายพอจับคู่ได้)
+            # เอาค่านั้นมาแทนค่าสะสม เพื่อล้างความคลาดเคลื่อนที่สะสมมาระหว่างทาง
+            # (ผู้ใช้เจอ 2026-07-30: เดินเข้าจุดมาร์คแล้วกรอบค่อยๆ เพี้ยนออกทีละนิด)
+            if self.dist() < 45:
+                hx, hy = _minimap_shift(self._home_img, cur)
+                if (hx * hx + hy * hy) ** 0.5 <= 45:
+                    self.dx, self.dy = -hx, -hy
             if self._prev is not None:
                 sx, sy = _minimap_shift(self._prev, cur)
                 step = (sx * sx + sy * sy) ** 0.5
