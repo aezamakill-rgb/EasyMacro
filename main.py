@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.43.6"
+APP_VERSION = "1.44.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3340,6 +3340,7 @@ class EasyMacroApp(ctk.CTk):
                            sw0 - int(20 * _s0), int(320 * _s0)]
         # ประสานงานเดินออโต้กับระบบเฝ้าจุดยืน ไม่ให้แย่งปุ่ม WASD กัน
         self.walk_paused = threading.Event()      # ตั้ง = ขอให้เดินออโต้พักชั่วคราว
+        self._wasd_held = set()                        # ปุ่ม WASD ที่ผู้ใช้กดค้างอยู่
         self._relog_busy = threading.Event()      # ตั้ง = มีเธรดออก-เข้าเกมทำงานอยู่จริง
         self._team = {}                            # สถานะเครื่องอื่นในทีม
         self._team_next = 0.0
@@ -4087,6 +4088,15 @@ class EasyMacroApp(ctk.CTk):
         self.follow_gap.insert(0, "25")
         self.follow_gap.pack(side="left")
         ctk.CTkLabel(row_fw, text="px", text_color="#888888").pack(side="left", padx=(4, 8))
+        row_wp = ctk.CTkFrame(box)
+        row_wp.pack(fill="x", pady=6)
+        self.wasd_pad = ctk.CTkSwitch(
+            row_wp, text="🎮 ให้ปุ่ม W A S D ที่เรากดเอง สั่งจอยจำลองแทน",
+            font=ctk.CTkFont(size=14), command=self._toggle_wasd_pad)
+        self.wasd_pad.pack(side="left", padx=(12, 6), pady=8)
+        ctk.CTkLabel(row_wp, text="(ใช้ตอนเกมตั้ง input เป็นจอย แล้วกด WASD เดินไม่ได้)",
+                     text_color="#888888").pack(side="left", padx=6)
+
         row_home = ctk.CTkFrame(box)
         row_home.pack(fill="x", pady=6)
         self.walk_leash = ctk.CTkSwitch(row_home, text="🏠 ยึดจุดที่เริ่ม — ห่างเกิน",
@@ -11295,7 +11305,56 @@ class EasyMacroApp(ctk.CTk):
                 return
 
     # injected=True คือ event ที่โปรแกรม (เรา/มาโคร) ยิงเอง — ไม่นับเป็นการกดปุ่มลัด
+    WASD_VEC = {"w": (0.0, -1.0), "s": (0.0, 1.0), "a": (-1.0, 0.0), "d": (1.0, 0.0)}
+
+    def _wasd_char(self, key):
+        """ตัวอักษรของปุ่มที่กด (เฉพาะ w/a/s/d) หรือ None"""
+        ch = getattr(key, "char", None)
+        if not ch:
+            return None
+        ch = ch.lower()
+        return ch if ch in self.WASD_VEC else None
+
+    def _wasd_pad_loop(self):
+        """ส่งทิศที่ผู้ใช้กด W A S D ออกทางจอยจำลอง — ใช้ตอนเกมตั้ง input เป็นจอย
+        แล้วกดคีย์บอร์ดเดินไม่ได้ (ผู้ใช้ขอ 2026-07-30)"""
+        last = None
+        while self.wasd_pad.get():
+            keys = tuple(sorted(self._wasd_held))
+            vx = vy = 0.0
+            for k in keys:
+                v = self.WASD_VEC[k]
+                vx, vy = vx + v[0], vy + v[1]
+            cur = (round(vx, 2), round(vy, 2))
+            if cur != last:
+                try:
+                    self._pad.move(vx, vy)
+                except Exception:
+                    pass
+                last = cur
+            time.sleep(0.04)
+        try:
+            self._pad.move(0, 0)
+        except Exception:
+            pass
+
+    def _toggle_wasd_pad(self):
+        if self.wasd_pad.get():
+            if not self._pad.start(on_log=self._push_mini_log):
+                self.wasd_pad.deselect()
+                self._push_mini_log("🎮 เปิดจอยเสมือนไม่ได้ — ใช้ WASD→จอย ไม่ได้")
+                return
+            self._wasd_held = set()
+            threading.Thread(target=self._wasd_pad_loop, daemon=True).start()
+            self._push_mini_log("🎮 WASD→จอย เปิดแล้ว — เดินด้วย W A S D ได้ตามปกติ")
+        self._save_config()
+
     def _on_hotkey_press(self, key, injected=False):
+        # ผู้ใช้กด W A S D เอง (ไม่ใช่ปุ่มที่โปรแกรมสั่ง) -> ส่งออกทางสติ๊กจอยแทน
+        if not injected and bool(getattr(self, "wasd_pad", None) and self.wasd_pad.get()):
+            ch = self._wasd_char(key)
+            if ch:
+                self._wasd_held.add(ch)
         if injected or self._capturing:
             return
         hid = key_to_id(key)
@@ -11307,6 +11366,10 @@ class EasyMacroApp(ctk.CTk):
             self._dispatch_hotkey(hid)
 
     def _on_hotkey_release(self, key, injected=False):
+        if not injected and bool(getattr(self, "wasd_pad", None) and self.wasd_pad.get()):
+            ch = self._wasd_char(key)
+            if ch:
+                self._wasd_held.discard(ch)
         if injected:
             return
         self._held_hotkeys.discard(key_to_id(key))
@@ -11937,6 +12000,9 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.relog_channel.set(cfg["relog_channel"])
             if 0 <= int(cfg.get("relog_server_idx", 0)) < len(SERVERS):
                 self.relog_server.set(SERVERS[int(cfg.get("relog_server_idx", 0))])
+            if cfg.get("wasd_pad"):
+                self.wasd_pad.select()
+                self.after(3000, self._toggle_wasd_pad)
             if cfg.get("walk_leash"):
                 self.walk_leash.select()
             if cfg.get("walk_flip"):
@@ -12052,6 +12118,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "follow_gap": self.follow_gap.get(),
             "walk_flip": bool(self.walk_flip.get()),
             "walk_leash": bool(self.walk_leash.get()),
+            "wasd_pad": bool(self.wasd_pad.get()),
             "walk_leash_px": self.walk_leash_px.get(),
             "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
