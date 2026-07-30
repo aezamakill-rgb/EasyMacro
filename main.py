@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.58.1"
+APP_VERSION = "1.58.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -9434,6 +9434,11 @@ class EasyMacroApp(ctk.CTk):
                 self._sleep_unless_stopped(self.revive_running, 2.0)
             # สแกนถี่ขึ้น (เดิม 1.0 วิ) — ผู้ใช้บอกว่ากว่าจะรู้ว่าตายช้าเกินไป
             self._sleep_unless_stopped(self.revive_running, 0.35)
+        if wst.get("retry_at"):
+            # จบลูปทั้งที่ยังพักรอกู้อยู่ — ปลดธงพักคืน ไม่งั้นเดิน/กดรัว/บัพค้างถาวร
+            self.relog_active.clear()
+            self._relog_busy.clear()
+            self.walk_paused.clear()
         if stop_msg:
             # หยุดเองเมื่อไหร่ต้องบอกให้รู้เสมอ — ทั้งบนจอ, Discord และ log ในโปรแกรม
             self._set_revive_status(stop_msg, RED)
@@ -10259,7 +10264,10 @@ class EasyMacroApp(ctk.CTk):
             return False
         wst["retry_at"] = time.time() + self.RETRY_WAIT
         self.relog_active.set()   # ยังไม่ได้อยู่ในเกม — ระบบอื่นห้ามกดปุ่ม
-        self._relog_busy.set()
+        # ห้ามตั้ง _relog_busy ตรงนี้ — แค่นั่งรอ ไม่มีเธรดกู้ทำงานจริง ถ้าตั้งไว้
+        # ตัวปลดล็อกอัตโนมัติ/ปุ่มเริ่มเดิน-กดรัวจะเห็นว่า "งานจริงกำลังทำ" แล้วไม่ยอม
+        # ปลดธงพักให้เลย = ทุกฟังก์ชันค้างถาวร (เจอจริง 2026-07-31)
+        self._relog_busy.clear()
         self._set_revive_status(
             f"⏳ {why} (ครั้งที่ {wst['fail']}/{self.RETRY_MAX}) — "
             f"รอ {int(self.RETRY_WAIT)} วิ แล้วลองใหม่", ORANGE)
@@ -11833,6 +11841,9 @@ class EasyMacroApp(ctk.CTk):
         self.revive_running.clear()
         self.heal_running.clear()
         self.walk_paused.clear()
+        self.relog_active.clear()
+        self._relog_busy.clear()
+        self.buff_casting.clear()
         self.macro_playing.clear()
         if self.recording:
             self._stop_record()
