@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.47.0"
+APP_VERSION = "1.48.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4099,6 +4099,17 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(row_wp, text="(ใช้ตอนเกมตั้ง input เป็นจอย แล้วกด WASD เดินไม่ได้)",
                      text_color="#888888").pack(side="left", padx=6)
 
+        row_fz = ctk.CTkFrame(box)
+        row_fz.pack(fill="x", pady=6)
+        ctk.CTkLabel(row_fz, text="🚧 กรอบฟาร์มของบอท", font=ctk.CTkFont(size=14)
+                     ).pack(side="left", padx=(12, 6), pady=8)
+        self.farm_zone_px = ctk.CTkEntry(row_fz, width=70, justify="center")
+        self.farm_zone_px.insert(0, "70")
+        self.farm_zone_px.bind("<KeyRelease>", lambda _e: self._sync_farm_zone())
+        self.farm_zone_px.pack(side="left")
+        ctk.CTkLabel(row_fz, text="px  (บอทจะไม่ไล่มอนออกนอกกรอบนี้ — ค่าเดียวกับแท็บ 🤖 บอท)",
+                     text_color="#888888").pack(side="left", padx=8)
+
         row_ovl = ctk.CTkFrame(box)
         row_ovl.pack(fill="x", pady=6)
         self.ovl_on = ctk.CTkSwitch(row_ovl, text="👁 แสดงจุดมาร์คบนแผนที่",
@@ -4863,10 +4874,17 @@ class EasyMacroApp(ctk.CTk):
             s = max(0.5, min(1.6, w / 320.0))
             cross, dot, mine = 7 * s, 3 * s, 4 * s
             col = "#ffd24a"
-            if self.ovl_shape.get().startswith("⬛"):
-                cv.create_rectangle(mx - r, my - r, mx + r, my + r, outline=col, width=2)
-            else:
-                cv.create_oval(mx - r, my - r, mx + r, my + r, outline=col, width=2)
+            sq = self.ovl_shape.get().startswith("⬛")
+            fz = self._farm_zone_px()      # กรอบฟาร์มของบอท (วงส้ม) — วาดคู่กันให้เห็นทั้งคู่
+            for rad, cc, wd in ((fz, "#ff8a3d", 2), (r, col, 2)):
+                if rad <= 0:
+                    continue
+                if sq:
+                    cv.create_rectangle(mx - rad, my - rad, mx + rad, my + rad,
+                                        outline=cc, width=wd)
+                else:
+                    cv.create_oval(mx - rad, my - rad, mx + rad, my + rad,
+                                   outline=cc, width=wd)
             cv.create_line(mx - cross, my, mx + cross, my, fill=col, width=2)
             cv.create_line(mx, my - cross, mx, my + cross, fill=col, width=2)
             cv.create_oval(mx - dot, my - dot, mx + dot, my + dot, fill=col, outline="")
@@ -4875,10 +4893,30 @@ class EasyMacroApp(ctk.CTk):
             dist = (dx * dx + dy * dy) ** 0.5
             cv.create_text(6 * s, h - 8 * s, anchor="w", fill=col,
                            font=("Segoe UI", max(7, int(9 * s)), "bold"),
-                           text=f"ห่างจุดมาร์ค {dist:.0f}/{r:.0f}px")
+                           text=(f"ห่างจุดมาร์ค {dist:.0f}px | เดิน {r:.0f} | ฟาร์ม "
+                                 f"{fz:.0f}" if fz else f"ห่างจุดมาร์ค {dist:.0f}/{r:.0f}px"))
         except Exception:
             pass
         self.after(self.OVL_TICK, self._ovl_draw)
+
+    def _sync_farm_zone(self):
+        """ช่อง "กรอบฟาร์ม" ในแท็บเดิน = ค่าเดียวกับรัศมีปักหลักของแท็บบอท"""
+        try:
+            v = self.farm_zone_px.get().strip()
+            if v.isdigit():
+                self.leash_r.delete(0, tk.END)
+                self.leash_r.insert(0, v)
+                if not self.leash_on.get():
+                    self.leash_on.select()   # ตั้งค่าแล้วต้องเปิดใช้ให้ด้วย
+                self._save_config()
+        except Exception:
+            pass
+
+    def _farm_zone_px(self):
+        try:
+            return max(20.0, float(self.farm_zone_px.get()))
+        except (ValueError, AttributeError):
+            return 0.0
 
     def _walk_leash_px(self):
         try:
@@ -12098,6 +12136,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.walk_step, "walk_step"),
                                (self.follow_gap, "follow_gap"),
                                (self.walk_leash_px, "walk_leash_px"),
+                               (self.farm_zone_px, "farm_zone_px"),
                                (self.walk_letters, "walk_letters"),
                                (self.walk_pause, "walk_pause"),
                                (self.anchor_interval, "anchor_interval"),
@@ -12319,6 +12358,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "wasd_pad": bool(self.wasd_pad.get()),
             "ovl_on": bool(self.ovl_on.get()),
             "ovl_shape": self.ovl_shape.get(),
+            "farm_zone_px": self.farm_zone_px.get(),
             "walk_leash_px": self.walk_leash_px.get(),
             "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
