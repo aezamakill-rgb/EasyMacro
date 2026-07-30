@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.54.0"
+APP_VERSION = "1.54.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1500,8 +1500,12 @@ class HomeTracker:
                 sane = True
                 if self.tuned > 1:
                     sane = step <= max(6.0, self.tuned * dt * 2.2)
+                # gate ใช้ตัดเฉพาะ "การขยับจิ๋ว" ตอนไม่ได้สั่งเดิน (มอน/เอฟเฟกต์ทำแผนที่
+                # สั่นเล็กน้อย) — แต่ก้าวใหญ่ = เดินจริงแน่ ต้องนับเสมอแม้โปรแกรมไม่เห็น
+                # คำสั่ง (ผู้ใช้เดินเองด้วยคลิก/จอยจริง — เจอ 2026-07-30: ระบบโชว์ว่ายัง
+                # อยู่ในกรอบทั้งที่เดินออกไปแล้ว เพราะ gate เดิมบล็อกการนับทั้งหมด)
                 moving = True if self.gate is None else bool(self.gate())
-                if step <= self.STEP_MAX and sane and moving:
+                if step <= self.STEP_MAX and sane and (moving or step >= 6.0):
                     self.dx -= sx
                     self.dy -= sy
                     if step > 1.0:
