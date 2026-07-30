@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.44.0"
+APP_VERSION = "1.44.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -4218,6 +4218,11 @@ class EasyMacroApp(ctk.CTk):
                     self.walk_letters.insert(0, "A")
                     seq = LETTER_WALKS["A"]
             self._unstick_if_idle("เริ่มเดิน")
+            if getattr(self, "wasd_pad", None) is not None and self.wasd_pad.get():
+                # เดินออโต้กับคุมเองใช้สติ๊กตัวเดียวกัน เปิดพร้อมกันจะแย่งกัน
+                self.wasd_pad.deselect()
+                self._toggle_wasd_pad()
+                self._push_mini_log("🚶 เริ่มเดินออโต้ — ปิดโหมดคุมเองให้แล้ว")
             self.walk_status.configure(text="")
             self.walk_running.set()
             if seq == "chase":
@@ -11278,7 +11283,8 @@ class EasyMacroApp(ctk.CTk):
                     "buff": self.toggle_buff, "play": self.toggle_play,
                     "walk": self.toggle_walk, "anchor": self.toggle_anchor,
                     "aim": self.toggle_aim, "point": self.toggle_point,
-                    "revive": self.toggle_revive, "heal": self.toggle_heal}
+                    "revive": self.toggle_revive, "heal": self.toggle_heal,
+                    "wasdpad": self._mini_toggle_wasd}
         if any(running[a].is_set() for a in selected):
             # มีตัวไหนในชุดทำงานอยู่ = กดเพื่อหยุด — หยุดเฉพาะตัวที่กำลังทำงาน
             for a in selected:
@@ -11337,6 +11343,23 @@ class EasyMacroApp(ctk.CTk):
             self._pad.move(0, 0)
         except Exception:
             pass
+
+    def _mini_toggle_wasd(self):
+        """ปุ่ม 🕹 ในแถบย่อ: สลับโหมด "คุมเองด้วย WASD" ได้ทันทีโดยไม่ต้องเปิดแท็บ
+
+        เปิดโหมดนี้ = หยุดเดินออโต้ให้อัตโนมัติ เพราะทั้งสองสั่งสติ๊กตัวเดียวกัน
+        เปิดพร้อมกันจะแย่งกันจนคุมตัวละครไม่ได้ (ผู้ใช้เจอจริง 2026-07-30)"""
+        if self.wasd_pad.get():
+            self.wasd_pad.deselect()
+            self._toggle_wasd_pad()
+            self._push_mini_log("🕹 ปิดคุมเอง — กลับไปให้บอท/เดินออโต้คุมได้")
+        else:
+            if self.walk_running.is_set():
+                self.walk_running.clear()
+                self._push_mini_log("🕹 เปิดคุมเอง — หยุดเดินออโต้ให้แล้ว (กันแย่งสติ๊ก)")
+            self.wasd_pad.select()
+            self._toggle_wasd_pad()
+        self._refresh_status()
 
     def _toggle_wasd_pad(self):
         if self.wasd_pad.get():
@@ -11424,11 +11447,11 @@ class EasyMacroApp(ctk.CTk):
 
     # ปุ่มในแถบย่อ: action -> ไอคอน (เรียงตามที่ใช้บ่อย)
     MINI_ACTIONS = [("clicker", "🖱️"), ("spammer", "⌨️"), ("buff", "⏰"),
-                    ("play", "▶"), ("walk", "🚶"),
+                    ("play", "▶"), ("walk", "🚶"), ("wasdpad", "🕹"),
                     ("aim", "🌾"), ("revive", "☠️"), ("heal", "💚")]
     # ชื่อสั้นไว้โชว์สถานะในแถบย่อ ว่าตอนนี้ฟังก์ชันไหนทำงานอยู่
     MINI_NAMES = {"clicker": "คลิก", "spammer": "กดรัว", "buff": "บัพ",
-                  "play": "มาโคร", "walk": "เดิน",
+                  "play": "มาโคร", "walk": "เดิน", "wasdpad": "คุมเอง",
                   "aim": "ฟาร์ม", "revive": "เกิดใหม่", "heal": "ฮีล"}
 
     def _toggle_mini(self):
@@ -11508,7 +11531,8 @@ class EasyMacroApp(ctk.CTk):
                     "buff": self.toggle_buff, "play": self.toggle_play,
                     "walk": self.toggle_walk, "anchor": self.toggle_anchor,
                     "aim": self.toggle_aim, "point": self.toggle_point,
-                    "revive": self.toggle_revive, "heal": self.toggle_heal}
+                    "revive": self.toggle_revive, "heal": self.toggle_heal,
+                    "wasdpad": self._mini_toggle_wasd}
         labels = dict(HOTKEY_ACTIONS)
         self.mini_btns = {}
         for action, icon in self.MINI_ACTIONS:
@@ -11569,7 +11593,9 @@ class EasyMacroApp(ctk.CTk):
                   "aim": self.aim_running.is_set(),
                   "point": self.point_running.is_set(),
                   "revive": self.revive_running.is_set(),
-                  "heal": self.heal_running.is_set()}
+                  "heal": self.heal_running.is_set(),
+                  "wasdpad": bool(getattr(self, "wasd_pad", None)
+                                  and self.wasd_pad.get())}
         for action, btn in self.mini_btns.items():
             if states[action]:
                 btn.configure(fg_color=GREEN, hover_color="#268c60")
