@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.56.1"
+APP_VERSION = "1.56.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3992,16 +3992,20 @@ class EasyMacroApp(ctk.CTk):
                     row["status"].configure(text="—", text_color="#888888")
                     continue
                 key = row["key"].get().strip().lower()
+                is_main = bool(row["main"].get())
                 try:
                     secs = float(row["secs"].get())
                 except ValueError:
                     secs = 0
+                # บัพหลักไม่ต้องใส่วินาที — ติดยาวอยู่แล้ว ระบบเช็คไอคอนเองทุก 2 นาที
+                # (ผู้ใช้ขอ 2026-07-30: ติ๊กหลักแล้วช่องวินาทีควรปล่อยว่างได้)
+                if is_main and secs < 1:
+                    secs = 120.0
                 if not key or secs < 1:
                     row["status"].configure(text="⚠️ กรอกปุ่มและวินาที (อย่างน้อย 1)",
                                             text_color=ORANGE)
                     return
-                buffs.append({"idx": i, "key": key, "secs": secs,
-                              "main": bool(row["main"].get())})
+                buffs.append({"idx": i, "key": key, "secs": secs, "main": is_main})
             if not buffs:
                 self.buff_rows[0]["status"].configure(text="⚠️ ยังไม่ได้ติ๊กใช้ช่องไหนเลย",
                                                       text_color=ORANGE)
@@ -4030,7 +4034,7 @@ class EasyMacroApp(ctk.CTk):
         enabled.pack(side="left", padx=(14, 0), pady=7)
         main = ctk.CTkCheckBox(row, text="หลัก", width=58, checkbox_width=17,
                                checkbox_height=17, font=ctk.CTkFont(size=11),
-                               command=self._save_config)
+                               command=lambda: self._on_main_buff_toggle())
         main.pack(side="left", padx=(0, 2))
         key = ctk.CTkEntry(row, width=90, justify="center",
                            placeholder_text=f"เช่น f{i + 1}")
@@ -4045,6 +4049,18 @@ class EasyMacroApp(ctk.CTk):
         if hasattr(self, "buff_count_label"):
             self.buff_count_label.configure(text=f"ตอนนี้มี {len(self.buff_rows)} ช่อง")
         return self.buff_rows[-1]
+
+    def _on_main_buff_toggle(self):
+        """ติ๊ก "หลัก" = ช่องวินาทีไม่ต้องกรอก (จางลงให้เห็นชัด) / เอาติ๊กออก = เปิดคืน"""
+        for row in self.buff_rows:
+            try:
+                if row["main"].get():
+                    row["secs"].configure(state="disabled", placeholder_text="ไม่ต้องใส่")
+                else:
+                    row["secs"].configure(state="normal")
+            except Exception:
+                pass
+        self._save_config()
 
     def _remove_buff_row(self):
         """ลบช่องบัพล่างสุด (เหลืออย่างน้อย 1 ช่อง) — คู่กับปุ่ม ➕ เพิ่มช่องบัพ"""
@@ -12709,6 +12725,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                     row["enabled"].select()
                 if saved.get("main"):
                     row["main"].select()
+                    row["secs"].configure(state="disabled")
         except (FileNotFoundError, json.JSONDecodeError):
             pass
         self._refresh_login_char_label()
