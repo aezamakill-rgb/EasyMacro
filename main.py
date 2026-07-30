@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.43.1"
+APP_VERSION = "1.43.2"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -6119,6 +6119,12 @@ class EasyMacroApp(ctk.CTk):
         self.after(0, lambda: self.aim_status.configure(text=text, text_color=color))
         self._push_mini_log(text)
 
+    @staticmethod
+    def _mini_log_line(text, limit=64):
+        """ย่อ log ให้พอดีบรรทัดเดียวของแถบย่อ (ยาวเกินจะดันกรอบจนเป็นติ่งที่ขอบล่าง)"""
+        t = " ".join(str(text).split())
+        return t if len(t) <= limit else t[:limit - 1] + "…"
+
     def _push_mini_log(self, text):
         """เก็บสถานะลง ring buffer -> แถบย่อ (3 บรรทัด) + popup log สด (เต็ม) ไว้จูนฟังก์ชัน"""
         try:
@@ -6131,8 +6137,8 @@ class EasyMacroApp(ctk.CTk):
             buf.append(line)
             del buf[:-500]   # เก็บ 500 บรรทัดล่าสุด
             if self._mini and getattr(self, "mini_log", None) is not None:
-                last3 = "\n".join(buf[-3:])
-                self.after(0, lambda: self.mini_log.configure(text=last3))
+                one = self._mini_log_line(line)
+                self.after(0, lambda t=one: self.mini_log.configure(text=t))
             if getattr(self, "_logpop_box", None) is not None:
                 self.after(0, lambda l=line: self._logpop_append(l))
         except Exception:
@@ -7020,7 +7026,9 @@ class EasyMacroApp(ctk.CTk):
                             self._set_aim_status(f"🏃 เลือด {hp_pct:.0f}% วิกฤต — ถอยหนีจากมอน+ฮีล", RED)
                             self._sleep_unless_stopped(self.aim_running, 0.15)
                             continue
-                    if any(pcts.get(r["bar"], 100) < r["pct"] for r in cfg["heal_rows"]):
+                    if pcts.get("hp", 100) <= 1:
+                        pass          # ตายแล้ว — ไม่ต้องกดยา ปล่อยให้ระบบเกิดใหม่ทำงาน
+                    elif any(pcts.get(r["bar"], 100) < r["pct"] for r in cfg["heal_rows"]):
                         release()
                         self._heal_burst(cfg, heal_bars, heal_peaks)
                         prog_gray = None
@@ -10200,6 +10208,10 @@ class EasyMacroApp(ctk.CTk):
                 pressed = []
                 for r in rows:
                     pct = pcts.get(r["bar"])
+                    # ตายแล้ว (เลือด 0) กดยาไปก็ไม่มีผล แถมไปแย่งจังหวะระบบเกิดใหม่ที่กำลัง
+                    # กด Esc → ออกจากระบบ ทำให้ดูเหมือนเฝ้าตายช้า/ไม่ทำงาน (ผู้ใช้เจอจริง)
+                    if r["bar"] == "hp" and pct is not None and pct <= 1:
+                        continue
                     if pct is not None and pct < r["pct"] and now >= r["next"]:
                         try:
                             self._press_token(r["key"], bg_hwnd)
@@ -11429,13 +11441,15 @@ class EasyMacroApp(ctk.CTk):
             b.pack(side="left", padx=2, expand=True, fill="x")
             self.mini_btns[action] = b
 
-        # log เล็กๆ 3 บรรทัดล่าสุด — เห็นบอทกำลังทำอะไร (เดิน/ตี/ติดกำแพง/ปรับเอง) ตอนย่อ
+        # log บรรทัดเดียวล่าสุด — เห็นว่าบอททำอะไรอยู่ตอนย่อ (ดูเต็มๆ กดปุ่ม 📄)
+        # เดิมโชว์ 3 บรรทัด + wraplength 250 ที่แคบกว่าแถบจริง (424) ข้อความยาวจึงตัด
+        # หลายบรรทัดจนดันความสูงเกินกรอบ กลายเป็น "ติ่ง" โผล่ที่ขอบล่าง
         self.mini_log = ctk.CTkLabel(
-            f, text="", anchor="w", justify="left",
-            font=ctk.CTkFont(size=10), text_color="#9a9a9a", wraplength=250)
+            f, text="", anchor="w", justify="left", height=16,
+            font=ctk.CTkFont(size=10), text_color="#9a9a9a", wraplength=400)
         self.mini_log.pack(fill="x", padx=10, pady=(0, 6))
         if getattr(self, "_log_full", None):
-            self.mini_log.configure(text="\n".join(self._log_full[-3:]))
+            self.mini_log.configure(text=self._mini_log_line(self._log_full[-1]))
 
         # ลากย้ายแถบได้ด้วยการจับพื้นที่ว่าง/แถบชื่อ
         for w in (f, top, self.mini_status, row):
