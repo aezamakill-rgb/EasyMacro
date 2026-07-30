@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.48.0"
+APP_VERSION = "1.49.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -337,11 +337,13 @@ HOTKEY_ACTIONS = [
     ("revive", "☠️ ตายเกิดใหม่"),
     ("heal", "💚 ฮีลเลือด"),
     ("grabmon", "🧠 เก็บรูปมอน (ชี้มอนแล้วกด)"),
+    ("wasdpad", "🕹 คุมเอง (WASD→จอย)"),
     ("combo", "🎛 ปุ่มรวม"),
 ]
 DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
                    "play": "key:f9", "buff": "key:f10", "walk": "key:f11",
                    "anchor": "key:f12", "aim": None, "point": None, "revive": None,
+                   "wasdpad": None,
                    "heal": None, "grabmon": "key:f4", "combo": None}
 
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
@@ -3430,7 +3432,8 @@ class EasyMacroApp(ctk.CTk):
         tab_buff = self.tabs.add("⏰ บัพ")
         tab_macro = self.tabs.add("🎬 มาโคร")
         tab_walk = self.tabs.add("🚶 เดิน+จุดยืน")   # เดินออโต้กับเฝ้าจุดยืนทำงานคู่กัน — รวมแท็บเดียว
-        tab_aim = self.tabs.add("🤖 บอท")
+        # แท็บ "🤖 บอท" ถอดออกชั่วคราว (v1.49.0) — ผู้ใช้ให้รอจนฟังก์ชันอื่นเสถียรก่อน
+        self._hidden_aim_frame = ctk.CTkFrame(self)
         # แท็บ "เล็งมอน" ถอดออกแล้ว (v1.38.0) — ผู้ใช้ยืนยันว่าใช้งานจริงไม่ได้
         # ยังสร้างหน้าตาของมันไว้ใน "เฟรมซ่อน" เพราะ config เก่า/โค้ดส่วนอื่นยังอ้างถึงช่อง
         # ของแท็บนี้อยู่ — ซ่อนไว้จึงปลอดภัยกว่าไล่ลบทิ้งทั้งสาย
@@ -3446,7 +3449,6 @@ class EasyMacroApp(ctk.CTk):
         self._build_buff_tab(tab_buff)
         self._build_macro_tab(tab_macro)
         self._build_walk_tab(tab_walk)
-        self._build_aim_tab(tab_aim)
         self._build_point_tab(self._hidden_point_frame)   # ซ่อน ไม่ผูกกับแท็บ
 
         self._build_revive_tab(tab_revive)
@@ -3454,6 +3456,9 @@ class EasyMacroApp(ctk.CTk):
         if tab_data is not None:
             self._build_data_tab(tab_data)
         self._build_hotkey_tab(tab_hotkey)
+        # สร้างของแท็บบอทไว้ในเฟรมซ่อน (ยังไม่โชว์) — ส่วนแจ้งเตือน/บอท Discord ที่เคย
+        # อยู่ในนั้นจะไปโผล่ในแท็บ ⚙️ ตั้งค่าแทน ผ่าน self._notify_box
+        self._build_aim_tab(self._hidden_aim_frame)
 
         # ===== แถบปุ่มลัดด้านล่าง =====
         footer = ctk.CTkFrame(self, corner_radius=0, fg_color="#1a1a1a")
@@ -5379,6 +5384,7 @@ class EasyMacroApp(ctk.CTk):
         self.channel_macro_label = ctk.CTkLabel(box, text="", text_color="#888888")
         self.channel_macro_label.pack(anchor="w", padx=12)
 
+        box = getattr(self, "_notify_box", box)   # ย้ายทั้งก้อนไปแท็บตั้งค่า
         r_noti = ctk.CTkFrame(box)
         r_noti.pack(fill="x", pady=4)
         ctk.CTkLabel(r_noti, text="🔔 แจ้งเตือน Discord:", font=ctk.CTkFont(size=13)
@@ -10717,6 +10723,7 @@ class EasyMacroApp(ctk.CTk):
                       fg_color="#444444", hover_color="#555555",
                       command=self._open_input_tester).pack(side="right", padx=4)
 
+        self._notify_box = box    # ให้ส่วนแจ้งเตือน/บอท Discord มาสร้างในแท็บนี้
         self.hotkey_btns = {}
         box_hk = self._collapsible(box, "⌨️ ตารางปุ่มลัดทั้งหมด (กดเพื่อกาง/พับ)")
         for action, label in HOTKEY_ACTIONS:
@@ -11456,7 +11463,7 @@ class EasyMacroApp(ctk.CTk):
                     "anchor": self.toggle_anchor, "aim": self.toggle_aim,
                     "point": self.toggle_point, "revive": self.toggle_revive,
                     "heal": self.toggle_heal, "grabmon": self._grab_monster_now,
-                    "combo": self.toggle_combo}
+                    "combo": self.toggle_combo, "wasdpad": self._mini_toggle_wasd}
         for action, bound in self.hotkeys.items():
             if bound == hid:
                 self.after(0, handlers[action])
