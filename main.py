@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.52.0"
+APP_VERSION = "1.53.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -1411,7 +1411,8 @@ class HomeTracker:
     STEP_MAX = 30.0    # เกินนี้ = เลื่อนไกลจนจับคู่ผิด ค่าที่ได้เชื่อไม่ได้
     IV_MIN, IV_MAX = 0.05, 0.40
 
-    def __init__(self):
+    def __init__(self, tuned_speed=0.0):
+        self.tuned = float(tuned_speed or 0.0)   # px มินิแมพต่อวินาที (จากตัวจูน)
         self.reset()
 
     def reset(self):
@@ -1419,7 +1420,9 @@ class HomeTracker:
         self.dy = 0.0
         self._prev = None      # ภาพแผนที่เฟรมก่อนหน้า (ระดับเทา)
         self._home_img = None
-        self._iv = 0.20        # เว้นกี่วิค่อยวัดครั้งถัดไป (ปรับเองตามความเร็วตัวละคร)
+        # รู้ความเร็วจากตัวจูนแล้ว = ตั้งจังหวะพอดีตั้งแต่ครั้งแรก ไม่ต้องรอปรับตัว
+        self._iv = (max(self.IV_MIN, min(self.IV_MAX, self.STEP_OK / self.tuned))
+                    if self.tuned > 1 else 0.20)
         self._home_img = None  # ภาพแผนที่ตอนมาร์คจุด (ไว้เทียบตรงๆ ตอนกลับมาใกล้)
         self._next = 0.0
         self.speed = 0.0       # ความเร็วที่วัดได้ (px ของแผนที่ ต่อวินาที)
@@ -1451,7 +1454,12 @@ class HomeTracker:
             if self._prev is not None:
                 sx, sy = _minimap_shift(self._prev, cur)
                 step = (sx * sx + sy * sy) ** 0.5
-                if step <= self.STEP_MAX:
+                # รู้ความเร็วที่จูนไว้ = คาดได้ว่าช่วงนี้ควรเลื่อนราวเท่าไร ค่าที่หลุดจาก
+                # นั้นมากๆ คือจับคู่ภาพผิด (มอนบัง/ฉากซ้ำ) ทิ้งดีกว่าเอามาสะสม
+                sane = True
+                if self.tuned > 1:
+                    sane = step <= max(6.0, self.tuned * dt * 2.2)
+                if step <= self.STEP_MAX and sane:
                     self.dx -= sx
                     self.dy -= sy
                     if step > 1.0:
@@ -4152,6 +4160,13 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkButton(row_map, text="✏️ ลากกรอบเอง", width=140, fg_color="#444444",
                       hover_color="#555555", command=self._pick_aim_region
                       ).pack(side="left", padx=4)
+        ctk.CTkButton(row_map, text="📐 จูนความเร็ว", width=130, fg_color="#444444",
+                      hover_color="#555555", command=self._tune_map_speed
+                      ).pack(side="left", padx=4)
+        self.map_speed = ctk.CTkEntry(row_map, width=60, justify="center")
+        self.map_speed.insert(0, "0")
+        self.map_speed.pack(side="left", padx=(4, 2))
+        ctk.CTkLabel(row_map, text="px/วิ", text_color="#888888").pack(side="left")
         self.map_region_label = ctk.CTkLabel(row_map, text="", text_color="#888888")
         self.map_region_label.pack(side="left", padx=8)
 
@@ -4380,7 +4395,7 @@ class EasyMacroApp(ctk.CTk):
 
     def _walk_loop(self, seq, step, pause):
         held = []
-        home = HomeTracker()       # รู้ระยะจากจุดที่เริ่มเดิน (สะสมทีละก้าว)
+        home = HomeTracker(self._map_speed_val())   # รู้ระยะจากจุดที่เริ่มเดิน
         leash = self._walk_leash_px() if bool(self.walk_leash.get()) else 0
         # เปิดโหมดจอยไว้ = เดินด้วยสติ๊กด้วย (ไม่ต้องกดปุ่มค้าง ทิศนุ่มกว่า)
         pad_on = self._walk_pad_on()
@@ -4896,7 +4911,7 @@ class EasyMacroApp(ctk.CTk):
         except Exception:
             pass
         self._ovl_win, self._ovl_cv = win, cv
-        self._ovl_home = HomeTracker()
+        self._ovl_home = HomeTracker(self._map_speed_val())
         self._ovl_home.update(grab_bgr(self.aim_region))
         self._ovl_draw()
 
@@ -4961,6 +4976,68 @@ class EasyMacroApp(ctk.CTk):
         except Exception:
             pass
         self.after(self.OVL_TICK, self._ovl_draw)
+
+    def _map_speed_val(self):
+        try:
+            return max(0.0, float(self.map_speed.get()))
+        except (ValueError, AttributeError):
+            return 0.0
+
+    def _tune_map_speed(self):
+        """จูนความเร็วตัวละครเทียบมินิแมพ — เดินสั้นๆ 2 ทิศ วัดว่ามินิแมพเลื่อนกี่ px/วินาที
+
+        ค่านี้ทำให้ทุกอย่างที่ใช้ระยะสัมพันธ์กัน: ตั้งจังหวะวัดให้พอดีความเร็วตัวนั้น
+        ตั้งแต่ครั้งแรก และตรวจได้ว่าค่าที่วัดมาสมเหตุสมผลไหม — ตัวละครแต่ละตัวเดิน
+        ไม่เท่ากัน ซึ่งผู้ใช้ชี้ว่าเป็นต้นเหตุความเพี้ยนทั้งหมด (2026-07-30)"""
+        def work():
+            try:
+                if not self._pad.start(on_log=self._push_mini_log):
+                    self._set_walk_status("⚠️ เปิดจอยไม่ได้ — จูนความเร็วไม่ได้", RED)
+                    return
+                wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+                if wins:
+                    focus_window(wins[0][0])
+                    time.sleep(0.5)
+                self._set_walk_status("📐 กำลังจูน — เดินสั้นๆ 2 ทิศ อย่าเพิ่งกดอะไร...", ORANGE)
+                got = []
+                for vx, vy in ((1.0, 0.0), (0.0, 1.0)):
+                    h = HomeTracker()
+                    h._iv = 0.08          # ยังไม่รู้ความเร็ว วัดถี่ไว้ก่อน
+                    h.update(grab_bgr(self.aim_region))
+                    t0 = time.time()
+                    while time.time() - t0 < 1.6:
+                        self._pad.move(vx, vy)
+                        h.update(grab_bgr(self.aim_region))
+                        time.sleep(0.05)
+                    self._pad.move(0, 0)
+                    secs = time.time() - t0
+                    for _ in range(10):
+                        h.update(grab_bgr(self.aim_region))
+                        time.sleep(0.05)
+                    if h.dist() > 8:
+                        got.append(h.dist() / secs)
+                    t0 = time.time()          # เดินกลับที่เดิม จะได้ไม่หลุดตำแหน่ง
+                    while time.time() - t0 < 1.6:
+                        self._pad.move(-vx, -vy)
+                        time.sleep(0.05)
+                    self._pad.move(0, 0)
+                    time.sleep(0.4)
+                if not got:
+                    self._set_walk_status(
+                        "⚠️ จูนไม่ได้ — ตัวละครไม่ขยับ (ติดกำแพง? เกมไม่รับจอย?)", RED)
+                    return
+                sp = sum(got) / len(got)
+                iv = max(0.05, min(0.40, 18.0 / max(1.0, sp)))
+                self.after(0, lambda: (self.map_speed.delete(0, tk.END),
+                                       self.map_speed.insert(0, f"{sp:.0f}"),
+                                       self._save_config()))
+                self._set_walk_status(
+                    f"✅ จูนแล้ว: ตัวละครนี้ทำให้มินิแมพเลื่อน {sp:.0f} px/วินาที — "
+                    f"ระบบจะวัดระยะทุก {iv:.2f} วิ ให้พอดีตัวนี้", GREEN)
+                self._push_mini_log(f"📐 จูนความเร็วมินิแมพ: {sp:.0f} px/วิ (วัดทุก {iv:.2f} วิ)")
+            except Exception as e:
+                self._set_walk_status(f"⚠️ {str(e) or type(e).__name__}", RED)
+        threading.Thread(target=work, daemon=True).start()
 
     def _center_map_region(self):
         """ขยับกรอบแผนที่ให้ไอคอนตัวเราอยู่ตรงกลางพอดี
@@ -7044,7 +7121,7 @@ class EasyMacroApp(ctk.CTk):
         death_next = 0.0   # เวลาถัดไปที่จะสแกนหาปุ่มเกิดใหม่ (ตรวจตายในโหมดฟาร์ม)
         death_times = []   # เวลาที่ตายล่าสุด — กันลูปตายซ้ำถี่ไม่จบ
         leash_home = None  # (เลิกใช้แล้ว — เก็บไว้กันโค้ดเก่าอ้างถึง)
-        farm_home = HomeTracker()   # ระยะจากจุดเริ่มฟาร์ม (สะสมทีละก้าว)
+        farm_home = HomeTracker(self._map_speed_val())   # ระยะจากจุดเริ่มฟาร์ม
         farm_start = time.time()   # สถิติ: เวลาเริ่มฟาร์ม / นับตี / นับตาย
         stat_kills = 0
         stat_deaths = 0
@@ -12233,6 +12310,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.follow_gap, "follow_gap"),
                                (self.walk_leash_px, "walk_leash_px"),
                                (self.farm_zone_px, "farm_zone_px"),
+                               (self.map_speed, "map_speed"),
                                (self.walk_letters, "walk_letters"),
                                (self.walk_pause, "walk_pause"),
                                (self.anchor_interval, "anchor_interval"),
@@ -12455,6 +12533,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "ovl_on": bool(self.ovl_on.get()),
             "ovl_shape": self.ovl_shape.get(),
             "farm_zone_px": self.farm_zone_px.get(),
+            "map_speed": self.map_speed.get(),
             "walk_leash_px": self.walk_leash_px.get(),
             "walk_letters": self.walk_letters.get(),
             "walk_step": self.walk_step.get(),
