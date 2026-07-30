@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.43.3"
+APP_VERSION = "1.43.4"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -9319,6 +9319,12 @@ class EasyMacroApp(ctk.CTk):
                 return self._login_server_screen_to_game(rev, st)
             st("🚪 ตายแล้ว — ออกจากระบบทันที (ใช้บั๊กเกิดจุดเดิมเลือดเต็ม)", ORANGE)
             sw0, sh0 = self.winfo_screenwidth(), self.winfo_screenheight()
+            # ตายแล้วเกมเด้งป๊อปอัพ "คุณตายแล้ว" ค้างกลางจอ ซึ่งกิน Esc ไป กดยังไงเมนู
+            # ตั้งค่าก็ไม่ขึ้น (เจอจากภาพที่บอทเก็บไว้เอง 2026-07-30 — ล้ม 17 ครั้งติด)
+            # กด Esc ครั้งแรกให้ป๊อปอัพนี้ปิดก่อน แล้วค่อยเริ่มนับรอบเปิดเมนูจริง
+            if find_respawn_button(grab_bgr((0, 0, sw0, sh0))):
+                pydirectinput.press("esc")
+                self._sleep_unless_stopped(rev, 0.8)
             hit = None
             for _ in range(3):   # Esc ซ้ำได้ — เผื่อมีหน้าต่างอื่นค้าง Esc แรกไปปิดมันแทน
                 if not rev.is_set():
@@ -9346,6 +9352,23 @@ class EasyMacroApp(ctk.CTk):
                     shot = self._save_stuck_shot("logout")
                     st("⚠️ กด Esc แล้วไม่เจอปุ่มออกจากระบบ (ภาษาเกมอาจเปลี่ยน)"
                        + (f" — เก็บภาพจอไว้ที่ {shot}" if shot else ""), RED)
+                # ทางสำรอง: ป๊อปอัพ "คุณตายแล้ว" ค้างกลางจออยู่ ทำให้ Esc เปิดเมนูตั้งค่า
+                # ไม่ได้ (ดูภาพที่เก็บไว้ 2026-07-30: ตายค้างพร้อมปุ่มเกิดใหม่ในเมือง)
+                # กดเกิดใหม่ในเมืองไปเลยดีกว่าปล่อยนอนตายรอ — เสียบั๊กเกิดจุดเดิมไป
+                # แต่ได้กลับมาเล่นต่อทันที แล้วระบบเดินกลับจุดฟาร์มจะพากลับเอง
+                try:
+                    sw2, sh2 = self.winfo_screenwidth(), self.winfo_screenheight()
+                    btn = find_respawn_button(grab_bgr((0, 0, sw2, sh2)))
+                    if btn:
+                        st("🏥 ออกจากระบบไม่ได้ (ป๊อปอัพตายค้าง?) — กดเกิดใหม่ในเมืองแทน",
+                           ORANGE)
+                        self._ui_click(btn[0], btn[1])
+                        self._sleep_unless_stopped(rev, 3.0)
+                        if self._in_game_now():
+                            self._push_mini_log("🏥 เกิดใหม่ในเมืองแล้ว (ออกจากระบบไม่ได้)")
+                            return True
+                except Exception:
+                    pass
                 return False
             # คลิกแรกที่หน้าเมนูมักถูกกลืน (หน้าต่างเกมเพิ่งได้โฟกัส) — ยังเห็นปุ่ม
             # ออกจากระบบอยู่แปลว่าคลิกไม่ติด กดซ้ำ ไม่ใช่ยอมแพ้ทิ้งตัวละครค้าง
