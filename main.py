@@ -111,7 +111,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.43.2"
+APP_VERSION = "1.43.3"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -346,7 +346,7 @@ DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
 
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
-                 ("play", "มาโคร"), ("walk", "เดิน"), ("anchor", "จุดยืน"),
+                 ("play", "มาโคร"), ("walk", "เดิน"),
                  ("aim", "บอท"), ("revive", "เกิดใหม่"),
                  ("heal", "ฮีล")]
 
@@ -11346,11 +11346,11 @@ class EasyMacroApp(ctk.CTk):
 
     # ปุ่มในแถบย่อ: action -> ไอคอน (เรียงตามที่ใช้บ่อย)
     MINI_ACTIONS = [("clicker", "🖱️"), ("spammer", "⌨️"), ("buff", "⏰"),
-                    ("play", "▶"), ("walk", "🚶"), ("anchor", "📍"),
+                    ("play", "▶"), ("walk", "🚶"),
                     ("aim", "🌾"), ("revive", "☠️"), ("heal", "💚")]
     # ชื่อสั้นไว้โชว์สถานะในแถบย่อ ว่าตอนนี้ฟังก์ชันไหนทำงานอยู่
     MINI_NAMES = {"clicker": "คลิก", "spammer": "กดรัว", "buff": "บัพ",
-                  "play": "มาโคร", "walk": "เดิน", "anchor": "จุดยืน",
+                  "play": "มาโคร", "walk": "เดิน",
                   "aim": "ฟาร์ม", "revive": "เกิดใหม่", "heal": "ฮีล"}
 
     def _toggle_mini(self):
