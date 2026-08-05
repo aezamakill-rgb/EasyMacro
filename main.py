@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.58.3"
+APP_VERSION = "1.67.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -330,14 +330,12 @@ def pynput_to_name(key):
 HOTKEY_ACTIONS = [
     ("clicker", "🖱️ ออโต้คลิก"),
     ("spammer", "⌨️ กดปุ่มรัว"),
-    ("record", "⏺ บันทึกมาโคร"),
-    ("play", "▶ เล่นมาโคร"),
+    # "record"/"play" (มาโคร) กับ "heal" (ฮีล) ถอดออกตามคำสั่งผู้ใช้ 2026-08-01
     ("buff", "⏰ กดบัพ"),
     ("walk", "🚶 เดินออโต้"),
-    ("aim", "🤖 บอท"),
+    # "aim" (🤖 บอท) กับ "grabmon" (เก็บรูปมอน) ถอดออกจากทุกหน้าจอ 2026-08-01
+    # ตามคำสั่งผู้ใช้ — ฟีเจอร์บอทใช้จริงไม่ได้ (ดู _dispatch_hotkey ที่กันปุ่มค้างด้วย)
     ("revive", "☠️ ตายเกิดใหม่"),
-    ("heal", "💚 ฮีลเลือด"),
-    ("grabmon", "🧠 เก็บรูปมอน (ชี้มอนแล้วกด)"),
     ("wasdpad", "🕹 คุมเอง (WASD→จอย)"),
     ("combo", "🎛 ปุ่มรวม"),
 ]
@@ -349,9 +347,7 @@ DEFAULT_HOTKEYS = {"clicker": "key:f6", "spammer": "key:f7", "record": "key:f8",
 
 # ฟังก์ชันที่ปุ่มรวมเลือกควบคุมได้ (action -> ชื่อสั้นบนช่องติ๊ก)
 COMBO_CHOICES = [("clicker", "คลิก"), ("spammer", "กดรัว"), ("buff", "บัพ"),
-                 ("play", "มาโคร"), ("walk", "เดิน"),
-                 ("aim", "บอท"), ("revive", "เกิดใหม่"),
-                 ("heal", "ฮีล")]
+                 ("walk", "เดิน"), ("revive", "เกิดใหม่")]
 
 MONSTER_FILE_PREFIX = "monster_"   # ชื่อไฟล์ภาพมอนที่บันทึกไว้ข้างๆ โปรแกรม
 
@@ -380,14 +376,16 @@ WALK_PATTERNS = {
     # เดินเป็นรูปตัวอักษร A-Z: เลือกตัวอักษรได้ในช่อง "ตัวอักษร" (ดู LETTER_WALKS)
     "🔤 ตัวอักษร A-Z": "letter",
     # เดินเข้าหาจุดแดง (มอน) บนแผนที่ แล้วกลับมายืนจุดเดิมเมื่อมอนตาย — ไม่ยุ่งกับการตี
-    "🎯 หามอน+กลับจุดเดิม": "chase",
-    # เดินตามเพื่อนร่วมปาร์ตี้ (จุดฟ้าบนแผนที่ย่อ) โดยเว้นระยะห่างที่ตั้งไว้
-    "🤝 ตามเพื่อน": "follow",
+    # ผู้ใช้ขอ 2026-08-01: หามอนแล้วไม่ต้องเดินกลับจุดเดิม — ไล่ต่อไปเรื่อยๆ
+    "🎯 หามอนไปเรื่อยๆ": "chase",
+    # "🤝 ตามเพื่อน" ถูกถอดออกจากเมนูตามคำขอผู้ใช้ 2026-08-01 (ทดลองจริงแล้ว
+    # จุดฟ้าบนแผนที่แยกเพื่อน/มิเนียน/ผู้เล่นอื่นไม่ได้นิ่งพอ) — โค้ดลูป
+    # _walk_follow_loop ยังอยู่ครบ ใส่บรรทัดนี้กลับเมื่อไหร่ก็ใช้ได้อีก
 }
 
 # วิธีสั่งเดินของแท็บ "เดิน+จุดยืน" — เลือกแยกจากแท็บบอทได้ (ผู้ใช้ขอ 2026-07-28:
 # เดิมต้องไปเปิดสวิตช์โหมดจอยที่แท็บบอทอย่างเดียว จะเดินด้วยจอยเฉยๆ ไม่ได้)
-WALK_INPUTS = ("ตามแท็บบอท", "⌨️ คีย์บอร์ด", "🎮 จอย")
+WALK_INPUTS = ("⌨️ คีย์บอร์ด", "🎮 จอย")   # ตัวเลือก "ตามแท็บบอท" ถอดพร้อมฟีเจอร์บอท
 
 # เซิฟเวอร์ของ SpiritVale — เหมือนกันทุกคน ทุกเครื่อง (เรียงตามลำดับในหน้าเลือกเซิฟ)
 # ใส่ไว้ในโปรแกรมเลย จะได้เลือกได้ทันทีโดยไม่ต้องออกไปสแกนหน้าเลือกเซิฟก่อน
@@ -517,6 +515,33 @@ _user32.MapVirtualKeyW.restype = ctypes.c_uint
 _user32.SetForegroundWindow.argtypes = [ctypes.wintypes.HWND]
 _user32.ShowWindow.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
 _user32.IsIconic.argtypes = [ctypes.wintypes.HWND]
+
+# ==================== กันเม้าส์เบิ้ล (เม้าส์สวิตช์เสื่อม) ====================
+# เม้าส์ที่เสียจะเด้งคลิกซ้ำเองเร็วมาก (ห่างกันแค่ ~10-60ms) — ดักด้วยฮุคเม้าส์
+# ระดับล่างทั้งเครื่อง (WH_MOUSE_LL) แล้วกลืนคลิกที่มาถี่เกินเกณฑ์ทิ้ง
+# คลิกที่โปรแกรมยิงเอง (SendInput มีธง injected) ปล่อยผ่านเสมอ — มาโครไม่โดนบล็อก
+WH_MOUSE_LL = 14
+LLMHF_INJECTED = 0x01
+_DEB_DOWN = {0x0201: "left", 0x0204: "right"}   # WM_LBUTTONDOWN / WM_RBUTTONDOWN
+_DEB_UP = {0x0202: "left", 0x0205: "right"}     # WM_LBUTTONUP / WM_RBUTTONUP
+_LRESULT = ctypes.c_ssize_t
+_HOOKPROC = ctypes.WINFUNCTYPE(_LRESULT, ctypes.c_int,
+                               ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM)
+# บน 64-bit ห้ามปล่อย restype เป็น int — HHOOK จะโดนตัดเหลือ 32 บิตแล้วปลดฮุคไม่ได้
+_user32.SetWindowsHookExW.restype = ctypes.c_void_p
+_user32.CallNextHookEx.restype = _LRESULT
+_user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                   ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM]
+_user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+_user32.SetTimer.restype = ctypes.c_size_t
+
+
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("pt", ctypes.wintypes.POINT),
+                ("mouseData", ctypes.wintypes.DWORD),
+                ("flags", ctypes.wintypes.DWORD),
+                ("time", ctypes.wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t)]
 
 
 def focus_window(hwnd):
@@ -1618,21 +1643,45 @@ def party_name_box(row_y, sw, sh):
     return (int(sw * 0.024), int(row_y - 34 * s), int(sw * 0.088), int(row_y - 8 * s))
 
 
-def find_party_dots(minimap_bgr, pc, self_r=45):
+def _party_dot_shape(area, bw, bh):
+    """ก้อนสีฟ้าที่เป็น 'วงกลมเล็กตัน' = จุดเพื่อนร่วมปาร์ตี้
+
+    วัดจากจอจริง 2026-07-31 (ปาร์ตี้ 3 คนยืนติดกัน): จุดเพื่อน ~10-11px
+    area ~85-105 ความตัน ~0.76-0.78 — ส่วนลูกศรตัวเรา 17-23px area ~214-376
+    ความตัน ~0.52-0.61 แยกกันขาดทั้งขนาดและความตัน
+
+    ตอนเพื่อนยืนเบียดชิดลูกศรตัวเรา ก้อนจุดเพื่อนโดนขอบลูกศรเฉือน รูปยืด
+    เป็น 11x15 ตันเหลือ ~0.62 (เทสต์สด: สถานะกะพริบ 'ไม่เห็นเพื่อน' ถี่ๆ)
+    — เกณฑ์ตันจึงต่ำกว่านั้นนิดเดียวพอ และคุมขนาดด้านยาวสุดกันก้อนใหญ่แทน"""
+    if bw <= 0 or bh <= 0 or not (scale_area(35) <= area <= scale_area(170)):
+        return False
+    if max(bw, bh) > scale_len(17):
+        return False   # ลูกศรตัวเรา 17x24 / วงวาร์ปใหญ่ 21x22
+    return 0.6 <= bw / bh <= 1.7 and area / (bw * bh) >= 0.58
+
+
+def find_party_dots(minimap_bgr, pc):
     """หาเพื่อนร่วมปาร์ตี้บนแผนที่ย่อ -> [(x, y, area)] เรียงจากใกล้เราไปไกล
 
     วัดจากจอจริง 2026-07-29: ในปาร์ตี้ เพื่อนขึ้นเป็น "จุดกลมสีฟ้า" บนแผนที่ย่อ
     (ตัวเราเองเป็นลูกศรฟ้าใหญ่ตรงกลาง) — ใช้ตัวจับจุดฟ้าตัวเดียวกับจุดวาร์ป
-    แล้วคัดออก 2 อย่าง: จุดที่ทับตัวเราเอง และไอคอนมุมขวาล่างของแผนที่
-    (ปุ่มแผนที่โลก/ย้อนกลับ มีสีฟ้าปนอยู่)
+    แต่คัดด้วยรูปทรง (_party_dot_shape): จุดเพื่อนกลมตันขนาดคงที่เสมอ
+    ส่วนชิ้นลูกศร/ธงตัวเรา จุดวาร์ป และเศษ noise รูปร่าง/ขนาดไม่เข้าเกณฑ์
 
-    รัศมี 45px เพราะลูกศรตัวเราสูงเกือบ 40px — วัดจากภาพจริงตอนอยู่ในปาร์ตี้:
-    ส่วนหัวลูกศรถูกจับเป็นจุดฟ้าคนละก้อนที่ห่างจากจุดกึ่งกลางตัวเราถึง 40px"""
+    เดิมคัดทิ้ง "ทุกจุด" ในรัศมี 45px รอบตัวเรา (กันหัวลูกศรที่แตกเป็นก้อนแยก
+    ห่างศูนย์กลางได้ถึง 40px) แต่เจอจากจอจริง 2026-07-31: เพื่อนยืนติดตัวเรา
+    (ห่าง ~19px ซึ่งเป็นระยะปกติของโหมดตามเพื่อน follow_gap ~15-25px)
+    จุดเพื่อนโดนทิ้งไปด้วย บอทเลย "ตาบอดทันทีที่เดินถึงตัวเพื่อน" """
     h, w = minimap_bgr.shape[:2]
     out = []
-    for x, y, a in find_blue_dots(minimap_bgr):
-        if (x - pc[0]) ** 2 + (y - pc[1]) ** 2 <= self_r ** 2:
-            continue                      # ตัวเราเอง
+    # max_area กว้างกว่าค่าปกติ (100): จุดเพื่อนวัดจริง area ~98-100 คาบเส้นพอดี
+    # จอ/AA ต่างกันนิดเดียวก็หลุด — เพดาน 170 ยังตัดลูกศรตัวเรา (~310) ได้อยู่
+    for x, y, a, bw, bh in find_blue_dots(minimap_bgr, max_area=scale_area(170),
+                                          with_size=True):
+        if not _party_dot_shape(a, bw, bh):
+            continue                      # ชิ้นลูกศรตัวเรา/วาร์ป/noise
+        if (x - pc[0]) ** 2 + (y - pc[1]) ** 2 <= scale_len(7) ** 2:
+            continue                      # ทับกึ่งกลางตัวเราพอดี = ตัวเราแน่ๆ
         if x > w * 0.66 and y > h * 0.76:
             continue                      # โซนไอคอนมุมขวาล่าง
         out.append((x, y, a))
@@ -1640,7 +1689,8 @@ def find_party_dots(minimap_bgr, pc, self_r=45):
     return out
 
 
-def find_blue_dots(minimap_bgr, min_area=2, max_area=None, center_ignore=0):
+def find_blue_dots(minimap_bgr, min_area=2, max_area=None, center_ignore=0,
+                   with_size=False):
     """หาจุดสีฟ้า-น้ำเงิน (วาร์ปไปแมพอื่น) บนแผนที่ย่อ -> [(x, y, area), ...]
 
     บอทห้ามเดินเข้าจุดพวกนี้เด็ดขาด ไม่งั้นหลุดไปแมพอื่นทั้งที่กำลังฟาร์ม
@@ -1665,8 +1715,63 @@ def find_blue_dots(minimap_bgr, min_area=2, max_area=None, center_ignore=0):
         area = int(stats[i, cv2.CC_STAT_AREA])
         if min_area <= area <= max_area:
             mx, my = centroids[i]
-            dots.append((float(mx), float(my), area))
+            if with_size:   # ขอ w,h ของก้อนด้วย (ใช้แยกจุดกลมเพื่อนจากชิ้นลูกศรตัวเรา)
+                dots.append((float(mx), float(my), area,
+                             int(stats[i, cv2.CC_STAT_WIDTH]),
+                             int(stats[i, cv2.CC_STAT_HEIGHT])))
+            else:
+                dots.append((float(mx), float(my), area))
     return dots
+
+
+def find_warp_discs(minimap_bgr):
+    """หา 'จุดวาร์ปวงกลมฟ้าใหญ่' บนแผนที่ย่อ -> [(x, y, area)]
+
+    วัดจากจอจริง 2026-07-31 (แมพฟาร์มโครงกระดูก): วาร์ปกลับเมืองขึ้นเป็นวงกลมฟ้า
+    ตันใหญ่ 21x22px area ~376 ตัน 0.81 (BGR ~255,200,0) — ใหญ่เกินเพดานของ
+    find_blue_dots (~100) เลยไม่เคยถูกจับ ต้องมีตัวจับแยกสำหรับตามเพื่อนเข้าวาร์ป
+    แยกจากลูกศรตัวเรา (สีโทนเดียวกัน area ~214-376) ด้วยความตัน:
+    ลูกศร ~0.52 / วงวาร์ป ~0.81"""
+    import cv2
+    b = minimap_bgr[:, :, 0].astype(int)
+    g = minimap_bgr[:, :, 1].astype(int)
+    r = minimap_bgr[:, :, 2].astype(int)
+    mask = ((b > 180) & (b - r > 80)).astype("uint8") * 255
+    num, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    out = []
+    for i in range(1, num):
+        a = int(stats[i, cv2.CC_STAT_AREA])
+        bw = int(stats[i, cv2.CC_STAT_WIDTH])
+        bh = int(stats[i, cv2.CC_STAT_HEIGHT])
+        if not (scale_area(220) <= a <= scale_area(650)) or bw <= 0 or bh <= 0:
+            continue
+        if not (0.7 <= bw / bh <= 1.4 and a / (bw * bh) >= 0.7):
+            continue
+        out.append((float(cents[i][0]), float(cents[i][1]), a))
+    return out
+
+
+def find_hp_bars(screen_bgr):
+    """หา 'แถบเลือดเขียว' ที่ลอยใต้ตัวผู้เล่น -> [(x, y)] จุดกลางแถบ (พิกัดในภาพ)
+
+    วัดจากจอจริง 2026-08-01: แถบกว้าง ~90px สูง ~10px ส่วนที่เขียวคือเลือดที่เหลือ
+    (เลือดพร่องแถบเขียวสั้นลง — เกณฑ์กว้างขั้นต่ำจึงต่ำ) เขียวจัดกว่าพุ่มไม้/หญ้า
+    และเป็นแท่งนอนตัน ใช้เลือกจุดให้เม้าส์ชี้อ่านชื่อตัวละคร"""
+    import cv2
+    b = screen_bgr[:, :, 0].astype(int)
+    g = screen_bgr[:, :, 1].astype(int)
+    r = screen_bgr[:, :, 2].astype(int)
+    mask = ((g > 150) & (g - r > 70) & (g - b > 70)).astype("uint8") * 255
+    num, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    out = []
+    for i in range(1, num):
+        w = int(stats[i, cv2.CC_STAT_WIDTH])
+        h = int(stats[i, cv2.CC_STAT_HEIGHT])
+        a = int(stats[i, cv2.CC_STAT_AREA])
+        if (w >= scale_len(22) and scale_len(4) <= h <= scale_len(14)
+                and w >= 2.2 * h and a / (w * h) >= 0.55):
+            out.append((float(cents[i][0]), float(cents[i][1])))
+    return out
 
 
 def find_respawn_button(screen_bgr, min_area=None):
@@ -3519,6 +3624,59 @@ class FastTabs(ctk.CTkFrame):
         return self._current
 
 
+class OnePage(ctk.CTkFrame):
+    """หน้าเดียวแทนแท็บทั้งหมด (ดีไซน์ตาม FreeMacro ที่ผู้ใช้ชอบ 2026-08-01):
+    ทุกหมวดเป็นการ์ดหัวข้อ กดพับ/กางได้ เปิดทีละหมวด (หน้าสั้นกระชับ) ใน scroll เดียว
+    ใช้ API เดิมของ FastTabs (add/set/get/pack) — โค้ดสร้างเนื้อหาเดิมไม่ต้องแก้"""
+
+    def __init__(self, master, **_kw):
+        super().__init__(master, fg_color="transparent")
+        self._sc = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self._sc.pack(fill="both", expand=True)
+        try:
+            # สกอลไว 4 เท่า (ค่าเดิมของไลบรารีบน Windows เลื่อนทีละ ~20px อืด)
+            self._sc._parent_canvas.configure(yscrollincrement=4)
+        except Exception:
+            pass
+        self._names = []
+        self._heads = {}
+        self._bodies = {}
+        self._current = None
+        self._opened = set()
+
+    def add(self, name):
+        head = ctk.CTkButton(self._sc, text=f"▸  {name}", anchor="w", height=42,
+                             corner_radius=12, fg_color="#242424",
+                             hover_color="#2e2e2e",
+                             font=ctk.CTkFont(size=15, weight="bold"),
+                             command=lambda n=name: self.set(n))
+        head.pack(fill="x", pady=(6, 0))
+        body = ctk.CTkFrame(self._sc, fg_color="#1f1f1f", corner_radius=12)
+        self._names.append(name)
+        self._heads[name] = head
+        self._bodies[name] = body
+        return body
+
+    def set(self, name):
+        """เปิด/พับหมวดอิสระต่อกัน (แบบ FreeMacro — เห็นหลายหมวดพร้อมกันได้)"""
+        if name not in self._bodies:
+            return
+        if name in self._opened:           # กดหัวข้อที่เปิดอยู่ = พับเก็บ
+            self._bodies[name].pack_forget()
+            self._heads[name].configure(text=f"▸  {name}", fg_color="#242424")
+            self._opened.discard(name)
+            if self._current == name:
+                self._current = next(iter(self._opened), None)
+            return
+        self._current = name
+        self._opened.add(name)
+        self._bodies[name].pack(fill="x", pady=(0, 4), after=self._heads[name])
+        self._heads[name].configure(text=f"▾  {name}", fg_color="#2f4f3f")
+
+    def get(self):
+        return self._current
+
+
 class EasyMacroApp(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -3610,6 +3768,8 @@ class EasyMacroApp(ctk.CTk):
         self._capture_listeners = []
         self._held_hotkeys = set()      # ปุ่มลัดที่กำลังถูกกดค้าง — กันสัญญาณกดซ้ำรัวของ Windows
         self._play_gen = 0              # เลขรุ่นของการเล่นมาโคร กันเธรดเก่าเล่นซ้อน
+        self._deb_ev = threading.Event()         # ธงเปิดกันเม้าส์เบิ้ล
+        self._deb_thr = 80                       # เกณฑ์ ms (แคชไว้ให้เธรดฮุคอ่าน)
 
         self._build_ui()
         self._load_config()
@@ -3660,15 +3820,17 @@ class EasyMacroApp(ctk.CTk):
                                             command=self._check_update_clicked)
         self.header_upd_btn.pack(side="right", padx=4)
 
-        # ===== แท็บหลัก =====
-        self.tabs = FastTabs(self)
+        # ===== หน้าหลัก: การ์ดพับ/กางแทนแท็บ (ดีไซน์ FreeMacro) =====
+        self.tabs = OnePage(self)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(6, 0))
         # ชื่อแท็บสั้นๆ — จอเล็ก/หน้าต่างแคบก็เห็นครบทุกแท็บ ไม่ตกขอบ
         tab_click = self.tabs.add("🖱️ คลิก")
         tab_spam = self.tabs.add("⌨️ กดรัว")
         tab_buff = self.tabs.add("⏰ บัพ")
-        tab_macro = self.tabs.add("🎬 มาโคร")
-        tab_walk = self.tabs.add("🚶 เดิน+จุดยืน")   # เดินออโต้กับเฝ้าจุดยืนทำงานคู่กัน — รวมแท็บเดียว
+        # หมวด "🎬 มาโคร" กับ "💚 ฮีล" ถอดออกจากหน้าตามคำสั่งผู้ใช้ 2026-08-01 —
+        # widget ยังสร้างไว้ในเฟรมซ่อน เพราะ config/ระบบอื่น (relog/วาร์ป) อ้างถึงอยู่
+        tab_macro = ctk.CTkFrame(self)
+        tab_walk = self.tabs.add("🚶 เดิน")   # ระบบเฝ้าจุดยืน/ยึดจุด ถูกถอดออก 2026-08-01 (ผู้ใช้: ทำงานเพี้ยน)
         # แท็บ "🤖 บอท" ถอดออกชั่วคราว (v1.49.0) — ผู้ใช้ให้รอจนฟังก์ชันอื่นเสถียรก่อน
         self._hidden_aim_frame = ctk.CTkFrame(self)
         # แท็บ "เล็งมอน" ถอดออกแล้ว (v1.38.0) — ผู้ใช้ยืนยันว่าใช้งานจริงไม่ได้
@@ -3676,7 +3838,7 @@ class EasyMacroApp(ctk.CTk):
         # ของแท็บนี้อยู่ — ซ่อนไว้จึงปลอดภัยกว่าไล่ลบทิ้งทั้งสาย
         self._hidden_point_frame = ctk.CTkFrame(self)
         tab_revive = self.tabs.add("☠️ เกิดใหม่")
-        tab_heal = self.tabs.add("💚 ฮีล")
+        tab_heal = ctk.CTkFrame(self)   # ซ่อน (ดูคอมเมนต์ที่ tab_macro)
         # แท็บ Data ซ่อนไว้ก่อน — เข้าแล้วหน่วง+ข้อมูลยังไม่ดีพอ ค่อยปรับปรุงทีหลัง
         # (เปิดกลับ: ตั้ง SHOW_DATA_TAB = True)
         tab_data = self.tabs.add("📚 Data") if SHOW_DATA_TAB else None
@@ -3693,7 +3855,11 @@ class EasyMacroApp(ctk.CTk):
         if tab_data is not None:
             self._build_data_tab(tab_data)
         self._build_hotkey_tab(tab_hotkey)
+        # เปิดการ์ดหลักให้เห็นทันทีแบบ FreeMacro — หมวดใหญ่ (เดิน/เกิดใหม่/ตั้งค่า)
+        # พับไว้ กดหัวข้อเมื่อจะใช้
         self.tabs.set("🖱️ คลิก")
+        self.tabs.set("⌨️ กดรัว")
+        self.tabs.set("⏰ บัพ")
         # อุ่นเครื่องแท็บทั้งหมดหลังหน้าต่างโผล่ — การวาดครั้งแรกของแต่ละแท็บแพงสุด
         # (300ms+) เผาทิ้งตอนเปิดโปรแกรมทีเดียว คลิกจริงของผู้ใช้จะเหลือ ~20-80ms
         self.after(500, self._warm_tabs)
@@ -3710,7 +3876,128 @@ class EasyMacroApp(ctk.CTk):
             wraplength=530, justify="center")   # จอเล็ก/รายการปุ่มยาว ให้ขึ้นบรรทัดใหม่ ไม่ตกขอบ
         self.footer_label.pack(pady=6)
 
+    # ---- 🔍 สแกนสกิลจากหน้าจอ (พอร์ตดีไซน์จาก FreeMacro — ผู้ใช้ชอบ 2026-08-01) ----
+    # ตารางช่องสกิลของ SpiritVale วัดจากจอจริง 2560x1440: ช่องแรก (849,1037)
+    # ขนาด 66px ระยะห่าง 85.8/87.5 — จอละเอียดอื่นคูณสเกลตามขนาดจอ
+    SKILL_SCAN_KEYS = {(0, 0): "1", (0, 1): "2", (0, 2): "3", (0, 3): "4", (0, 4): "5",
+                       (0, 5): "6", (0, 6): "7", (0, 7): "8", (0, 8): "9",
+                       (1, 1): "e", (1, 2): "r", (1, 3): "t", (1, 4): "y",
+                       (2, 0): "z", (2, 1): "x", (2, 2): "c", (2, 3): "v", (2, 4): "b"}
+
+    def _scan_skill_bar(self):
+        """แคปหน้าจอ อ่านตารางสกิลของเกม แล้วเปิดหน้าต่างให้จิ้มเลือกจากภาพสกิล
+
+        ช่องที่มีสกิลดูจากความสดของสี (วัดจริง: มีสกิล sat>42, ช่องว่าง ~23-36)
+        แต่ละช่องรู้ปุ่มประจำจากผังคีย์ของเกม (เว้นช่องปุ่มเม้าส์ M2-M4)"""
+        from PIL import ImageGrab
+        import numpy as np
+        self.withdraw()              # หลบหน้าต่างตัวเองก่อนแคป กันบังแถบสกิล
+        self.update()
+        time.sleep(0.35)
+        try:
+            frame = ImageGrab.grab()
+        finally:
+            self.deiconify()
+        w, h = frame.size
+        sx, sy = w / 2560.0, h / 1440.0
+        found = []
+        for (r, c), key in sorted(self.SKILL_SCAN_KEYS.items()):
+            x, y = int((849 + 85.8 * c) * sx), int((1037 + 87.5 * r) * sy)
+            cw = max(24, int(66 * sy))
+            crop = frame.crop((x, y, x + cw, y + cw))
+            a = np.array(crop).astype(int)
+            q = cw // 4
+            sat = (a.max(axis=2) - a.min(axis=2))[q:cw - q, q:cw - q].mean()
+            if sat > 41:
+                found.append((key, crop))
+        if not found:
+            self._push_mini_log("⚠️ สแกนสกิลไม่เจอ — เกมเปิดอยู่ไหม/แถบสกิลโดนบังหรือเปล่า")
+            return
+        self._open_skill_picker(found)
+
+    def _open_skill_picker(self, found):
+        win = ctk.CTkToplevel(self)
+        win.title("เลือกสกิลจากหน้าจอ")
+        win.attributes("-topmost", True)
+        # หน้าต่างหลักเป็น topmost อยู่ — ต้องดันหน้าเลือกขึ้นหน้าซ้ำหลังวาดเสร็จ
+        # ไม่งั้นไปโผล่ข้างหลัง (เจอตอนทดสอบจริง)
+        win.after(200, lambda: (win.lift(), win.focus_force()))
+        ctk.CTkLabel(win, text="จิ้มที่ภาพสกิลเพื่อเลือกหน้าที่:  เทา = ไม่ใช้ → "
+                              "เขียว ⚔️ กดรัว → ส้ม ⏰ บัพตามเวลา → ฟ้า 📌 บัพหลัก",
+                     font=ctk.CTkFont(size=14)).pack(padx=14, pady=(12, 2))
+        ctk.CTkLabel(win, text="สกิลที่เป็น ⏰ บัพ ตั้งรอบเวลา (วินาที) ได้ในช่องใต้ภาพ",
+                     text_color="#888888").pack(padx=14, pady=(0, 6))
+        grid = ctk.CTkFrame(win, fg_color="transparent")
+        grid.pack(padx=14, pady=4)
+        states, secs_entries = {}, {}
+        self._skill_scan_imgs = []       # กันภาพโดนเก็บกวาดจนหาย
+        colors = ["#333333", GREEN, "#b06010", "#2f6fb5"]
+        tags = ["", " ⚔️", " ⏰", " 📌"]
+
+        def cycle(key, btn):
+            states[key] = (states[key] + 1) % 4
+            btn.configure(fg_color=colors[states[key]],
+                          text=f"{key.upper()}{tags[states[key]]}")
+            secs_entries[key].configure(
+                state="normal" if states[key] == 2 else "disabled",
+                fg_color="#2a2a2a" if states[key] == 2 else "#1f1f1f")
+
+        for i, (key, img) in enumerate(found):
+            cimg = ctk.CTkImage(light_image=img, dark_image=img, size=(52, 52))
+            self._skill_scan_imgs.append(cimg)
+            states[key] = 0
+            cellf = ctk.CTkFrame(grid, fg_color="transparent")
+            cellf.grid(row=i // 6, column=i % 6, padx=4, pady=4)
+            b = ctk.CTkButton(cellf, image=cimg, text=key.upper(), compound="top",
+                              width=76, height=86, fg_color="#333333",
+                              hover_color="#4a4a4a",
+                              font=ctk.CTkFont(size=13, weight="bold"))
+            b.configure(command=lambda k=key, bb=b: cycle(k, bb))
+            b.pack()
+            se = ctk.CTkEntry(cellf, width=76, justify="center")
+            se.insert(0, "60")
+            se.configure(state="disabled", fg_color="#1f1f1f")
+            se.pack(pady=(3, 0))
+            secs_entries[key] = se
+
+        def apply():
+            spam = [k for k, _ in found if states[k] == 1]
+            buffs = [(k, secs_entries[k].get().strip() or "60")
+                     for k, _ in found if states[k] == 2]
+            mains = [k for k, _ in found if states[k] == 3]
+            if spam:
+                self.spam_keys.delete(0, "end")
+                self.spam_keys.insert(0, ",".join(spam))
+            picks = ([(k, s, False) for k, s in buffs]
+                     + [(k, "", True) for k in mains])
+            if picks:
+                while len(self.buff_rows) < len(picks):
+                    self._add_buff_row()
+                for row in self.buff_rows:   # ล้างของเดิมก่อนเติมชุดใหม่
+                    row["enabled"].deselect()
+                    row["main"].deselect()
+                    row["key"].delete(0, "end")
+                for row, (k, s, is_main) in zip(self.buff_rows, picks):
+                    row["key"].insert(0, k)
+                    if s:
+                        row["secs"].delete(0, "end")
+                        row["secs"].insert(0, s)
+                    if is_main:
+                        row["main"].select()
+                    row["enabled"].select()
+                self._on_main_buff_toggle()
+            self._save_config()
+            self._push_mini_log(f"✅ ตั้งจากภาพสกิล: กดรัว {len(spam)} / "
+                                f"บัพ {len(buffs)} / บัพหลัก {len(mains)}")
+            win.destroy()
+
+        ctk.CTkButton(win, text="✅ ใช้ค่าที่เลือก", height=40, fg_color=GREEN,
+                      hover_color="#268c60", font=ctk.CTkFont(size=15, weight="bold"),
+                      command=apply).pack(fill="x", padx=14, pady=(8, 12))
+
     def _warm_tabs(self):
+        # หน้าเดียว (OnePage) วาดเฉพาะหมวดที่กางอยู่ — ไม่มีอะไรต้องอุ่นเครื่องแล้ว
+        return
         try:
             cur = self.tabs.get()
             for name in self.tabs._names:
@@ -3722,9 +4009,20 @@ class EasyMacroApp(ctk.CTk):
 
     @staticmethod
     def _tab_box(tab):
-        """กล่องเนื้อหาแท็บแบบเลื่อนขึ้นลงได้ — จอเล็ก/หน้าต่างเตี้ยก็เลื่อนถึงทุกปุ่ม"""
+        """กล่องเนื้อหาของหมวด — หน้าเดียว (OnePage) มี scroll รวมอยู่แล้ว
+        จึงเป็นเฟรมธรรมดา ห้ามใส่ scroll ซ้อน scroll"""
+        box = ctk.CTkFrame(tab, fg_color="transparent")
+        box.pack(fill="both", expand=True, padx=8, pady=4)
+        return box
+
+    @staticmethod
+    def _tab_box_legacy(tab):
         box = ctk.CTkScrollableFrame(tab, fg_color="transparent")
         box.pack(fill="both", expand=True, padx=2, pady=0)
+        try:
+            box._parent_canvas.configure(yscrollincrement=4)
+        except Exception:
+            pass
         return box
 
     # ---- แท็บ 1: ออโต้คลิก ----
@@ -3789,6 +4087,9 @@ class EasyMacroApp(ctk.CTk):
         self.spam_keys.insert(0, "1")
         self.spam_keys.pack(side="left")
         self._pad_pick_btn(row1, self.spam_keys, append=True, width=40).pack(side="left", padx=6)
+        ctk.CTkButton(row1, text="🔍 สแกนสกิลจากภาพ", width=160, fg_color="#444444",
+                      hover_color="#555555", command=self._scan_skill_bar
+                      ).pack(side="left", padx=6)
         ctk.CTkLabel(box, text="ใส่หลายปุ่มคั่นด้วยลูกน้ำ ( , ) โปรแกรมจะกดวนตามลำดับ\n"
                               "ปุ่มพิเศษพิมพ์ชื่อได้ เช่น space, enter, shift, f1\n"
                               "ปุ่มจอยใส่เป็น pad:RB pad:A pad:LT ... หรือกดปุ่ม 🎮 เลือกจากรูปจอยก็ได้",
@@ -4055,6 +4356,10 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(box, text="วิธีใช้: ร่ายบัพให้ครบเองก่อน แล้วกด 📌 จำค่าตอนนี้ (บอทจะจำว่าครบ = กี่ไอคอน)\n"
                               "จากนั้นเปิดสวิตช์ ⏭ — บอทจะกดบัพเฉพาะตอนไอคอนหาย (บัพหมดอายุ/ตายแล้วเกิดใหม่)",
                      text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 4))
+
+        ctk.CTkButton(box, text="🔍 สแกนสกิลจากหน้าจอ — จิ้มเลือกบัพจากภาพ (ตั้งเวลา/บัพหลักได้เลย)",
+                      height=36, fg_color="#444444", hover_color="#555555",
+                      command=self._scan_skill_bar).pack(fill="x", pady=(6, 0))
 
         self.buff_btn = ctk.CTkButton(
             box, text="▶  เริ่มกดบัพ  (F10)", height=52,
@@ -4389,7 +4694,12 @@ class EasyMacroApp(ctk.CTk):
         self.after(0, self._update_buff_ui)
 
     def _set_buff_status(self, idx, text, color):
-        self.buff_rows[idx]["status"].configure(text=text, text_color=color)
+        row = self.buff_rows[idx]
+        key = (text, color)
+        if row.get("_status_last") == key:
+            return   # ข้อความเดิม — ไม่ต้องวาดใหม่ (ลดภาระ UI ตอนบัพวนเช็คถี่ๆ)
+        row["_status_last"] = key
+        row["status"].configure(text=text, text_color=color)
 
     def _update_buff_ui(self):
         hk = self._hk("buff")
@@ -4438,8 +4748,7 @@ class EasyMacroApp(ctk.CTk):
     def _build_walk_tab(self, tab):
         box = self._tab_box(tab)
 
-        ctk.CTkLabel(box, text="เดินอัตโนมัติด้วยปุ่ม W A S D ตามรูปแบบที่เลือก\n"
-                              "จุดที่ยืนตอนกดเริ่ม = จุดกึ่งกลางที่มาร์คไว้ เดินครบรอบจะกลับมาจุดเดิมเสมอ",
+        ctk.CTkLabel(box, text="เดินอัตโนมัติด้วยปุ่ม W A S D ตามรูปแบบที่เลือก",
                      text_color="#aaaaaa", justify="left").pack(anchor="w", pady=(4, 10))
 
         row1 = ctk.CTkFrame(box)
@@ -4471,8 +4780,9 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(box, text="จอย = สติ๊กอนาล็อก ได้ทุกองศา / คีย์บอร์ด = WASD 8 ทิศ",
                      text_color="#888888").pack(anchor="w", padx=14)
 
+        # แถวตั้งค่าตามเพื่อน: สร้าง widget ไว้ (config/โค้ดอ้างถึง) แต่ไม่ pack —
+        # ฟีเจอร์ถูกถอดออกจากหน้าจอตามคำขอผู้ใช้ 2026-08-01
         row_fw = ctk.CTkFrame(box)
-        row_fw.pack(fill="x", pady=6)
         ctk.CTkLabel(row_fw, text="🤝 ตามเพื่อนห่าง", font=ctk.CTkFont(size=14)
                      ).pack(side="left", padx=(12, 6), pady=10)
         self.follow_gap = ctk.CTkEntry(row_fw, width=80, justify="center")
@@ -4508,8 +4818,9 @@ class EasyMacroApp(ctk.CTk):
         self.map_region_label = ctk.CTkLabel(row_map, text="", text_color="#888888")
         self.map_region_label.pack(side="left", padx=8)
 
+        # แถว "กรอบฟาร์มของบอท": สร้าง widget ไว้ (config อ้างถึง) แต่ไม่ pack —
+        # ฟีเจอร์บอทถูกถอดออกทุกหน้าจอตามคำสั่งผู้ใช้ 2026-08-01
         row_fz = ctk.CTkFrame(box)
-        row_fz.pack(fill="x", pady=6)
         ctk.CTkLabel(row_fz, text="🚧 กรอบฟาร์มของบอท", font=ctk.CTkFont(size=14)
                      ).pack(side="left", padx=(12, 6), pady=8)
         self.farm_zone_px = ctk.CTkEntry(row_fz, width=70, justify="center")
@@ -4519,8 +4830,9 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(row_fz, text="px  (บอทจะไม่ไล่มอนออกนอกกรอบนี้ — ค่าเดียวกับแท็บ 🤖 บอท)",
                      text_color="#888888").pack(side="left", padx=8)
 
+        # แถว overlay จุดมาร์ค: สร้าง widget ไว้ (โค้ด/config อ้างถึง) แต่ไม่ pack —
+        # ผู้ใช้สั่งถอด 2026-08-01: จุดมาร์คไหล/ไม่ตรงจริง ใช้งานไม่ได้
         row_ovl = ctk.CTkFrame(box)
-        row_ovl.pack(fill="x", pady=6)
         self.ovl_on = ctk.CTkSwitch(row_ovl, text="👁 แสดงจุดมาร์คบนแผนที่",
                                     font=ctk.CTkFont(size=14), command=self._toggle_overlay)
         self.ovl_on.pack(side="left", padx=(12, 6), pady=8)
@@ -4532,8 +4844,9 @@ class EasyMacroApp(ctk.CTk):
                       hover_color="#555555", command=self._ovl_mark_here
                       ).pack(side="left", padx=8)
 
+        # แถว "🏠 ยึดจุดที่เริ่ม": สร้าง widget ไว้แต่ไม่ pack — ผู้ใช้สั่งถอด 2026-08-01
+        # (การวัดระยะสะสมเพี้ยน ดึงตัวกลับมั่ว โดยเฉพาะตอนถูกตั้งค่าต่ำๆ)
         row_home = ctk.CTkFrame(box)
-        row_home.pack(fill="x", pady=6)
         self.walk_leash = ctk.CTkSwitch(row_home, text="🏠 ยึดจุดที่เริ่ม — ห่างเกิน",
                                         font=ctk.CTkFont(size=14), command=self._save_config)
         self.walk_leash.pack(side="left", padx=(12, 6), pady=8)
@@ -4551,10 +4864,6 @@ class EasyMacroApp(ctk.CTk):
                       ).pack(side="left", padx=(10, 6))
         self.follow_name_label = ctk.CTkLabel(box, text="", text_color="#888888",
                                               justify="left", wraplength=740)
-        self.follow_name_label.pack(anchor="w", padx=14)
-        ctk.CTkLabel(box, text="ใช้กับรูปแบบ 🤝 ตามเพื่อน — เพื่อนสายแทงค์ตั้งระยะไกลหน่อย"
-                              " จะได้ไม่โดนรุม / เดินสวนทางให้กด 🔄 สลับทิศเดิน",
-                     text_color="#888888", justify="left").pack(anchor="w", padx=14)
 
         row2 = ctk.CTkFrame(box)
         row2.pack(fill="x", pady=6)
@@ -4659,13 +4968,8 @@ class EasyMacroApp(ctk.CTk):
                 self._toggle_wasd_pad()
                 self._push_mini_log("🚶 เริ่มเดินออโต้ — ปิดโหมดคุมเองให้แล้ว")
             self.walk_status.configure(text="")
-            # กดเริ่ม = มาร์คจุดตรงนี้ให้เสมอ และเปิดภาพจุดมาร์คบนแผนที่ให้ดูด้วย
-            if getattr(self, "ovl_on", None) is not None:
-                if not self.ovl_on.get():
-                    self.ovl_on.select()
-                    self._toggle_overlay()
-                else:
-                    self._ovl_mark_here()
+            # (เดิมเปิด overlay จุดมาร์คให้อัตโนมัติตรงนี้ — ถอดออกแล้ว 2026-08-01
+            #  ตามคำสั่งผู้ใช้: จุดมาร์คไหล ใช้งานจริงไม่ได้)
             self.walk_running.set()
             if seq == "chase":
                 threading.Thread(target=self._walk_chase_loop, args=(step,),
@@ -4847,11 +5151,11 @@ class EasyMacroApp(ctk.CTk):
             pass
 
     def _walk_chase_loop(self, step):
-        """เดินเข้าหาจุดแดงบนแผนที่ แล้วกลับมายืนจุดเดิมเสมอเมื่อจุดนั้นหายไป
+        """เดินเข้าหาจุดแดงบนแผนที่ไปเรื่อยๆ — มอนตาย/หายก็ไล่ตัวถัดไปทันที
 
-        ต่างจากแท็บ 🤖 บอท: อันนี้ "เดินอย่างเดียว" ไม่ยุ่งกับการเล็ง/ตี — ใช้คู่กับ
-        ⌨️ กดรัว ที่กดสกิลให้อยู่แล้ว เหมาะกับคนที่อยากคุมการตีเอง
-        จุดยืนเดิม = จุดที่ยืนตอนกดเริ่มเดิน (จำจากแผนที่ย่อ)"""
+        "เดินอย่างเดียว" ไม่ยุ่งกับการเล็ง/ตี — ใช้คู่กับ ⌨️ กดรัว ที่กดสกิลให้อยู่แล้ว
+        (เดิมเดินกลับจุดเริ่มเสมอเมื่อไม่มีมอน — ผู้ใช้ให้เลิก 2026-08-01:
+        ไม่เห็นมอนก็ยืนรอตรงนั้น มอนโผล่ค่อยไล่ต่อ)"""
         region = list(self.aim_region)
         pad_on = self._walk_pad_on()
         ms = map_scale(region[2] - region[0])
@@ -4944,7 +5248,7 @@ class EasyMacroApp(ctk.CTk):
                         if tgt_gone >= 3:   # หายจริง (ไม่ใช่แค่กระพริบ) = ตายแล้ว
                             tgt = None
                             tgt_gone = 0
-                            self._set_walk_status("💀 เป้าหมายหายแล้ว — กลับไปยืนจุดเดิม", GREEN)
+                            self._set_walk_status("💀 เป้าหมายหายแล้ว — หามอนตัวถัดไป", GREEN)
                 if tgt is None and dots:
                     d = min(dots, key=lambda p: (p[0] - pc[0]) ** 2 + (p[1] - pc[1]) ** 2)
                     tgt = (d[0], d[1])
@@ -4960,15 +5264,9 @@ class EasyMacroApp(ctk.CTk):
                         self._set_walk_status(
                             f"🎯 เดินเข้าหามอน (ห่าง {dist:.0f}px)", ORANGE)
                 else:
-                    hdx, hdy = home[0] - pc[0], home[1] - pc[1]
-                    hdist = (hdx * hdx + hdy * hdy) ** 0.5
-                    if hdist <= home_px:
-                        release()
-                        self._set_walk_status("🏠 ยืนรออยู่จุดเดิม — รอมอนเกิดใหม่", GREEN)
-                    else:
-                        go(hdx, hdy)
-                        self._set_walk_status(
-                            f"↩️ ไม่มีมอนแล้ว — เดินกลับจุดเดิม (ห่าง {hdist:.0f}px)", ORANGE)
+                    # หามอนไปเรื่อยๆ — ไม่เดินกลับจุดเดิมแล้ว (ผู้ใช้ขอ 2026-08-01)
+                    release()
+                    self._set_walk_status("🕐 ไม่เห็นมอนบนแผนที่ — ยืนรอมอนโผล่แถวนี้", GREEN)
                 self._walk_at_rest.set()
                 self._sleep_unless_stopped(self.walk_running, max(0.08, min(step, 0.3)))
         except Exception as e:
@@ -5018,7 +5316,9 @@ class EasyMacroApp(ctk.CTk):
             except OSError:
                 pass
             self._follow_tpl = None
-            self.follow_name_label.configure(text="ตามเพื่อนที่อยู่ใกล้เราที่สุด (ไม่เจาะจงคน)",
+            self.follow_name_label.configure(text="ตามเพื่อนที่อยู่ใกล้เราที่สุด (ไม่เจาะจงคน) — "
+                                                  "⚠️ สายอัญเชิญ/มีมิเนียน ควรล็อคชื่อ "
+                                                  "ไม่งั้นบอทอาจตามมิเนียนตัวเอง",
                                              text_color="#888888")
         else:
             import numpy as np
@@ -5045,7 +5345,20 @@ class EasyMacroApp(ctk.CTk):
             from PIL import Image
             import numpy as np
             img = Image.open(FOLLOW_NAME_FILE).convert("RGB")
-            self._follow_tpl = np.array(img)[:, :, ::-1].copy()
+            arr = np.array(img)[:, :, ::-1].copy()
+            # ตัด "ไอคอนกิลด์" ท้ายชื่อทิ้งถ้าครอปติดมา — ชื่อจากการชี้เม้าส์
+            # (tooltip) ไม่มีไอคอน เทียบทั้งไอคอนจะไม่ติด (วัดจริง 2026-08-01:
+            # ติดไอคอน conf ~0.55, ตัดออก ~0.73) ไอคอนโทนเหลืองจัด ต่างจาก
+            # ตัวหนังสือขาว — ไล่หาคอลัมน์เหลืองในส่วนท้าย 25% แล้วตัดตรงนั้น
+            w = arr.shape[1]
+            ys = [x for x in range(int(w * 0.75), w)
+                  if float(((arr[:, x, 2].astype(int) > 160)
+                            & (arr[:, x, 1].astype(int) > 120)
+                            & (arr[:, x, 2].astype(int)
+                               - arr[:, x, 0].astype(int) > 60)).mean()) > 0.2]
+            if ys:
+                arr = arr[:, :min(ys)]
+            self._follow_tpl = np.ascontiguousarray(arr)
         except Exception:
             self._follow_tpl = None
         return self._follow_tpl
@@ -5059,11 +5372,74 @@ class EasyMacroApp(ctk.CTk):
         if tpl is None:
             return None
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        # ค้นเฉพาะ "กลางสนาม" — ตัดแถบปาร์ตี้ซ้ายมือออก ไม่งั้นจะไปเจอชื่อในแถบปาร์ตี้
-        # (ซึ่งขึ้นตลอดเวลาไม่ว่าเพื่อนจะอยู่ใกล้หรือไกล) แล้วนึกว่าอยู่ข้างคนที่ใช่แล้ว
-        x0 = int(sw * 0.13)
-        hit = find_cue(grab_bgr((x0, 0, sw, int(sh * 0.85))), tpl, 0.72)
-        return (hit[0] + x0, hit[1]) if hit else None
+        # ค้นเฉพาะกรอบกลางจอ: ฟังก์ชันนี้ถูกเรียกเฉพาะตอนเพื่อนอยู่ใกล้ (keep*1.6
+        # บนแผนที่ย่อ) ซึ่งกล้อง centered ที่เรา = ตัวเพื่อนอยู่แถวกลางจอเสมอ
+        # เดิมค้นเกือบเต็มจอกิน ~0.85 วิ/ครั้ง ลูปเดินค้างท่าเดิมระหว่างรอ
+        # กรอบนี้ยังตัดแถบปาร์ตี้ซ้ายมือออกเหมือนเดิม (ชื่อในแถบขึ้นตลอดเวลา
+        # ไม่ว่าเพื่อนใกล้หรือไกล เจอเข้าจะนึกว่ายืนข้างคนที่ใช่แล้ว)
+        x0, y0 = int(sw * 0.22), int(sh * 0.12)
+        hit = find_cue(grab_bgr((x0, y0, int(sw * 0.78), int(sh * 0.85))), tpl, 0.72)
+        return (hit[0] + x0, hit[1] + y0) if hit else None
+
+    def _hover_lock_name(self, pc, mates):
+        """ระบุ 'ตัวจริง' บนจอด้วยเม้าส์: หาแถบเลือดผู้เล่น -> ชี้เม้าส์เหนือแถบ
+        ทีละตัว -> เกมโชว์ชื่อ "ใต้ตัวละคร" (โหมดเม้าส์/คีย์บอร์ด ชี้แล้วชื่อขึ้น
+        ทันทีแม้อยู่ไกล — ผู้ใช้บอก + วัดจริง 2026-08-01) -> เทียบกับภาพชื่อ
+        ที่ล็อคไว้ เจอแล้วจับคู่กลับเป็นจุดบนแผนที่ย่อที่ทิศตรงกัน
+
+        เดิมพยายาม "คำนวณ" ตำแหน่งจอจากจุดแผนที่ด้วยสเกลคงที่ — วัดจริงแล้ว
+        สเกลแกน x/y ไม่เท่ากัน (กล้องเอียง) เลยชี้พลาดตลอด แถบเลือดหาง่ายและ
+        อยู่ใต้ตัวเป๊ะ ใช้เป็นจุดชี้แม่นกว่ามาก
+
+        คืนจุด (x, y) บนแผนที่ย่อของตัวที่ใช่ หรือ None (ไม่เจอ/ตัวจริงอยู่นอกจอ)"""
+        tpl = self._follow_name_tpl()
+        if tpl is None or not mates:
+            return None
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        cx, cy = sw / 2.0, sh / 2.0
+        gx0, gy0 = int(sw * 0.06), int(sh * 0.08)
+        scr = grab_bgr((gx0, gy0, int(sw * 0.94), int(sh * 0.92)))
+        cands = []
+        for bx, by in find_hp_bars(scr):
+            ax, ay = bx + gx0, by + gy0
+            if (ax - cx) ** 2 + (ay - cy) ** 2 < scale_len(70) ** 2:
+                continue              # แถบของตัวเราเอง (ลอยใต้กลางจอ)
+            if ax < sw * 0.14:
+                continue              # แถบเลือดในแผงปาร์ตี้ซ้ายมือ ไม่ใช่ตัวละครจริง
+            ar = self.aim_region
+            if ar and ar[0] - 30 <= ax <= ar[2] + 30 and ar[1] - 30 <= ay <= ar[3] + 30:
+                continue              # ทับแผนที่ย่อ
+            cands.append((ax, ay))
+        cands.sort(key=lambda p: (p[0] - cx) ** 2 + (p[1] - cy) ** 2)
+        for ax, ay in cands[:3]:
+            try:
+                # แถบอยู่ใต้เท้า — ชี้เหนือแถบเล็กน้อยให้โดนลำตัว
+                self.mouse_ctl.position = (int(ax), int(ay - scale_len(55)))
+            except Exception:
+                return None
+            time.sleep(0.35)          # รอเกมวาดชื่อ (ชื่อขึ้นใต้ตัว)
+            x0, y0 = max(0, int(ax - 360)), max(0, int(ay - 340))
+            x1, y1 = min(sw, int(ax + 360)), min(sh, int(ay + 160))
+            hit = find_cue(grab_bgr((x0, y0, x1, y1)), tpl, 0.72)
+            if not hit:
+                continue
+            # จับคู่กลับ: จุดแผนที่ที่ "ทิศจากตัวเรา" ตรงกับทิศบนจอมากสุด
+            vx, vy = ax - cx, ay - cy
+            nv = (vx * vx + vy * vy) ** 0.5 or 1.0
+            best, bc = None, 0.3
+            for m in mates:
+                ux, uy = m[0] - pc[0], m[1] - pc[1]
+                nu = (ux * ux + uy * uy) ** 0.5 or 1.0
+                c = (ux * vx + uy * vy) / (nu * nv)
+                if c > bc:
+                    best, bc = m, c
+            if best is not None:
+                return (best[0], best[1])
+            # เจอชื่อแต่ไม่มีจุดไหนทิศตรงเลย = เพื่อนยืนติดตัวเราจนจุดกลืนกับ
+            # ลูกศร (วัดจริง 2026-08-01: จุดที่เหลือเป็นมิเนียนคนละทิศหมด) —
+            # อย่าฝืนล็อคจุดมิเนียน บอกผู้เรียกว่า "อยู่ข้างตัวแล้ว" พอ
+            return "near"
+        return None
 
     def _walk_follow_loop(self, step):
         """เดินตามเพื่อนร่วมปาร์ตี้ (จุดฟ้าบนแผนที่ย่อ) โดยเว้นระยะห่างที่ตั้งไว้
@@ -5073,11 +5449,15 @@ class EasyMacroApp(ctk.CTk):
         ใกล้กว่าครึ่งของระยะ = ถอยออก, อยู่ในช่วงที่พอดี = ยืนนิ่งซัพพอร์ต"""
         region = list(self.aim_region)
         pad_on = self._walk_pad_on()
+        if not pad_on:
+            # เกมจำโหมด input จากอุปกรณ์ล่าสุด — ถ้าค้าง "โหมดจอย" อยู่ WASD
+            # โดนเมินทั้งแผง (เทสต์สด 2026-07-31: เดินไม่ออกจนกว่าจะขยับเมาส์)
+            self._mouse_wiggle()
         ms = map_scale(region[2] - region[0])
         # ระยะที่ผู้ใช้ตั้งคือ "px บนแผนที่ย่อที่เห็นจริง" — ห้ามคูณสเกลซ้ำ
         # (เจอจริง 2026-07-30: ตั้ง 25px แต่ถูกย่อเหลือ 8px บอทเลยหยุดตั้งแต่ยังไม่ทันเดิน
         #  แล้วดูเหมือน "ไม่เดินตาม")
-        keep = max(6.0, self._follow_gap_val())
+        keep = self._follow_gap_val()      # clamp ≥12px อยู่ในตัวแล้ว
         near = keep * 0.55                             # ใกล้กว่านี้ = ถอยออก
         held = []
         lost_since = None
@@ -5086,9 +5466,44 @@ class EasyMacroApp(ctk.CTk):
         name_next = 0.0    # เวลาถัดไปที่จะเทียบชื่อ (การเทียบภาพเต็มจอแพง)
         last_mate = None   # ตำแหน่งเพื่อนล่าสุดที่เห็น (กันจุดกระพริบ)
         flip = [bool(self.walk_flip.get())]   # สลับทิศตามสวิตช์ + ลูปปรับเองได้อีก
-        chk_d, chk_t = None, 0.0
+        # ---- วัดการเดินจริงจากพื้นหลังแผนที่ (เลื่อนสวนทางกับที่เราเดินเสมอ) ----
+        # ใช้ตัดสิน "ทิศกลับด้าน" และ "สั่งเดินแล้วตัวไม่ขยับ" — เดิมเดาจากระยะเพื่อน
+        # ซึ่งโดนการเดินของเพื่อนปน (เทสต์สด 2026-07-31: เพื่อนเดินหนีเร็วกว่า
+        # หลอกให้สลับทิศแกว่งไปมา) พื้นหลังแผนที่ไม่มีทางโกหกแบบนั้น
+        walk_cmd = [None]  # ทิศ (หลัง flip) ที่กำลังกดเดินอยู่
+        move_ref = None    # (ภาพเทากลางแผนที่, เวลา, ทิศตอนนั้น) จุดตั้งต้นการวัด
+        move_dead = 0      # นับรอบที่สั่งเดินแล้วแผนที่ไม่เลื่อนเลย
+        dead_warn_t = 0.0
+        name_miss = 0      # เทียบชื่อไม่ตรง "ติดกัน" กี่ครั้ง — จับภาพชื่อเก่า/ครอปพลาด
+        # ---- 🎯 ล็อคเป้า: เกาะติด "ตัวจริงที่ยืนยันชื่อแล้ว" ข้ามเฟรม ----
+        # จุดฟ้าบนแผนที่แยกไม่ออกว่าใครเป็นใคร (มิเนียนก็หน้าตาเดียวกัน) —
+        # ยืนยันตัวครั้งเดียวแล้วเกาะติดจุดนั้นไปเลย ไม่ต้องเดาใหม่ทุกเฟรม
+        lock = None        # [x, y] เป้าที่ยืนยันแล้ว (โหมดไม่เจาะจง = จุดใกล้สุด)
+        lock_seen = 0.0    # เห็นเป้าบนแผนที่ล่าสุดเมื่อไหร่ (เผื่อจุดกระพริบ)
+        lock_verify = 0.0  # ถึงเวลาชี้เม้าส์ยืนยันชื่อซ้ำ (กันล็อคย้ายตัวตอนเดินตัดกัน)
+        lock_miss = 0
+        probe = None       # [x, y, เริ่มไล่เมื่อ, ชี้พลาดกี่ครั้ง] จุดที่กำลังไล่ตรวจชื่อ
+        #                    — เมืองมีจุดฟ้าคนอื่น/กิลด์เดินผ่านตลอด ห้ามไล่จุดเดียว
+        #                    ไม่เลิก (เจอจริง 2026-08-01: วิ่งตามคนแปลกหน้าข้ามเมือง)
+
+        def gray_mid(f):
+            import cv2
+            h0, w0 = f.shape[:2]
+            return cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype("float32")[
+                int(h0 * 0.2):int(h0 * 0.8), int(w0 * 0.2):int(w0 * 0.8)]
+        # ---- 🌀 ตามข้ามแมพ: เพื่อนหายตรงจุดวาร์ป = เข้าวาร์ปตาม ----
+        portal_trk = PortalTracker()   # ยืนยันวาร์ปจริงข้ามเฟรม (กันสกิลฟ้ากระพริบ)
+        portals = []       # จุดวาร์ปที่ยืนยันแล้วของเฟรมล่าสุด
+        warp_to = None     # [x, y] วาร์ปที่กำลังเดินเข้า (None = ไม่ได้ตามวาร์ปอยู่)
+        warp_t0 = 0.0      # เริ่มเดินเข้าวาร์ปเมื่อไหร่
+        warp_seen = 0.0    # เห็นจุดวาร์ปเป้าครั้งล่าสุดเมื่อไหร่
+        warp_armed = False  # ต้องเห็นเพื่อนก่อนถึงมีสิทธิ์ตามเข้าวาร์ป 1 ครั้ง — กัน
+        #                     ping-pong: ถึงแมพใหม่แล้วไม่เจอเพื่อน ห้ามเดินย้อนเข้า
+        #                     วาร์ปขาเข้าที่อยู่ใต้เท้ากลับไปแมพเดิม
+        warp_cool = 0.0    # ห้ามเริ่มตามวาร์ปครั้งใหม่ก่อนเวลานี้
 
         def release():
+            walk_cmd[0] = None
             if pad_on:
                 self._pad.move(0, 0)
             for k in held:
@@ -5102,6 +5517,7 @@ class EasyMacroApp(ctk.CTk):
             # flip = ทิศกลับด้าน (ยังไม่มีค่าจูนสติ๊กบางเครื่องจะเดินสวนทางเป้า)
             if flip[0]:
                 dx, dy = -dx, -dy
+            walk_cmd[0] = (dx, dy)
             dirs = farm_direction(dx, dy, 3.0)
             if pad_on:
                 cal = self._pad_cal
@@ -5138,6 +5554,14 @@ class EasyMacroApp(ctk.CTk):
                     break
                 frame = grab_bgr(region)
                 if not minimap_visible(frame):
+                    if warp_to is not None:
+                        # แผนที่หายกลางทางที่เดินเข้าวาร์ป = จอโหลดแมพใหม่ = ตามสำเร็จ
+                        # เคลียร์เป้า + เว้นระยะก่อนตามวาร์ปครั้งถัดไป (ที่แมพใหม่
+                        # วาร์ปขาเข้าอยู่ใต้เท้าเราพอดี ห้ามงับเป็นเป้าใหม่ทันที)
+                        warp_to = None
+                        warp_cool = time.time() + 8.0
+                        self._push_mini_log("🌀 จอโหลดแมพ — น่าจะวาร์ปตามเพื่อนสำเร็จ")
+                    lock = None   # ข้ามแมพแล้วพิกัดล็อคเก่าใช้ไม่ได้ — ระบุตัวใหม่
                     release()
                     self._set_walk_status("🗺 มองไม่เห็นแผนที่ย่อ — รอจนกว่าจะเห็น", ORANGE)
                     self._sleep_unless_stopped(self.walk_running, 1.0)
@@ -5146,62 +5570,279 @@ class EasyMacroApp(ctk.CTk):
                 if pc is None:
                     self._sleep_unless_stopped(self.walk_running, 0.2)
                     continue
-                mates = find_party_dots(mask_ui_icons(frame), pc)
-                # จุดเพื่อนกระพริบหายได้ (เพื่อนขยับ/จุดมอนทับ) — ใช้ตำแหน่งล่าสุดต่ออีก 2 วิ
-                # ไม่งั้นบอทจะหยุดๆ เดินๆ ตลอด (วัดจากจอจริง: สลับ "ไม่เห็นเพื่อน" ถี่มาก)
+                # ---- วัดว่า "เดินออกจริงไหม + ถูกทิศไหม" จากพื้นหลังแผนที่ ----
+                if walk_cmd[0] is None:
+                    move_ref, move_dead = None, 0
+                elif move_ref is None:
+                    move_ref = (gray_mid(frame), time.time(), walk_cmd[0])
+                elif time.time() - move_ref[1] >= 1.2:
+                    rx, ry = move_ref[2]
+                    cxn, cyn = walk_cmd[0]
+                    if rx * cxn + ry * cyn > 0:   # ยังสั่งเดินทิศเดิมอยู่ — ประเมินได้
+                        import cv2
+                        (sx, sy), _r = cv2.phaseCorrelate(move_ref[0], gray_mid(frame))
+                        mvx, mvy = -sx, -sy       # เราเดินสวนทางกับที่พื้นหลังเลื่อน
+                        if (mvx * mvx + mvy * mvy) ** 0.5 < scale_len(2.0):
+                            move_dead += 1
+                            if move_dead >= 2:    # สั่งเดิน ~2.4 วิ ตัวไม่ขยับเลย
+                                move_dead = 0
+                                if not pad_on:
+                                    # เกมสลับไปโหมดจอยกลางคัน (เช่น relog/บอทแตะจอย)
+                                    # = เมิน WASD ทั้งแผง — ขยับเมาส์ปลุกอีกรอบ
+                                    release()
+                                    self._mouse_wiggle()
+                                    self._push_mini_log(
+                                        "🖱 สั่งเดินแล้วตัวไม่ขยับ — ขยับเมาส์ปลุกโหมดคีย์บอร์ดแล้ว")
+                                elif time.time() > dead_warn_t:
+                                    dead_warn_t = time.time() + 30
+                                    self._push_mini_log(
+                                        "🎮 สั่งเดินแล้วตัวไม่ขยับ — เกมไม่รับจอยที่เสียบทีหลัง: "
+                                        "เปิดโปรแกรมก่อนเปิดเกม หรือสลับเดินเป็นคีย์บอร์ด")
+                        else:
+                            move_dead = 0
+                            if mvx * rx + mvy * ry < 0:   # เดินสวนทางที่สั่ง = ทิศกลับด้าน
+                                flip[0] = not flip[0]
+                                self.after(0, lambda f=flip[0]: (
+                                    self.walk_flip.select() if f else self.walk_flip.deselect(),
+                                    self._save_config()))
+                                self._push_mini_log(
+                                    "🔄 วัดจากแผนที่: เดินสวนทางที่สั่ง — สลับทิศให้แล้ว")
+                    move_ref = None
+                # ห้ามผ่าน mask_ui_icons: ลูกศรตัวเราไม่ผ่านเกณฑ์วงกลมตันของ
+                # _blob_is_player (วัดจริง 2026-07-31: ตัน 0.61 < 0.65) เลยถูกทาดำ
+                # ทั้งก้อน+ขอบ 10px ซึ่งกลบจุดเพื่อนที่ยืนติดเราไปด้วย — ไอคอนมุมแผนที่
+                # find_party_dots คัดโซนทิ้งอยู่แล้ว ไม่ต้องพึ่ง mask
+                mates = find_party_dots(frame, pc)
+                # เลี้ยงตัวยืนยันจุดวาร์ป: จุดฟ้าที่ "ไม่ใช่เพื่อน" และ "ไม่ใช่ชิ้น
+                # ลูกศรตัวเรา" (ในรัศมี 45px รอบตัว) — วาร์ปจริงอยู่ทุกเฟรมจึงผ่าน
+                # การยืนยัน ส่วนสกิลฟ้า/จุดกระพริบโดนกรองทิ้ง
+                # วาร์ปมี 2 หน้าตา: จุดฟ้าเล็ก (find_blue_dots) กับวงกลมฟ้าตันใหญ่
+                # (find_warp_discs — วัดจริง 2026-07-31 ใหญ่เกินเพดานตัวจับเดิม)
+                blues = find_blue_dots(frame) + find_warp_discs(frame)
+                portals = portal_trk.update(
+                    [d for d in blues
+                     if all((d[0] - m[0]) ** 2 + (d[1] - m[1]) ** 2
+                            > scale_len(8) ** 2 for m in mates)
+                     and (d[0] - pc[0]) ** 2 + (d[1] - pc[1]) ** 2
+                     > scale_len(45) ** 2], time.time())
+                # จุดเพื่อนกระพริบหายชั่วแวบได้ (เพื่อนขยับ/จุดมอนทับ) — ใช้ตำแหน่ง
+                # ล่าสุดคั่นสั้นๆ พอ ห้ามลากยาว: แผนที่ centered ที่ตัวเรา พิกัดเก่า
+                # ไม่ขยับตามเรา ระยะเลยไม่มีวันลด เดินค้างทิศเดิมจะทะลุเลยตัวเพื่อน
+                # (เดิมลาก 2 วิ = overshoot แล้ววนกลับ เห็นเป็นอาการเดินวนรอบเพื่อน)
                 if mates:
                     last_mate = (mates[0][0], mates[0][1], time.time())
-                elif last_mate and time.time() - last_mate[2] <= 2.0:
+                elif last_mate and time.time() - last_mate[2] <= 0.7:
                     mates = [(last_mate[0], last_mate[1], 0)]
                 if not mates:
-                    release()
                     lost_since = lost_since or time.time()
-                    gone = int(time.time() - lost_since)
+                    gone = time.time() - lost_since
+                    if gone > 3.0:
+                        lock = None   # เป้าหายนาน — พิกัดล็อคเก่าเชื่อไม่ได้แล้ว
+                    # ---- 🌀 ตามข้ามแมพ: เพื่อนหาย "ตรงจุดวาร์ปพอดี" = เข้าวาร์ปแล้ว
+                    # เงื่อนไขเข้มก่อนเดินเข้าตาม: เคยเห็นเพื่อนมาก่อน (warp_armed)
+                    # + เพิ่งหายไม่เกิน 5 วิ + มีวาร์ปที่ยืนยันแล้วห่างจุดหาย ≤22px
+                    if (warp_to is None and warp_armed and last_mate
+                            and gone <= 5.0 and time.time() >= warp_cool):
+                        cand = [p for p in portals
+                                if (p[0] - last_mate[0]) ** 2
+                                + (p[1] - last_mate[1]) ** 2 <= scale_len(22) ** 2]
+                        if cand:
+                            cand.sort(key=lambda p: (p[0] - last_mate[0]) ** 2
+                                      + (p[1] - last_mate[1]) ** 2)
+                            warp_to = [cand[0][0], cand[0][1]]
+                            warp_t0 = warp_seen = time.time()
+                            warp_armed = False   # สิทธิ์เดียวจนกว่าจะเห็นเพื่อนอีกครั้ง
+                            self._push_mini_log("🌀 เพื่อนหายตรงจุดวาร์ป — เดินตามเข้าไป")
+                    if warp_to is not None:
+                        # จุดวาร์ปเลื่อนบนแผนที่ตอนเราเดิน (แผนที่ centered ตัวเรา)
+                        # ต้องจับคู่ตำแหน่งใหม่จากจุดฟ้าใกล้เป้าเดิมทุกเฟรม ห้ามใช้
+                        # พิกัดเก่าเดินดุ่มๆ (ระยะจะไม่มีวันลด) — เว้นจุดติดตัวเรา
+                        # (ชิ้นลูกศรตัวเอง) ไม่ให้งับเป็นเป้า
+                        near_t = [d for d in blues
+                                  if (d[0] - warp_to[0]) ** 2 + (d[1] - warp_to[1]) ** 2
+                                  <= scale_len(30) ** 2
+                                  and (d[0] - pc[0]) ** 2 + (d[1] - pc[1]) ** 2
+                                  > scale_len(12) ** 2]
+                        if near_t:
+                            near_t.sort(key=lambda d: (d[0] - warp_to[0]) ** 2
+                                        + (d[1] - warp_to[1]) ** 2)
+                            warp_to = [near_t[0][0], near_t[0][1]]
+                            warp_seen = time.time()
+                        if (time.time() - warp_t0 > 15.0
+                                or time.time() - warp_seen > 1.5):
+                            # เดินนานผิดปกติ (ติดกำแพง?) หรือจุดวาร์ปหายไปเฉยๆ
+                            # — เลิกตาม ยืนรอตรงนี้ ปลอดภัยกว่าเดินมั่ว
+                            warp_to = None
+                            warp_cool = time.time() + 10.0
+                            release()
+                            self._set_walk_status(
+                                "⚠️ ตามเข้าวาร์ปไม่สำเร็จ — ยืนรอเพื่อนตรงนี้", ORANGE)
+                            self._sleep_unless_stopped(self.walk_running, 0.6)
+                            continue
+                        go(warp_to[0] - pc[0], warp_to[1] - pc[1])
+                        wd = ((warp_to[0] - pc[0]) ** 2
+                              + (warp_to[1] - pc[1]) ** 2) ** 0.5
+                        self._set_walk_status(
+                            f"🌀 ตามเพื่อนเข้าวาร์ป (อีก {wd:.0f}px)", ORANGE)
+                        self._sleep_unless_stopped(self.walk_running, 0.2)
+                        continue
+                    half = min(region[2] - region[0], region[3] - region[1]) / 2.0
+                    # เพื่อนหายตอนอยู่ "ริมขอบแผนที่" = เดินเร็วจนหลุดระยะเรดาร์
+                    # (หรือมุ่งไปวาร์ป) — ไล่ตามทิศที่เห็นล่าสุดต่ออีกพักใหญ่
+                    # แล้วค่อยยอมแพ้ ถ้าหายตอนอยู่ใกล้ตัว = วาร์ป/ออกปาร์ตี้ ไล่มั่วไม่ได้
+                    if (last_mate and gone <= 6.0
+                            and ((last_mate[0] - pc[0]) ** 2
+                                 + (last_mate[1] - pc[1]) ** 2) ** 0.5 >= half * 0.5):
+                        go(last_mate[0] - pc[0], last_mate[1] - pc[1])
+                        self._set_walk_status(
+                            "🏃 เพื่อนหลุดขอบแผนที่ — ไล่ตามทิศที่เห็นล่าสุด", ORANGE)
+                        self._sleep_unless_stopped(self.walk_running, 0.25)
+                        continue
+                    release()
                     self._set_walk_status(
-                        f"👀 ไม่เห็นเพื่อนบนแผนที่ ({gone} วิ) — เข้าปาร์ตี้อยู่ไหม? "
-                        f"หรือเพื่อนออกนอกระยะแผนที่", ORANGE)
+                        f"👀 ไม่เห็นเพื่อนบนแผนที่ ({int(gone)} วิ) — เข้าปาร์ตี้อยู่ไหม? "
+                        f"หรือเพื่อนวาร์ปไปแมพอื่น", ORANGE)
                     self._sleep_unless_stopped(self.walk_running, 0.6)
                     continue
                 lost_since = None
-                # ปาร์ตี้หลายคน = จุดฟ้าหลายจุด — ถ้าล็อคชื่อไว้ ให้เข้าไปดูใกล้ๆ ทีละจุด
-                # พอถึงระยะที่ชื่อลอยขึ้นเหนือหัว ก็เทียบว่าใช่คนที่เลือกไหม ไม่ใช่ก็ข้ามไป
-                # จุดถัดไปชั่วคราว (ชื่อในจอเห็นได้เฉพาะตอนอยู่ใกล้ ตามที่ผู้ใช้บอก)
-                mates = [m for m in mates
-                         if all((m[0] - bx) ** 2 + (m[1] - by) ** 2 > (10 * ms) ** 2
-                                for bx, by, until in skip if until > time.time())]
-                if not mates:
-                    skip.clear()
-                    self._sleep_unless_stopped(self.walk_running, 0.3)
-                    continue
-                fx, fy, _a = mates[0]          # เพื่อนที่ใกล้เราที่สุด (ที่ยังไม่ถูกข้าม)
-                if self._follow_name_tpl() is not None:
-                    d0 = ((fx - pc[0]) ** 2 + (fy - pc[1]) ** 2) ** 0.5
-                    # เทียบชื่อกินเวลา ~0.85 วิ/ครั้ง — ทำทุก 2.5 วิพอ ไม่งั้นลูปอืด
-                    if d0 <= keep * 1.6 and time.time() >= name_next:
-                        name_next = time.time() + 2.5
-                        if self._mate_name_on_screen() is None:
-                            if len(mates) > 1:
-                                skip.append((fx, fy, time.time() + 12))
+                warp_armed = True    # เห็นเพื่อนอยู่ = มีสิทธิ์ตามเข้าวาร์ปรอบใหม่
+                warp_to = None       # เพื่อนโผล่กลับมา — เลิกเดินเข้าวาร์ปทันที
+                # ปาร์ตี้หลายจุดฟ้า + มิเนียนหน้าตาเหมือนกันอีก — ระบุ "ตัวจริง"
+                # ด้วยชื่อ แล้วล็อคเกาะติดข้ามเฟรม:
+                #   โหมดเม้าส์/คีย์บอร์ด: ชี้เม้าส์ที่ตัว ชื่อโผล่ทันทีแม้อยู่ไกล
+                #   (ผู้ใช้บอก 2026-08-01) = รู้ตัวจริงก่อนออกเดิน ตามได้ไม่เพี้ยน
+                #   โหมดจอย: ชื่อโผล่เฉพาะตอนใกล้ — เดินเข้าไปเช็คทีละจุดแบบเดิม
+                mates_ok = [m for m in mates
+                            if all((m[0] - bx) ** 2 + (m[1] - by) ** 2 > (10 * ms) ** 2
+                                   for bx, by, until in skip if until > time.time())]
+                tpl_on = self._follow_name_tpl() is not None
+                if lock is not None:
+                    # เกาะติดเป้าเดิม: จุดที่ขยับจากตำแหน่งล่าสุดไม่เกินก้าวเดียว
+                    cands = [m for m in mates
+                             if (m[0] - lock[0]) ** 2 + (m[1] - lock[1]) ** 2
+                             <= scale_len(20) ** 2]
+                    if cands:
+                        cands.sort(key=lambda m: (m[0] - lock[0]) ** 2
+                                   + (m[1] - lock[1]) ** 2)
+                        lock[0], lock[1] = cands[0][0], cands[0][1]
+                        lock_seen = time.time()
+                    elif time.time() - lock_seen > 1.5:
+                        lock = None      # เป้าหายจากแผนที่ (บังกัน/ข้ามแมพ) — หาใหม่
+                if (lock is not None and tpl_on and not pad_on
+                        and time.time() >= lock_verify):
+                    # ยืนยันชื่อซ้ำเป็นระยะ — กันล็อคเผลอย้ายไปเกาะจุดอื่นตอนเดินตัดกัน
+                    lock_verify = time.time() + 10.0
+                    got = self._hover_lock_name(pc, mates)
+                    if got == "near" or (got is not None
+                            and (got[0] - lock[0]) ** 2
+                            + (got[1] - lock[1]) ** 2 <= scale_len(25) ** 2):
+                        lock_miss = 0    # "near" = ชื่อยังอยู่ข้างตัวเรา ก็ถือว่าผ่าน
+                        name_ok = time.time() + 12.0
+                    else:
+                        lock_miss += 1
+                        if lock_miss >= 2:
+                            lock, lock_miss = None, 0
+                            self._push_mini_log(
+                                "🔎 เป้าที่เกาะอยู่ยืนยันชื่อไม่ผ่าน — หาตัวจริงใหม่")
+                if lock is None:
+                    if not mates_ok:
+                        # ทุกจุดที่เห็นถูกพิสูจน์แล้วว่าไม่ใช่คนที่เลือก — ยืนรอให้จุด
+                        # หมดอายุข้าม (12 วิ) หรือคนที่ใช่โผล่มา ห้ามล้างรายการทันที
+                        # ไม่งั้นวนกลับไปเดินหาจุดปลอม (มิเนียน) ตัวเดิมไม่รู้จบ
+                        release()
+                        self._set_walk_status(
+                            "🔎 แถวนี้ยังไม่เจอคนที่เลือกไว้ — ยืนรอ", ORANGE)
+                        self._sleep_unless_stopped(self.walk_running, 0.5)
+                        continue
+                    fx, fy, _a = mates_ok[0]   # จุดใกล้สุดที่ยังไม่ถูกข้าม
+                    if not tpl_on:
+                        lock = [fx, fy]        # ไม่เจาะจงคน = เอาจุดใกล้สุด
+                        lock_seen = time.time()
+                    elif not pad_on:
+                        # ชี้เม้าส์ระบุตัวจริงจากแถบเลือดบนจอ — ไม่ต้องเดินไปดูใกล้ๆ
+                        # จำจุดที่กำลังไล่ตรวจ (probe) ไว้ตัดสินใจเลิกไล่
+                        if (probe and (fx - probe[0]) ** 2 + (fy - probe[1]) ** 2
+                                <= scale_len(15) ** 2):
+                            probe[0], probe[1] = fx, fy
+                        else:
+                            probe = [fx, fy, time.time(), 0]
+                        if time.time() >= name_next:
+                            name_next = time.time() + 1.5
+                            got = self._hover_lock_name(pc, mates_ok)
+                            if got == "near":
+                                # เจอชื่อแล้วแต่เพื่อนยืนติดตัวจนจุดกลืนกับลูกศร —
+                                # ไม่ต้องเดินไปไหน ยืนเฉยๆ รอจุดแยกออกมาค่อยล็อค
+                                name_ok = time.time() + 12.0
+                                name_miss = 0
+                                name_next = time.time() + 4.0   # ลดถี่ ไม่แย่งเม้าส์รัว
+                                probe = None
+                                release()
                                 self._set_walk_status(
-                                    "🔎 ไม่ใช่คนที่เลือก — ไปดูอีกคน", ORANGE)
+                                    "✅ เพื่อนอยู่ข้างตัว (ยืนยันชื่อแล้ว) — ซัพพอร์ตได้เลย",
+                                    GREEN)
+                                self._sleep_unless_stopped(self.walk_running, 0.4)
+                                continue
+                            elif got is not None:
+                                lock = [got[0], got[1]]
+                                lock_seen = time.time()
+                                lock_verify = time.time() + 10.0
+                                name_ok = time.time() + 12.0
+                                name_miss = 0
+                                probe = None
+                                self._push_mini_log("🎯 เจอชื่อที่ล็อคไว้ — เกาะติดตัวนี้")
+                            else:
+                                # ไม่เจอชื่อเลย — จุดที่ไล่อยู่ใกล้พอที่ตัวจริงต้อง
+                                # อยู่ในจอแล้ว (≤45px) แต่ชี้ไม่เจอ 2 รอบ หรือไล่มา
+                                # เกิน 8 วิ = ไม่ใช่คนของเรา (ผู้เล่นอื่น/กิลด์เดิน
+                                # ผ่าน) — ข้ามจุดนี้ ไปดูจุดอื่น/ยืนรอ ห้ามไล่ข้ามเมือง
+                                probe[3] += 1
+                                d0 = ((fx - pc[0]) ** 2 + (fy - pc[1]) ** 2) ** 0.5
+                                if ((probe[3] >= 2 and d0 <= scale_len(45))
+                                        or time.time() - probe[2] > 8.0):
+                                    skip.append((fx, fy, time.time() + 20))
+                                    probe = None
+                                    name_miss += 1
+                                    if name_miss >= 6:
+                                        name_miss = 0
+                                        self._push_mini_log(
+                                            "⚠️ ชี้หาชื่อไม่เจอติดกันหลายจุด — ถ้าเพื่อน"
+                                            "อยู่ข้างๆ แปลว่าภาพชื่อเก่า/ครอปพลาด "
+                                            "ไปครอปใหม่ที่ปุ่ม 👥")
+                                    self._set_walk_status(
+                                        "🔎 จุดนี้ไม่ใช่คนที่เลือก — ไปดูจุดอื่น", ORANGE)
+                                    self._sleep_unless_stopped(self.walk_running, 0.3)
+                                    continue
+                    else:
+                        # โหมดจอย: ชื่อเห็นเฉพาะตอนใกล้ — เดินเข้าไปเช็คแบบเดิม
+                        d0 = ((fx - pc[0]) ** 2 + (fy - pc[1]) ** 2) ** 0.5
+                        if d0 <= keep * 1.6 and time.time() >= name_next:
+                            name_next = time.time() + 1.2
+                            if self._mate_name_on_screen() is None:
+                                skip.append((fx, fy, time.time() + 12))
+                                name_miss += 1
+                                if name_miss >= 6:
+                                    name_miss = 0
+                                    self._push_mini_log(
+                                        "⚠️ เทียบชื่อไม่ตรงติดกันหลายจุด — ภาพชื่อ"
+                                        "อาจเก่า/ครอปพลาด ไปครอปใหม่ที่ปุ่ม 👥")
+                                self._set_walk_status(
+                                    "🔎 ไม่ใช่คนที่เลือก — ไปดูจุดอื่น", ORANGE)
                                 self._sleep_unless_stopped(self.walk_running, 0.3)
                                 continue
-                        else:
-                            name_ok = time.time() + 8.0
+                            lock = [fx, fy]
+                            lock_seen = time.time()
+                            name_ok = time.time() + 12.0
+                            name_miss = 0
+                if lock is not None:
+                    fx, fy = lock[0], lock[1]
+                else:
+                    fx, fy, _a = mates_ok[0]   # ยังไม่ยืนยันตัว — เดินเข้าหาไปก่อน
+                last_mate = (fx, fy, time.time())   # จุดอ้างอิงของ flow เพื่อนหาย/วาร์ป
                 dx, dy = fx - pc[0], fy - pc[1]
                 dist = (dx * dx + dy * dy) ** 0.5
                 if dist > keep:
                     go(dx, dy)
-                    # เดินไป 2 วิแล้วยิ่งห่าง = ทิศกลับด้าน (ยังไม่มีค่าจูนสติ๊ก) -> สลับให้
-                    if chk_d is None or time.time() - chk_t > 1.2:
-                        if chk_d is not None and dist > chk_d + 3:
-                            flip[0] = not flip[0]
-                            # จำไว้ในสวิตช์ด้วย รอบหน้าจะได้เดินถูกทิศตั้งแต่แรก
-                            self.after(0, lambda f=flip[0]: (
-                                self.walk_flip.select() if f else self.walk_flip.deselect(),
-                                self._save_config()))
-                            self._push_mini_log("🔄 เดินแล้วยิ่งห่างจากเพื่อน — สลับทิศให้แล้ว")
-                        chk_d, chk_t = dist, time.time()
+                    # ทิศกลับด้าน/เดินไม่ออก มีตัววัดจากพื้นหลังแผนที่ดูแลอยู่ข้างบนแล้ว
                     self._set_walk_status(
                         f"🤝 ตามเพื่อน (ห่าง {dist:.0f}px / อยากอยู่ {keep:.0f}px)"
                         + (" [สลับทิศ]" if flip[0] else ""), ORANGE)
@@ -5225,12 +5866,21 @@ class EasyMacroApp(ctk.CTk):
         self.after(0, self._update_walk_ui)
 
     def _follow_gap_val(self):
+        # พื้นต่ำสุด 12px: วัดจริง 2026-08-01 ตั้ง 5px แล้วบอทพยายามไปยืนทับตัวเพื่อน
+        # จุดเพื่อนบนแผนที่เลยกลืนกับลูกศรตัวเรา หายๆ โผล่ๆ เดินเต้นไปมาน่างง
+        # (จุดเริ่มกลืนกันที่ระยะ ~13px)
         try:
-            return max(8.0, float(self.follow_gap.get()))
+            return max(12.0, float(self.follow_gap.get()))
         except (ValueError, AttributeError):
             return 25.0
 
     def _set_walk_status(self, text, color=None):
+        # ลูปเดินยิงสถานะทุก ~0.2 วิ ส่วนใหญ่ข้อความเดิมเป๊ะ — ข้ามซะ ไม่งั้น
+        # คิว UI โดนถมจน คลิก/สลับแท็บ/สกอล อืดทั้งแอป (เจอจริง 2026-08-01)
+        key = (text, color)
+        if getattr(self, "_walk_status_last", None) == key:
+            return
+        self._walk_status_last = key
         self.after(0, lambda: self.walk_status.configure(
             text=text, text_color=color or "#888888"))
 
@@ -5326,6 +5976,16 @@ class EasyMacroApp(ctk.CTk):
                 self.after(self.OVL_TICK, self._ovl_draw)
                 return
             dx, dy, found = st
+            # ภาพนิ่ง (ยืนอยู่กับที่ กรอบเดิม) = ไม่ต้องวาดซ้ำทุก 0.25 วิ — ลดภาระ
+            # เธรด UI ที่ทำให้สลับแท็บ/สกอลอืด (เจอจริง 2026-08-01)  ยังบังคับวาด
+            # อย่างน้อยทุก 2 วิ เผื่อผู้ใช้แก้ค่ากรอบ/รัศมีระหว่างยืนนิ่ง
+            sig = (round(dx), round(dy), bool(found), x1, y1, w, h)
+            if (getattr(self, "_ovl_sig", None) == sig
+                    and time.time() < getattr(self, "_ovl_sig_t", 0.0) + 2.0):
+                self.after(self.OVL_TICK, self._ovl_draw)
+                return
+            self._ovl_sig = sig
+            self._ovl_sig_t = time.time()
             cv = self._ovl_cv
             cv.delete("all")
             me = getattr(self, "_ovl_me", None) or (w / 2, h / 2)
@@ -5794,6 +6454,10 @@ class EasyMacroApp(ctk.CTk):
         threading.Thread(target=work, daemon=True).start()
 
     def _set_anchor_status(self, text, color):
+        key = (text, color)
+        if getattr(self, "_anchor_status_last", None) == key:
+            return   # สถานะซ้ำ — ไม่ยิงเข้าคิว UI
+        self._anchor_status_last = key
         self.after(0, lambda: self.anchor_status.configure(text=text, text_color=color))
 
     def _correct_position(self, tol, swap_lr=False, swap_ud=False):
@@ -6072,15 +6736,16 @@ class EasyMacroApp(ctk.CTk):
                               "Channel ID / User ID: เปิด Developer Mode ใน Discord แล้วคลิกขวาห้อง/ชื่อตัวเอง → Copy ID",
                      text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 6))
 
+        # แถวตั้งค่าฟาร์มบอทชุดนี้ (บอส/หมุนกล้อง/เรียนมอน/สลับแกน/ความไวจุดแดง)
+        # ถูกถอดออกจากหน้าตั้งค่าตามคำสั่งผู้ใช้ 2026-08-01 — สร้าง widget ไว้
+        # แต่ไม่ pack เพราะ config/โค้ดส่วนอื่นยังอ้างถึงช่องพวกนี้อยู่
         r_boss = ctk.CTkFrame(box)
-        r_boss.pack(fill="x", pady=4)
         self.avoid_boss = ctk.CTkSwitch(
             r_boss, text="💀 เจอบอสแมพ (กะโหลกขาว) ให้เดินหนีออกห่างอัตโนมัติ",
             font=ctk.CTkFont(size=14), command=self._save_config)
         self.avoid_boss.pack(side="left", padx=(12, 4), pady=6)
 
         r_cam = ctk.CTkFrame(box)
-        r_cam.pack(fill="x", pady=4)
         self.cam_search = ctk.CTkSwitch(
             r_cam, text="🔄 หมุนกล้องมองหามอน (ตอนหาไม่เจอ หมุนกล้องสำรวจมุมใหม่)",
             font=ctk.CTkFont(size=14), command=self._save_config)
@@ -6115,7 +6780,6 @@ class EasyMacroApp(ctk.CTk):
 
         # เรียนรูปมอนของแมพนี้เอง แล้วใช้เทียบภาพช่วยเล็ง (แนวเป้าหมายของ fARMER แต่อัตโนมัติ)
         r_learn = ctk.CTkFrame(box)
-        r_learn.pack(fill="x", pady=4)
         self.learn_mon = ctk.CTkSwitch(
             r_learn, text="🧠 เรียนรูปมอนเองระหว่างฟาร์ม (ทดลอง — ช่วยตอนมอนยืนนิ่ง)",
             font=ctk.CTkFont(size=14, weight="bold"), command=self._save_config)
@@ -6128,13 +6792,7 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkButton(r_learn, text="🖼 ดูรูปมอน", width=100, fg_color="#444444",
                       hover_color="#555555",
                       command=self._show_monster_gallery).pack(side="right", padx=4)
-        ctk.CTkLabel(box, text="ระหว่างตีมอน (หลอดเลือดมอนขึ้น = โดนตัวจริง) บอทจะเก็บภาพมอนที่เจอไว้เป็นต้นแบบ\n"
-                              "แล้วใช้เทียบภาพช่วยเล็ง 'ตอนมอนยืนนิ่ง' ที่วิธีจับการเคลื่อนไหวมองไม่เห็น\n"
-                              "เปลี่ยนแมพก็เรียนใหม่เอง — ยังเป็นรุ่นทดลอง ปิดไว้ = เล็งแบบเดิมทุกอย่าง",
-                     text_color="#888888", justify="left").pack(anchor="w", padx=12, pady=(0, 4))
-
         r4 = ctk.CTkFrame(box)
-        r4.pack(fill="x", pady=4)
         ctk.CTkLabel(r4, text="ถ้าเดินผิดทาง สลับแกน:", font=ctk.CTkFont(size=13)).pack(side="left", padx=(12, 8), pady=6)
         self.walk_swap_lr = ctk.CTkSwitch(r4, text="สลับซ้าย-ขวา", command=self._save_config)
         self.walk_swap_lr.pack(side="left", padx=6)
@@ -6147,7 +6805,6 @@ class EasyMacroApp(ctk.CTk):
         ctk.CTkLabel(r4, text="px").pack(side="left", padx=4)
 
         r5 = ctk.CTkFrame(box)
-        r5.pack(fill="x", pady=4)
         ctk.CTkLabel(r5, text="🎨 ความไวจับจุดแดง", font=ctk.CTkFont(size=14)).pack(side="left", padx=(12, 8), pady=8)
         self.aim_sens = ctk.CTkSlider(r5, from_=1, to=5, number_of_steps=4, width=140,
                                       command=self._on_aim_sens)
@@ -6159,10 +6816,6 @@ class EasyMacroApp(ctk.CTk):
                                              fg_color="#444444", hover_color="#555555",
                                              command=self._toggle_aim_preview)
         self.aim_preview_btn.pack(side="right", padx=(6, 10))
-
-        ctk.CTkLabel(box, text="💚 เลือดต่ำแล้วให้หยุดฟาร์มไปกดฮีลก่อน — ตั้งค่าที่แท็บ \"💚 ฮีลเลือด\" "
-                              "(ติ๊กเปิดไว้ ระบบฟาร์มใช้ค่าชุดเดียวกันอัตโนมัติ)",
-                     text_color="#888888", justify="left").pack(anchor="w", padx=4, pady=(6, 0))
 
         ctk.CTkLabel(box, text="กด 👁 ทดสอบการมองเห็น ดูภาพสดว่าบอทจับจุดมอน/จุดวาร์ปติดไหม (ยังไม่กดปุ่มลงเกม)\n"
                               "เล็งตัว = เดินหามอน+เม้าส์ชี้ตาม แล้วกดสกิล (ไม่คลิก) | AOE = ถึงระยะแล้วกดสกิลเลย\n"
@@ -11029,8 +11682,7 @@ class EasyMacroApp(ctk.CTk):
                                       command=self.toggle_heal)
         self.heal_btn.pack(fill="x", pady=6)
 
-        ctk.CTkLabel(box, text="💡 โหมด 🎯 ส่งปุ่มเข้าเกมโดยตรง (แท็บปุ่มลัด) ใช้กับฮีลได้ — เฝ้าเลือดไป ใช้เครื่องทำอย่างอื่นไป\n"
-                              "ตอนเปิดฟาร์มมอน ระบบฟาร์มจะใช้ค่าชุดเดียวกันนี้: เลือดต่ำ = หยุดเดิน/ตี ไปกดฮีลก่อนเสมอ",
+        ctk.CTkLabel(box, text="💡 โหมด 🎯 ส่งปุ่มเข้าเกมโดยตรง (แท็บปุ่มลัด) ใช้กับฮีลได้ — เฝ้าเลือดไป ใช้เครื่องทำอย่างอื่นไป",
                      text_color="#888888", justify="left").pack(anchor="w", padx=4)
 
     def _heal_row_values(self):
@@ -11085,6 +11737,12 @@ class EasyMacroApp(ctk.CTk):
         self._update_heal_ui()
 
     def _set_heal_status(self, text, color):
+        # ลูปฮีลอ่านเลือดทุก ~0.15 วิ — สถานะซ้ำห้ามยิงเข้าคิว UI (เหตุผลเดียวกับ
+        # _set_walk_status: คิวถมแล้วทั้งแอปอืด)
+        key = (text, color)
+        if getattr(self, "_heal_status_last", None) == key:
+            return
+        self._heal_status_last = key
         self.after(0, lambda: self.heal_status.configure(text=text, text_color=color))
 
     def _heal_loop(self, rows, bg_hwnd):
@@ -11514,19 +12172,11 @@ class EasyMacroApp(ctk.CTk):
             self.combo_checks[action] = cb
         ctk.CTkLabel(box, text="ติ๊กเลือกแล้วตั้งปุ่มที่แถว 🎛 ปุ่มรวม — กดครั้งแรกเริ่มทุกฟังก์ชันที่เลือกพร้อมกัน กดซ้ำหยุดทั้งชุด",
                      text_color="#888888").pack(anchor="w", padx=14)
+        # ปุ่ม "⚡ ตั้งคอมโบที่ดีที่สุด" ถูกถอดตามคำสั่งผู้ใช้ 2026-08-01 —
+        # label ยังสร้างไว้ (ไม่ pack) เพราะ _apply_best_combo อ้างถึง
         best_row = ctk.CTkFrame(box)
-        best_row.pack(fill="x", pady=(6, 2))
-        ctk.CTkButton(best_row, text="⚡ ตั้งคอมโบที่ดีที่สุดให้เลย", height=36,
-                      font=ctk.CTkFont(size=14, weight="bold"),
-                      fg_color="#2f6fb5", hover_color="#295f9c",
-                      command=self._apply_best_combo).pack(side="left", padx=(14, 8), pady=6)
         self.best_combo_label = ctk.CTkLabel(best_row, text="", text_color="#888888",
                                              justify="left")
-        self.best_combo_label.pack(side="left", padx=4)
-        ctk.CTkLabel(box, text="ชุดที่ดีที่สุดตอนนี้: 🤖 บอท (โหมดจอย เกมเล็งให้ + หลบหิน/หน้าผา) + ⏰ บัพ (เช็คไอคอน\n"
-                              "ไม่ให้ขาด) + ⌨️ กดรัว (ยิงสกิลถี่ขึ้น) + ☠️ เกิดใหม่ (ตายแล้วกลับมาเล่นต่อเอง)\n"
-                              "กดปุ่มนี้ = ติ๊กครบให้ + เปิดสวิตช์ที่จำเป็นให้หมด เหลือแค่กดปุ่มรวมทีเดียวก็รันยาว",
-                     text_color="#888888", justify="left").pack(anchor="w", padx=14, pady=(0, 4))
 
         self.hotkey_hint = ctk.CTkLabel(box, text="", text_color="#888888", justify="left")
         self.hotkey_hint.pack(anchor="w", padx=4, pady=(8, 0))
@@ -11578,6 +12228,105 @@ class EasyMacroApp(ctk.CTk):
                       command=self._bg_find_clicked).pack(side="left", padx=6)
         self.bg_result = ctk.CTkLabel(row_b, text="", text_color="#888888", anchor="w")
         self.bg_result.pack(side="left", fill="x", expand=True, padx=4)
+
+        # ---- กันเม้าส์เบิ้ล (อยู่เหนือแถวส่งปุ่มเข้าเกม) ----
+        debf = ctk.CTkFrame(box)
+        debf.pack(side="bottom", fill="x", pady=(8, 2))
+        row_d = ctk.CTkFrame(debf, fg_color="transparent")
+        row_d.pack(fill="x", padx=8, pady=(6, 0))
+        self.debounce_switch = ctk.CTkSwitch(
+            row_d, text="🛡️ กันเม้าส์เบิ้ล — เม้าส์เสียชอบคลิกซ้ำเอง กลืนคลิกที่มาถี่เกินทิ้ง",
+            font=ctk.CTkFont(size=13), command=self._toggle_debounce)
+        self.debounce_switch.pack(side="left", padx=4)
+        ctk.CTkLabel(row_d, text="เกณฑ์").pack(side="left", padx=(12, 4))
+        self.debounce_ms = ctk.CTkEntry(row_d, width=60, justify="center")
+        self.debounce_ms.insert(0, "80")
+        self.debounce_ms.pack(side="left")
+        self.debounce_ms.bind("<FocusOut>", lambda _e: self._save_config())
+        ctk.CTkLabel(row_d, text="ms").pack(side="left", padx=(4, 0))
+        self.debounce_label = ctk.CTkLabel(debf, text="กันทั้งเครื่อง — ดับเบิลคลิกตั้งใจ (ช้ากว่าเกณฑ์) "
+                                           "กับคลิกจากมาโครเราไม่โดนบล็อก",
+                                           text_color="#888888", anchor="w")
+        self.debounce_label.pack(fill="x", padx=12, pady=(2, 6))
+
+    # ------------------------------------------------------ กันเม้าส์เบิ้ล ----
+    def _deb_read_thr(self):
+        """อ่านเกณฑ์ ms จากช่องกรอก (เรียกจาก main thread เท่านั้น) -> แคชไว้"""
+        try:
+            self._deb_thr = max(20, min(500, int(float(self.debounce_ms.get()))))
+        except (ValueError, tk.TclError):
+            self._deb_thr = 80
+        return self._deb_thr
+
+    def _toggle_debounce(self):
+        if self.debounce_switch.get():
+            if not self._deb_ev.is_set():
+                self._deb_read_thr()
+                self._deb_ev.set()
+                threading.Thread(target=self._debounce_loop, daemon=True).start()
+        else:
+            self._deb_ev.clear()
+        self._save_config()
+
+    def _debounce_loop(self):
+        """ฮุคเม้าส์ระดับล่างทั้งเครื่อง กลืนคลิกจริงที่มาถี่กว่าเกณฑ์ (เม้าส์เสีย)
+
+        เธรดที่ตั้งฮุคต้องปั๊มข้อความตลอด ไม่งั้น Windows รอไม่ไหวแล้วถอดฮุคทิ้ง
+        เลยใช้ GetMessage บล็อกจริง + timer 200ms ปลุกมาเช็คธงหยุด/อัพเดตตัวเลข"""
+        ev = self._deb_ev
+        blocked = {"n": 0}
+        last = {"left": 0, "right": 0}
+        skip_up = {"left": False, "right": False}
+
+        def proc(n_code, w_param, l_param):
+            if n_code >= 0:
+                info = ctypes.cast(l_param, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
+                if not (info.flags & LLMHF_INJECTED):   # คลิกจากมาโครปล่อยผ่านเสมอ
+                    btn = _DEB_DOWN.get(w_param)
+                    if btn:
+                        # info.time เป็น DWORD (วนทุก ~49 วัน) — ลบแบบ mod 32 บิต
+                        if (info.time - last[btn]) & 0xFFFFFFFF < self._deb_thr:
+                            blocked["n"] += 1
+                            skip_up[btn] = True   # กลืนคู่ down+up กันปุ่มค้าง/up ลอย
+                            return 1
+                        last[btn] = info.time
+                    else:
+                        btn = _DEB_UP.get(w_param)
+                        if btn and skip_up[btn]:
+                            skip_up[btn] = False
+                            return 1
+            return _user32.CallNextHookEx(None, n_code, w_param, l_param)
+
+        proc_ref = _HOOKPROC(proc)    # เก็บอ้างอิงไว้ กัน callback โดน GC ระหว่างใช้
+        hook = _user32.SetWindowsHookExW(WH_MOUSE_LL, proc_ref, None, 0)
+        if not hook:
+            ev.clear()
+            self.after(0, lambda: (self.debounce_switch.deselect(),
+                                   self.debounce_label.configure(
+                                       text="⚠️ ตั้งฮุคเม้าส์ไม่สำเร็จ", text_color=ORANGE)))
+            return
+        timer = _user32.SetTimer(None, 0, 200, None)
+        msg = ctypes.wintypes.MSG()
+        shown = -1
+        try:
+            while ev.is_set():
+                r = _user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if r == 0 or r == -1:
+                    break
+                _user32.DispatchMessageW(ctypes.byref(msg))
+                if blocked["n"] != shown:
+                    shown = blocked["n"]
+                    txt = (f"🛡️ กำลังกัน: คลิกซ้ำเร็วกว่า {self._deb_thr}ms โดนกลืน — "
+                           f"บล็อกไปแล้ว {shown} ครั้ง")
+                    self.after(0, lambda t=txt: self.debounce_label.configure(
+                        text=t, text_color=GREEN))
+        finally:
+            if timer:
+                _user32.KillTimer(None, timer)
+            _user32.UnhookWindowsHookEx(hook)
+            del proc_ref
+            self.after(0, lambda: self.debounce_label.configure(
+                text="ปิดอยู่ — เปิดสวิตช์เพื่อกันคลิกเบิ้ลทั้งเครื่อง", text_color="#888888"))
 
     def _hk(self, action):
         """ชื่อปุ่มลัดของ action สำหรับแสดงใน UI"""
@@ -11753,6 +12502,10 @@ class EasyMacroApp(ctk.CTk):
 
     # ----------------------------------------------------------- สถานะ ----
     def _set_status(self, text, color):
+        key = (text, color)
+        if getattr(self, "_status_last", None) == key:
+            return   # สถานะหัวแอปเดิม — ไม่วาดซ้ำ
+        self._status_last = key
         self.status_label.configure(text=f"●  {text}", text_color=color)
 
     def _active_functions(self):
@@ -12152,20 +12905,18 @@ class EasyMacroApp(ctk.CTk):
         return wins[0][0]
 
     # ------------------------------------------------------ ปุ่มรวม ----
-    # ชุดคอมโบที่ทดสอบแล้วว่าดีที่สุด — บอท(จอย)+บัพ+กดรัว+เกิดใหม่
-    BEST_COMBO = ("aim", "buff", "spammer", "revive")
+    # ชุดคอมโบแนะนำ — บัพ+กดรัว+เกิดใหม่ (ฟีเจอร์บอทถูกถอดออกแล้ว 2026-08-01)
+    BEST_COMBO = ("buff", "spammer", "revive")
 
     def _apply_best_combo(self):
-        """ตั้งคอมโบที่ดีที่สุดให้ครบในคลิกเดียว (ติ๊กปุ่มรวม + เปิดสวิตช์ที่จำเป็น)
+        """ตั้งคอมโบแนะนำให้ครบในคลิกเดียว (ติ๊กปุ่มรวม + เปิดสวิตช์ที่จำเป็น)
 
-        ชุดนี้มาจากการทดสอบจริง: บอทโหมดจอยให้เกมเล็งเอง (แม่น 96%) + หลบหิน/หน้าผา
-        จากแผนที่ + บัพเช็คไอคอนไม่ให้ขาด + ตายแล้วล็อกอินกลับมาเล่นต่อเอง"""
+        บัพเช็คไอคอนไม่ให้ขาด + กดรัวยิงสกิล + ตายแล้วล็อกอินกลับมาเล่นต่อเอง"""
         for a in self.BEST_COMBO:            # ติ๊กฟังก์ชันในปุ่มรวม
             self.combo_checks[a].select()
         for a, cb in self.combo_checks.items():
             if a not in self.BEST_COMBO:
                 cb.deselect()
-        self.pad_mode.select()               # บอท: โหมดจอย (เกมเล็งให้เอง)
         self.buff_smart.select()             # บัพ: กดเฉพาะตอนไอคอนหาย
         self.relog_on.select()               # ตาย: ออกจากระบบแล้วล็อกอินกลับ
         self.relog_mode.set("logout")
@@ -12181,8 +12932,6 @@ class EasyMacroApp(ctk.CTk):
             todo.append("ติ๊กปุ่มบัพในแท็บ ⏰ บัพ")
         if not self._buff_full_n():
             todo.append("ร่ายบัพให้ครบแล้วกด 📌 จำค่าตอนนี้ (แท็บบัพ)")
-        if not self.attack_keys.get().strip():
-            todo.append("ใส่ปุ่มสกิลในแท็บ 🤖 บอท")
         if not self._hk("combo") or self._hk("combo") == "ยังไม่ตั้ง":
             todo.append("ตั้งปุ่มลัดของ 🎛 ปุ่มรวม (แถวบนสุด)")
         if self._revive_home is None:
@@ -12236,6 +12985,9 @@ class EasyMacroApp(ctk.CTk):
                     "combo": self.toggle_combo, "wasdpad": self._mini_toggle_wasd}
         for action, bound in self.hotkeys.items():
             if bound == hid:
+                if action in ("aim", "grabmon", "anchor", "record", "play", "heal"):
+                    return   # ฟีเจอร์ที่ถอดแล้ว (บอท/เก็บรูปมอน/เฝ้าจุดยืน/มาโคร/ฮีล)
+                    #          — ปุ่มเก่าที่ค้างใน config ห้ามทำงาน
                 self.after(0, handlers[action])
                 return
 
@@ -12429,8 +13181,7 @@ class EasyMacroApp(ctk.CTk):
 
     # ปุ่มในแถบย่อ: action -> ไอคอน (เรียงตามที่ใช้บ่อย)
     MINI_ACTIONS = [("clicker", "🖱️"), ("spammer", "⌨️"), ("buff", "⏰"),
-                    ("play", "▶"), ("walk", "🚶"), ("wasdpad", "🕹"),
-                    ("aim", "🌾"), ("revive", "☠️"), ("heal", "💚")]
+                    ("walk", "🚶"), ("wasdpad", "🕹"), ("revive", "☠️")]
     # ชื่อสั้นไว้โชว์สถานะในแถบย่อ ว่าตอนนี้ฟังก์ชันไหนทำงานอยู่
     MINI_NAMES = {"clicker": "คลิก", "spammer": "กดรัว", "buff": "บัพ",
                   "play": "มาโคร", "walk": "เดิน", "wasdpad": "คุมเอง",
@@ -12605,7 +13356,7 @@ class EasyMacroApp(ctk.CTk):
             "กดสกิลรัวจนคีย์บอร์ดขอลาออก ⌨️",
             "ตายแล้วเกิดใหม่ ชีวิตจริงทำไม่ได้แบบนี้ ☠️",
             "บอสมา — เดินหนีอย่างมีเกียรติ 🏃",
-            "เล่นเกมเก่งไม่เท่าปล่อยบอทเก่ง 🤖",
+            "กดปุ่มเดียว ที่เหลือให้มาโครจัดการ 🎛",
         ]
         try:
             from tkinter import messagebox
@@ -12946,6 +13697,8 @@ start "" /d "{exe_dir}" "{exe_path}"
                     entry.insert(0, str(cfg[key]))
             self.click_button.set(cfg.get("click_button", "ซ้าย"))
             self.click_mode.set(cfg.get("click_mode", "ตามเม้าส์"))
+            if cfg.get("walk_pattern") == "🎯 หามอน+กลับจุดเดิม":
+                cfg["walk_pattern"] = "🎯 หามอนไปเรื่อยๆ"   # ชื่อเดิมก่อน 1.66.0
             if cfg.get("walk_pattern") in WALK_PATTERNS:
                 self.walk_pattern.set(cfg["walk_pattern"])
             if cfg.get("walk_input") in WALK_INPUTS:
@@ -13012,14 +13765,11 @@ start "" /d "{exe_dir}" "{exe_path}"
                 self.relog_server.set(SERVERS[int(cfg.get("relog_server_idx", 0))])
             if cfg.get("ovl_shape") in ("⭕ วงกลม", "⬛ สี่เหลี่ยม"):
                 self.ovl_shape.set(cfg["ovl_shape"])
-            if cfg.get("ovl_on"):
-                self.ovl_on.select()
-                self.after(2500, self._toggle_overlay)
+            # ovl_on / walk_leash: ไม่โหลดจาก config แล้ว — สองระบบนี้ถูกถอดออก
+            # 2026-08-01 (จุดมาร์คไหล/ยึดจุดดึงตัวมั่ว) ห้ามกลับมาเปิดเองเงียบๆ
             if cfg.get("wasd_pad"):
                 self.wasd_pad.select()
                 self.after(3000, self._toggle_wasd_pad)
-            if cfg.get("walk_leash"):
-                self.walk_leash.select()
             if cfg.get("walk_flip"):
                 self.walk_flip.select()
             if cfg.get("dc_team"):
@@ -13086,6 +13836,13 @@ start "" /d "{exe_dir}" "{exe_path}"
                     self.combo_checks[a].select()
             if cfg.get("bg_mode"):
                 self.bg_switch.select()
+            if cfg.get("mouse_debounce_ms") is not None:
+                self.debounce_ms.delete(0, tk.END)
+                self.debounce_ms.insert(0, str(cfg["mouse_debounce_ms"]))
+            if cfg.get("mouse_debounce"):
+                # เม้าส์เสียอยากได้เกราะทันทีที่เปิดโปรแกรม — เปิดต่อจากรอบก่อนให้เอง
+                self.debounce_switch.select()
+                self._toggle_debounce()
             self._on_click_mode(self.click_mode.get())
             if cfg.get("click_pos"):
                 self.click_pos = tuple(cfg["click_pos"])
@@ -13209,6 +13966,8 @@ start "" /d "{exe_dir}" "{exe_path}"
             "mini_pos": self._mini_pos,
             "combo_funcs": [a for a, cb in self.combo_checks.items() if cb.get()],
             "bg_mode": bool(self.bg_switch.get()),
+            "mouse_debounce": bool(self.debounce_switch.get()),
+            "mouse_debounce_ms": self._deb_read_thr(),   # อ่าน+แคชให้เธรดฮุคด้วย
             "hotkeys": self.hotkeys,
             "buffs": [{"enabled": bool(r["enabled"].get()),
                        "key": r["key"].get(),
