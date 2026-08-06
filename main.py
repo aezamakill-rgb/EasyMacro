@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.67.0"
+APP_VERSION = "1.67.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -12558,17 +12558,30 @@ class EasyMacroApp(ctk.CTk):
             button = Button.left if self.click_button.get() == "ซ้าย" else Button.right
             fixed = self.click_pos if self.click_mode.get() == "จุดที่กำหนด" else None
             if self.click_mode.get() == "จุดที่กำหนด" and fixed is None:
+                # เตือนให้เห็นทุกทาง — คนกดจากปุ่มลัด (F6) มองไม่เห็นการ์ดคลิก (บทเรียน
+                # จริงจาก notebook ผู้ใช้: "กดแล้วไม่ทำงาน" ทั้งที่โปรแกรมแค่รอเลือกจุด)
                 self.pos_label.configure(text="⚠️ ยังไม่ได้เลือกจุด — กดปุ่ม 'เลือกจุด' ก่อน")
+                self._set_status("⚠️ คลิกรัวยังไม่เริ่ม: ยังไม่ได้เลือกจุด — ไปที่หมวดคลิก กด '🎯 เลือกจุด'", ORANGE)
+                self._push_mini_log("⚠️ คลิกรัวไม่เริ่ม — ยังไม่ได้เลือกจุด")
                 return
             bg_hwnd = None
             if self.bg_switch.get():
                 if fixed is None:
                     self.pos_label.configure(
                         text="⚠️ โหมดส่งเข้าเกมโดยตรงต้องใช้ 'จุดที่กำหนด' — เลือกจุดในเกมก่อน")
+                    self._set_status("⚠️ คลิกรัวยังไม่เริ่ม: เปิด 🎯 ส่งเข้าเกมอยู่ ต้องเปลี่ยนเป็น 'จุดที่กำหนด' "
+                                     "แล้วกด '🎯 เลือกจุด' ในเกมก่อน (หรือปิดสวิตช์ 🎯)", ORANGE)
+                    self._push_mini_log("⚠️ คลิกรัวไม่เริ่ม — โหมด 🎯 ต้องเลือกจุดก่อน")
                     return
                 bg_hwnd = self._bg_target()
                 if not bg_hwnd:
                     return
+            elif self._game_is_elevated():
+                # โหมดคลิกปกติ: Windows ก็บล็อกคลิกเข้าโปรแกรมแอดมินเหมือนกัน —
+                # เตือนไว้แต่ไม่ห้ามเริ่ม (ผู้ใช้อาจตั้งใจคลิกโปรแกรมอื่นที่ไม่ใช่เกม)
+                self._set_status("⚠️ เกมเปิดแบบ Run as administrator — คลิกอาจไม่เข้าเกม "
+                                 "ให้เปิด EasyMacro แบบแอดมินด้วย", ORANGE)
+                self._push_mini_log("⚠️ เกมเป็นแอดมิน — คลิกอาจไม่เข้าเกม")
             self._unstick_if_idle("เริ่มคลิกรัว")
             self.clicker_running.set()
             threading.Thread(target=self._clicker_loop,
@@ -12892,6 +12905,16 @@ class EasyMacroApp(ctk.CTk):
             self.bg_result.configure(text="⚠️ ไม่เจอหน้าต่างชื่อนี้ — เปิดเกมก่อน แล้วเช็คชื่อบนหัวหน้าต่าง",
                                      text_color=ORANGE)
 
+    def _game_is_elevated(self):
+        """เกมเปิดแบบ Run as administrator (แล้วเราไม่ใช่) หรือเปล่า — ยิง WM_NULL เช็ค"""
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        if not wins:
+            return False
+        _k32 = ctypes.windll.kernel32
+        _k32.SetLastError(0)
+        return (not _user32.PostMessageW(wins[0][0], 0, 0, 0)
+                and _k32.GetLastError() == 5)
+
     def _bg_target(self):
         """คืน hwnd ของหน้าต่างเกม ถ้าเปิดโหมดส่งตรงอยู่ (None = โหมดปกติ/หาไม่เจอ)"""
         if not self.bg_switch.get():
@@ -12900,9 +12923,23 @@ class EasyMacroApp(ctk.CTk):
         if not wins:
             self.bg_result.configure(text="⚠️ ไม่เจอหน้าต่างเกม — จะไม่เริ่มทำงาน (กันปุ่มหลุดไปโดนโปรแกรมอื่น)",
                                      text_color=ORANGE)
+            self._push_mini_log("⚠️ ไม่เจอหน้าต่างเกม — ยังไม่เริ่ม")
+            return None
+        hwnd = wins[0][0]
+        # เกมที่เปิดแบบ Run as administrator: Windows (UIPI) จะบล็อกทุกข้อความจาก
+        # โปรแกรมสิทธิ์ธรรมดาแบบเงียบๆ — ผู้ใช้จะเห็นเป็น "กดแล้วไม่ทำงาน" หาสาเหตุไม่เจอ
+        # ตรวจด้วยการยิง WM_NULL (ไม่มีผลอะไรกับเกม): โดนปฏิเสธ = ต้องเปิดเราเป็นแอดมินด้วย
+        _k32 = ctypes.windll.kernel32
+        _k32.SetLastError(0)
+        if not _user32.PostMessageW(hwnd, 0, 0, 0) and _k32.GetLastError() == 5:
+            msg = ("⛔ เกมเปิดแบบ Run as administrator — คลิก/ปุ่มส่งเข้าเกมไม่ได้\n"
+                   "ปิดโปรแกรมนี้แล้วคลิกขวาเปิดใหม่แบบ 'Run as administrator' หรือเปิดเกมแบบปกติ")
+            self.bg_result.configure(text=msg, text_color=RED)
+            self._set_status("⛔ เกมเป็นแอดมิน — เปิด EasyMacro เป็นแอดมินด้วยถึงจะส่งปุ่ม/คลิกเข้าเกมได้", RED)
+            self._push_mini_log("⛔ เกมเป็นแอดมิน — เปิด EasyMacro เป็นแอดมินด้วย")
             return None
         self.bg_result.configure(text=f"🎯 กำลังส่งปุ่มเข้า: {wins[0][1][:40]}", text_color=GREEN)
-        return wins[0][0]
+        return hwnd
 
     # ------------------------------------------------------ ปุ่มรวม ----
     # ชุดคอมโบแนะนำ — บัพ+กดรัว+เกิดใหม่ (ฟีเจอร์บอทถูกถอดออกแล้ว 2026-08-01)
