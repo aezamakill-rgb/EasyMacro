@@ -107,12 +107,13 @@ MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโครวาร์ปกลับจุดฟาร์ม
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 RELOG_MACRO_FILE = os.path.join(APP_DIR, "relog_macro.json")   # มาโครล็อกอิน (เลือกเซิฟ+ตัวละคร)
+MONEY_DIGITS_DIR = os.path.join(APP_DIR, "money_digits")   # ต้นแบบเลขเงิน (สอนครั้งเดียวต่อเครื่อง)
 STEAM_APPID = "3767850"        # SpiritVale บน Steam — เปิดเกมใหม่ผ่าน steam:// ตอนเกมปิด/หลุดเซิฟ
 LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่อตัวละครที่ล็อคไว้ใช้ล็อกอินกลับ
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.71.1"
+APP_VERSION = "1.72.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -6749,6 +6750,26 @@ class EasyMacroApp(ctk.CTk):
         self.team_label = ctk.CTkLabel(box_dc, text="", text_color="#888888",
                                        justify="left", wraplength=740)
         self.team_label.pack(anchor="w", padx=14)
+        # ---- 💰 เช็คเงิน: ปุ่มเปิดกระเป๋า + กรอบที่เลขเงินโชว์ ----
+        r_money = ctk.CTkFrame(box_dc)
+        r_money.pack(fill="x", pady=2)
+        ctk.CTkLabel(r_money, text="💰 ปุ่มเปิดกระเป๋า:", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(12, 4), pady=6)
+        self.money_key = ctk.CTkEntry(r_money, width=60, justify="center")
+        self.money_key.insert(0, "f1")
+        self.money_key.pack(side="left", padx=2)
+        self.money_key.bind("<FocusOut>", lambda _e: self._save_config())
+        ctk.CTkButton(r_money, text="🖱 ตั้งกรอบเลขเงิน", width=150, fg_color="#444444",
+                      hover_color="#555555", command=self._pick_money_region
+                      ).pack(side="left", padx=(10, 4))
+        ctk.CTkButton(r_money, text="ลองเช็คเลย", width=110, fg_color="#444444",
+                      hover_color="#555555",
+                      command=lambda: threading.Thread(target=self._money_check,
+                                                       daemon=True).start()
+                      ).pack(side="left", padx=4)
+        self.money_label = ctk.CTkLabel(box_dc, text="", text_color="#888888", justify="left")
+        self.money_label.pack(anchor="w", padx=14)
+        self._refresh_money_label()
         self.dc_label = ctk.CTkLabel(box_dc, text="ปิดอยู่", text_color="#888888", justify="left",
                                      wraplength=760)
         self.dc_label.pack(anchor="w", padx=12, pady=(0, 2))
@@ -9786,7 +9807,10 @@ class EasyMacroApp(ctk.CTk):
         def send():
             try:
                 import cv2
-                small = cv2.resize(frame_bgr, (1280, 720))
+                # ภาพเล็ก (เช่นครอปเลขเงิน) ห้ามยืดเป็น 1280x720 — เลขจะเบลอจนอ่านไม่ออก
+                h, w = frame_bgr.shape[:2]
+                small = (cv2.resize(frame_bgr, (1280, 720)) if w > 1280 or h > 720
+                         else frame_bgr)
                 ok, buf = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
                 if not ok:
                     self._notify(msg)
@@ -9827,12 +9851,14 @@ class EasyMacroApp(ctk.CTk):
         "`!<ชื่อเครื่อง> <คำสั่ง>` — สั่งเฉพาะเครื่องนั้น เช่น `!โน้ต1 หยุด`\n"
         "`!แผง` / `!panel` — โชว์แผงปุ่มกด (แตะอิโมจิสั่งงาน ไม่ต้องพิมพ์)\n"
         "`!รายงานทุก 15` — ตั้งให้รายงานสถานะทุก 15 นาที (`0` = ปิดรายงานอัตโนมัติ)\n"
+        "`!เช็คเงิน` / `!money` — เปิดกระเป๋าดูเงิน แล้วรวมยอดทุกเครื่องให้\n"
+        "`!สอนเงิน 123456` — สอนให้อ่านเลขเงินเป็น (ทำครั้งเดียวต่อเครื่อง)\n"
         "`!ช่วย` / `!help` — รายการคำสั่งนี้")
 
     # ---- แผงปุ่มกด: แตะอิโมจิใต้ข้อความแทนการพิมพ์คำสั่ง (ใช้ได้ดีบนมือถือ) ----
     # ใช้ระบบรีแอคชั่นล้วน ไม่ต้องต่อ Gateway/เปิดพอร์ต — เข้ากับลูป polling เดิม
     DC_PANEL = (("▶️", "เริ่ม"), ("⏹️", "หยุด"), ("📊", "สถานะ"), ("📸", "จอ"),
-                ("🔄", "กลับ"), ("🔀", "แชนแนล"), ("⬆️", "อัพเดท"))
+                ("💰", "เช็คเงิน"), ("🔄", "กลับ"), ("🔀", "แชนแนล"), ("⬆️", "อัพเดท"))
 
     def _dc_headers(self):
         return {"Authorization": "Bot " + self.dc_token.get().strip(),
@@ -9850,7 +9876,10 @@ class EasyMacroApp(ctk.CTk):
                 req = urllib.request.Request(url, data=data, headers=self._dc_headers())
             else:
                 import cv2
-                small = cv2.resize(frame_bgr, (1280, 720))
+                # ภาพเล็ก (เช่นครอปเลขเงิน) ห้ามยืดเป็น 1280x720 — เลขจะเบลอจนอ่านไม่ออก
+                h, w = frame_bgr.shape[:2]
+                small = (cv2.resize(frame_bgr, (1280, 720)) if w > 1280 or h > 720
+                         else frame_bgr)
                 ok, buf = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
                 if not ok:
                     return self._dc_send(text)
@@ -9939,6 +9968,12 @@ class EasyMacroApp(ctk.CTk):
         if t in ("แผง", "panel", "ปุ่ม"):
             threading.Thread(target=self._dc_panel_post, daemon=True).start()
             return "🎛️ กำลังวางแผงปุ่มให้...", False
+        if t in ("เช็คเงิน", "เงิน", "money", "zeny"):
+            self._money_round_start()
+            threading.Thread(target=self._money_check, daemon=True).start()
+            return "💰 กำลังเปิดกระเป๋าเช็คเงิน (พักฟาร์มแป๊บนึง)...", False
+        if t in ("สอนเงิน", "learnmoney"):
+            return self._money_learn(arg)
         if t in ("รายงานทุก", "every", "ถี่"):
             a = arg.strip()
             if not a.replace(".", "", 1).isdigit():
@@ -9952,6 +9987,186 @@ class EasyMacroApp(ctk.CTk):
             return (f"⏱️ ตั้งรายงานทุก {a} นาทีแล้ว" if float(a) > 0
                     else "🔕 ปิดรายงานอัตโนมัติแล้ว — เรียกดูเมื่อต้องการด้วย `!ทีม`"), False
         return None, False
+
+    # ==================== 💰 เช็คเงินในเกม (สั่งจาก Discord) ====================
+    # เปิดกระเป๋า -> แคปมุมขวาบน -> อ่านเลข -> ปิดกระเป๋า -> รายงาน แล้วรวมยอดทุกเครื่อง
+    MONEY_TAG = "[EM$]"          # บรรทัดยอดของแต่ละเครื่อง (เครื่องอื่นอ่านไปรวม)
+    MONEY_SUM_TAG = "[EM$รวม]"   # บรรทัดสรุปยอดรวม — มีได้ครั้งเดียวต่อรอบ
+    MONEY_WAIT = 25.0            # รอเก็บยอดจากเครื่องอื่นกี่วินาทีก่อนสรุป
+
+    def _pick_money_region(self):
+        """ลากคลุมเฉพาะ 'ตัวเลขเงิน' ตอนเปิดกระเป๋าอยู่ — คลุมแคบๆ อ่านแม่นกว่า"""
+        def done(reg):
+            if not reg:
+                return
+            self._money_reg = reg
+            self._money_screen = [self.winfo_screenwidth(), self.winfo_screenheight()]
+            self._save_config()
+            self._refresh_money_label()
+        self._select_region_overlay(done)
+
+    def _refresh_money_label(self):
+        have = os.path.isdir(MONEY_DIGITS_DIR) and len(
+            [d for d in "0123456789"
+             if os.path.exists(os.path.join(MONEY_DIGITS_DIR, f"{d}.png"))])
+        reg = getattr(self, "_money_reg", None)
+        self.money_label.configure(
+            text=("กรอบเลขเงิน: " + (f"ตั้งไว้แล้ว {reg}" if reg else "ยังไม่ได้ตั้ง (ใช้มุมขวาบนอัตโนมัติ)")
+                  + " | อ่านเลขเป็นแล้ว " + (f"{have}/10 ตัว" if have else "ยังไม่ได้สอน")
+                  + "\nสั่ง !เช็คเงิน ในห้อง Discord: บอทพักฟาร์ม 2 วิ → เปิดกระเป๋า → "
+                    "แคปเลข → ปิดกระเป๋า → รายงาน แล้วรวมยอดทุกเครื่องให้เอง"),
+            text_color=GREEN if (reg and have == 10) else "#888888")
+
+    def _money_key_val(self):
+        k = self.money_key.get().strip().lower() if hasattr(self, "money_key") else ""
+        return k or "f1"
+
+    def _money_region(self):
+        """กรอบที่เงินโชว์ตอนเปิดกระเป๋า — ไม่ได้ตั้งเองก็ใช้มุมขวาบนตามสัดส่วนจอ"""
+        r = getattr(self, "_money_reg", None)
+        if r and len(r) == 4:
+            return tuple(int(v) for v in r)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        return (int(sw * 0.55), int(sh * 0.02), int(sw * 0.99), int(sh * 0.12))
+
+    def _money_send_key(self, key):
+        """ส่งปุ่มเข้าเกม — โหมด 🎯 ส่งตรงไม่ต้องแย่งโฟกัส ไม่งั้นค่อยดึงเกมขึ้นก่อน"""
+        hwnd = self._bg_target() if self.bg_switch.get() else None
+        if hwnd:
+            bg_key_press(hwnd, key)
+            return True
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        if not wins:
+            return False
+        focus_window(wins[0][0])
+        time.sleep(0.5)
+        if key == "esc":
+            # โหมดจอยของเกมเมิน Esc จนกว่าเมาส์จะขยับ (บทเรียนตัวละครนอนตายทั้งคืน)
+            self._mouse_wiggle()
+        pydirectinput.press(key)
+        return True
+
+    def _money_read(self, crop_bgr):
+        """อ่านตัวเลขเงินจากภาพครอป -> (จำนวน|None, ความมั่นใจ)"""
+        try:
+            import level_ocr
+            tpl = level_ocr.load_digit_templates(MONEY_DIGITS_DIR)
+            if not tpl:
+                return None, 0.0
+            return level_ocr.read_level(crop_bgr, tpl)
+        except Exception:
+            return None, 0.0
+
+    def _money_learn(self, text):
+        """สอนต้นแบบเลขจากภาพครอปล่าสุด: `!สอนเงิน 123456` (ทำครั้งเดียวต่อเครื่อง)"""
+        digits = "".join(c for c in text if c.isdigit())
+        crop = getattr(self, "_money_last_crop", None)
+        if crop is None:
+            return "⚠️ ยังไม่มีภาพให้สอน — สั่ง `!เช็คเงิน` ก่อน 1 ครั้ง แล้วค่อยสอน", False
+        if not digits:
+            return "รูปแบบ: `!สอนเงิน 123456` (พิมพ์เลขเงินที่เห็นในภาพล่าสุดให้ตรงเป๊ะ)", False
+        try:
+            import cv2
+            import level_ocr
+            bw = level_ocr.binarize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))
+            blobs = level_ocr.segment_digits(bw)
+            if len(blobs) != len(digits):
+                return (f"⚠️ ในภาพแยกได้ {len(blobs)} หลัก แต่พิมพ์มา {len(digits)} หลัก — "
+                        "ตั้งกรอบให้คลุมเฉพาะตัวเลขเงิน (ไม่เอาไอคอน/คำว่า Zeny) "
+                        "แล้วลองใหม่"), False
+            os.makedirs(MONEY_DIGITS_DIR, exist_ok=True)
+            saved = set()
+            for blob, ch in zip(blobs, digits):
+                p = os.path.join(MONEY_DIGITS_DIR, f"{ch}.png")
+                cv2.imwrite(p, cv2.resize(blob, level_ocr.TEMPLATE_SIZE,
+                                          interpolation=cv2.INTER_AREA))
+                saved.add(ch)
+            have = sorted(d for d in "0123456789"
+                          if os.path.exists(os.path.join(MONEY_DIGITS_DIR, f"{d}.png")))
+            miss = [d for d in "0123456789" if d not in have]
+            ok, _c = self._money_read(crop)
+            return (f"✅ สอนแล้ว {len(saved)} หลัก · ตอนนี้รู้จักเลข {''.join(have)}"
+                    + (f" · ยังขาด {''.join(miss)} (สอนเพิ่มตอนยอดมีเลขพวกนี้)" if miss
+                       else " · ครบทุกตัวแล้ว")
+                    + (f"\nลองอ่านภาพเดิมได้: {ok:,}" if ok is not None else "")), False
+        except Exception as e:
+            return f"⚠️ สอนไม่สำเร็จ: {str(e) or type(e).__name__}", False
+
+    def _money_check(self):
+        """เปิดกระเป๋า -> แคป -> อ่านเลข -> ปิด -> รายงานเข้าห้อง (แนบภาพเสมอ)"""
+        me = f"🖥️ **{self._team_name()}** — "
+        was_paused = self.relog_active.is_set()
+        self.relog_active.set()          # ทุกลูป (คลิก/กดรัว/บัพ/เดิน/บอท) หยุดรอเอง
+        crop = None
+        try:
+            time.sleep(2.0)              # ให้ลูปที่กำลังกดค้างปล่อยปุ่มจนนิ่งก่อน
+            if not self._money_send_key(self._money_key_val()):
+                self._dc_send(me + "⚠️ ไม่เจอหน้าต่างเกม — เช็คเงินไม่ได้")
+                return
+            time.sleep(1.2)              # รอกระเป๋าเปิดจนสุด
+            crop = grab_bgr(self._money_region())
+            self._money_send_key("esc")  # ปิดกระเป๋ากลับไปฟาร์มต่อ
+        except Exception as e:
+            self._dc_send(me + f"⚠️ เช็คเงินไม่สำเร็จ: {str(e) or type(e).__name__}")
+            return
+        finally:
+            if not was_paused:
+                self.relog_active.clear()
+        if crop is None:
+            return
+        self._money_last_crop = crop
+        amount, conf = self._money_read(crop)
+        if amount is None:
+            self._dc_send(me + "💰 นี่คือภาพเงินตอนนี้ (ยังอ่านเลขเองไม่ได้ — "
+                               "พิมพ์ `!สอนเงิน <เลขที่เห็น>` ครั้งเดียว แล้วรอบหน้าจะอ่านให้เอง)",
+                          crop)
+        else:
+            self._dc_send(me + f"💰 มีเงิน **{amount:,}**", crop)
+            self._dc_send(f"{self.MONEY_TAG} {self._team_name()} | {amount}")
+            self._money_round_start()
+
+    # ---- รวมยอดจากทุกเครื่อง ----
+    def _money_round_start(self):
+        """เริ่มจับเวลารอบรวมยอด (ทุกเครื่องเริ่มพร้อมกันเพราะเห็นคำสั่งเดียวกัน)"""
+        r = getattr(self, "_money_round", None)
+        if r is None or time.time() - r["t0"] > self.MONEY_WAIT * 2:
+            self._money_round = {"t0": time.time(), "vals": {}, "done": False}
+
+    def _money_parse(self, text):
+        """แกะบรรทัดยอดของเครื่องอื่น -> (ชื่อ, จำนวน) หรือ None"""
+        if not text.startswith(self.MONEY_TAG):
+            return None
+        try:
+            name, amt = text[len(self.MONEY_TAG):].split("|", 1)
+            return name.strip(), int(amt.strip().replace(",", ""))
+        except Exception:
+            return None
+
+    def _money_tick(self, msgs):
+        """เก็บยอดจากข้อความในห้อง แล้วพอครบเวลาก็ให้เครื่องเดียวสรุปยอดรวม"""
+        r = getattr(self, "_money_round", None)
+        for _mid, _uid, _un, text in msgs:
+            got = self._money_parse(text)
+            if got:
+                self._money_round_start()
+                r = self._money_round
+                r["vals"][got[0]] = got[1]
+            elif text.startswith(self.MONEY_SUM_TAG) and r:
+                r["done"] = True          # เครื่องอื่นสรุปไปแล้ว — เราไม่ต้องสรุปซ้ำ
+        r = getattr(self, "_money_round", None)
+        if not r or r["done"] or not r["vals"]:
+            return
+        if time.time() - r["t0"] < self.MONEY_WAIT:
+            return
+        # ตกลงกันเองว่าใครสรุป: เครื่องที่ชื่อมาก่อนตามตัวอักษร (ทุกเครื่องเห็นชุดเดียวกัน
+        # จึงได้คำตอบเดียวกัน) — ไม่ต้องคุยกันเพิ่ม ไม่มีสรุปซ้ำซ้อน
+        r["done"] = True
+        if sorted(r["vals"])[0] != self._team_name():
+            return
+        rows = "\n".join(f"• {n}: {v:,}" for n, v in sorted(r["vals"].items()))
+        total = sum(r["vals"].values())
+        self._dc_send(f"{self.MONEY_SUM_TAG}\n💰 **ยอดเงินรวมทุกเครื่อง: {total:,}**\n"
+                      f"{rows}\n_(รวมจาก {len(r['vals'])} เครื่อง)_")
 
     # ------------------------------------------------ แผงปุ่มกด (รีแอคชั่น) ----
     def _dc_req(self, method, path, body=None):
@@ -10133,6 +10348,7 @@ class EasyMacroApp(ctk.CTk):
                 msgs = self._dc_fetch()
                 fails = 0
                 self._dc_panel_tick()      # มีใครแตะปุ่มบนแผงไหม
+                self._money_tick(msgs)     # เก็บยอดเงินจากเครื่องอื่น + สรุปยอดรวม
                 if bool(self.dc_team.get()):
                     self._team_tick(msgs)
             except Exception as e:
@@ -13979,6 +14195,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.dc_owner, "dc_owner"),
                                (self.dc_node, "dc_node"),
                                (self.team_mins, "team_mins"),
+                               (self.money_key, "money_key"),
                                (self.channel_secs, "channel_secs")):
                 if key in cfg:
                     entry.delete(0, tk.END)
@@ -14001,6 +14218,12 @@ start "" /d "{exe_dir}" "{exe_path}"
             areg = self._fit_region(cfg.get("aim_region"), saved_screen, 60)
             if areg:
                 self.aim_region = areg
+            # กรอบเลขเงินมีขนาดจอของตัวเอง (ตั้งคนละเวลากับกรอบอื่น) — ย่อตามจอนี้ให้ด้วย
+            mreg = self._fit_region(cfg.get("money_region"),
+                                    cfg.get("money_screen") or saved_screen, 20)
+            if mreg:
+                self._money_reg = mreg
+                self._money_screen = [self.winfo_screenwidth(), self.winfo_screenheight()]
             saved_heal = cfg.get("heal_rows")
             if not saved_heal and cfg.get("heal_key"):
                 # ย้ายค่าจากเวอร์ชันเก่า (ฮีลเคยอยู่แท็บฟาร์ม แถวเดียว) มาเป็นชุดแรก
@@ -14161,6 +14384,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             pass
         self._refresh_login_char_label()
         self._refresh_login_server_label()
+        self._refresh_money_label()
 
     def _save_config(self):
         cfg = {
@@ -14239,6 +14463,9 @@ start "" /d "{exe_dir}" "{exe_path}"
             "notify_url": self.notify_url.get(),
             "health_mins": self.health_mins.get(),
             "team_mins": self.team_mins.get(),
+            "money_key": self.money_key.get(),
+            "money_region": getattr(self, "_money_reg", None),
+            "money_screen": getattr(self, "_money_screen", None),
             "health_on": bool(self.health_on.get()),
             "dc_token": self.dc_token.get(),
             "dc_channel": self.dc_channel.get(),
