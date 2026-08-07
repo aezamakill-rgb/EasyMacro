@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.70.0"
+APP_VERSION = "1.71.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -6738,6 +6738,14 @@ class EasyMacroApp(ctk.CTk):
         self.dc_team = ctk.CTkSwitch(r_team, text="🔗 เชื่อมกับเครื่องอื่นในห้องนี้",
                                      font=ctk.CTkFont(size=14), command=self._save_config)
         self.dc_team.pack(side="left", padx=(12, 4))
+        ctk.CTkLabel(r_team, text="รายงานทุก", font=ctk.CTkFont(size=13)
+                     ).pack(side="left", padx=(12, 4))
+        self.team_mins = ctk.CTkEntry(r_team, width=52, justify="center")
+        self.team_mins.insert(0, "10")
+        self.team_mins.pack(side="left", padx=2)
+        self.team_mins.bind("<FocusOut>", lambda _e: self._save_config())
+        ctk.CTkLabel(r_team, text="นาที (0 = ไม่รายงานเอง เรียกดูเมื่อต้องการด้วย !ทีม)",
+                     font=ctk.CTkFont(size=12), text_color="#888888").pack(side="left", padx=(4, 6))
         self.team_label = ctk.CTkLabel(box_dc, text="", text_color="#888888",
                                        justify="left", wraplength=740)
         self.team_label.pack(anchor="w", padx=14)
@@ -9804,6 +9812,7 @@ class EasyMacroApp(ctk.CTk):
         "`!อัพเดท` / `!update` — ให้ทุกเครื่องอัพเดทเป็นเวอร์ชันล่าสุดแล้วเปิดกลับมาเอง\n"
         "`!<ชื่อเครื่อง> <คำสั่ง>` — สั่งเฉพาะเครื่องนั้น เช่น `!โน้ต1 หยุด`\n"
         "`!แผง` / `!panel` — โชว์แผงปุ่มกด (แตะอิโมจิสั่งงาน ไม่ต้องพิมพ์)\n"
+        "`!รายงานทุก 15` — ตั้งให้รายงานสถานะทุก 15 นาที (`0` = ปิดรายงานอัตโนมัติ)\n"
         "`!ช่วย` / `!help` — รายการคำสั่งนี้")
 
     # ---- แผงปุ่มกด: แตะอิโมจิใต้ข้อความแทนการพิมพ์คำสั่ง (ใช้ได้ดีบนมือถือ) ----
@@ -9916,6 +9925,18 @@ class EasyMacroApp(ctk.CTk):
         if t in ("แผง", "panel", "ปุ่ม"):
             threading.Thread(target=self._dc_panel_post, daemon=True).start()
             return "🎛️ กำลังวางแผงปุ่มให้...", False
+        if t in ("รายงานทุก", "every", "ถี่"):
+            a = arg.strip()
+            if not a.replace(".", "", 1).isdigit():
+                cur = self._team_every_secs()
+                now = f"{cur / 60:g} นาที" if cur else "ปิดอยู่ (ไม่รายงานเอง)"
+                return (f"⏱️ ตอนนี้รายงานทุก: {now}\n"
+                        "ตั้งใหม่: `!รายงานทุก 15` (นาที) หรือ `!รายงานทุก 0` = ปิดรายงานอัตโนมัติ"), False
+            self.after(0, lambda: (self.team_mins.delete(0, tk.END),
+                                   self.team_mins.insert(0, a), self._save_config()))
+            self._team_next = time.time() + (max(30.0, float(a) * 60) if float(a) > 0 else 0)
+            return (f"⏱️ ตั้งรายงานทุก {a} นาทีแล้ว" if float(a) > 0
+                    else "🔕 ปิดรายงานอัตโนมัติแล้ว — เรียกดูเมื่อต้องการด้วย `!ทีม`"), False
         return None, False
 
     # ------------------------------------------------ แผงปุ่มกด (รีแอคชั่น) ----
@@ -10134,8 +10155,23 @@ class EasyMacroApp(ctk.CTk):
 
     # ---- 🔗 เชื่อมหลายเครื่องผ่านห้อง Discord (ไม่ต้องเปิดพอร์ต/หา IP) ----
     TEAM_TAG = "[EM]"       # ขึ้นต้นข้อความสถานะ ใช้แยกจากข้อความคนคุยกัน
-    TEAM_EVERY = 60.0       # ส่งสถานะของเครื่องเราทุกกี่วิ
+    TEAM_EVERY = 60.0       # ค่าเริ่มต้นถ้าอ่านช่องตั้งเวลาไม่ได้ (วินาที)
     TEAM_STALE = 240.0      # ไม่ได้ข่าวจากเครื่องอื่นนานเท่านี้ = ถือว่าเงียบไปแล้ว
+
+    def _team_every_secs(self):
+        """ระยะเวลารายงานสถานะทีมเข้าห้อง (วินาที) — 0 = ไม่รายงานเอง"""
+        try:
+            mins = float(self.team_mins.get())
+        except (ValueError, AttributeError, tk.TclError):
+            return self.TEAM_EVERY
+        if mins <= 0:
+            return 0.0
+        return max(30.0, mins * 60.0)      # ต่ำกว่า 30 วิ ถี่เกินจน Discord จำกัดคำขอ
+
+    def _team_stale_secs(self):
+        """ตั้งรายงานห่าง = ต้องรอเครื่องอื่นนานขึ้นด้วย ไม่งั้นขึ้นว่าเงียบทั้งที่ปกติ"""
+        every = self._team_every_secs()
+        return max(self.TEAM_STALE, every * 2.5) if every else self.TEAM_STALE
 
     def _team_name(self):
         n = self.dc_node.get().strip() if hasattr(self, "dc_node") else ""
@@ -10164,7 +10200,7 @@ class EasyMacroApp(ctk.CTk):
     def _team_review(self):
         """ดูสถานะเพื่อนร่วมทีมแล้วประเมินว่าควรทำอะไร -> ข้อความเตือน (หรือ None)"""
         now = time.time()
-        live = {k: v for k, v in self._team.items() if now - v["t"] < self.TEAM_STALE}
+        live = {k: v for k, v in self._team.items() if now - v["t"] < self._team_stale_secs()}
         if not live:
             return None
         warn = []
@@ -10191,8 +10227,9 @@ class EasyMacroApp(ctk.CTk):
             self._team[name] = {"where": where, "hp": hp, "job": job.replace("ทำงาน:", "").strip(),
                                 "t": time.time()}
             self.after(0, self._refresh_team_label)
-        if time.time() >= self._team_next:
-            self._team_next = time.time() + self.TEAM_EVERY
+        every = self._team_every_secs()
+        if every and time.time() >= self._team_next:
+            self._team_next = time.time() + every
             self._dc_send(self._team_status_line())
             warn = self._team_review()
             if warn:
@@ -10201,7 +10238,7 @@ class EasyMacroApp(ctk.CTk):
     def _refresh_team_label(self):
         now = time.time()
         rows = [f"• {n}: {v['where']} เลือด {v['hp']} ({v['job']})"
-                for n, v in self._team.items() if now - v["t"] < self.TEAM_STALE]
+                for n, v in self._team.items() if now - v["t"] < self._team_stale_secs()]
         self.team_label.configure(
             text=("เครื่องอื่นในทีม:\n" + "\n".join(rows)) if rows
             else "ยังไม่เห็นเครื่องอื่นในห้องนี้ (เปิดบอท Discord ที่อีกเครื่องด้วย)",
@@ -13929,6 +13966,7 @@ start "" /d "{exe_dir}" "{exe_path}"
                                (self.dc_channel, "dc_channel"),
                                (self.dc_owner, "dc_owner"),
                                (self.dc_node, "dc_node"),
+                               (self.team_mins, "team_mins"),
                                (self.channel_secs, "channel_secs")):
                 if key in cfg:
                     entry.delete(0, tk.END)
@@ -14188,6 +14226,7 @@ start "" /d "{exe_dir}" "{exe_path}"
             "human_break": bool(self.human_break.get()),
             "notify_url": self.notify_url.get(),
             "health_mins": self.health_mins.get(),
+            "team_mins": self.team_mins.get(),
             "health_on": bool(self.health_on.get()),
             "dc_token": self.dc_token.get(),
             "dc_channel": self.dc_channel.get(),
