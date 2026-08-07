@@ -177,7 +177,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.79.1"
+APP_VERSION = "1.80.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3820,6 +3820,7 @@ class EasyMacroApp(ctk.CTk):
         self.relog_active = threading.Event()          # กำลังออกเกมเข้าใหม่ — ระบบอื่นห้ามกดปุ่ม
         self._relog_char_idx = -1                      # ช่องตัวละครที่ล็อคไว้ (-1 = ตัวล่าสุดที่เล่น)
         self._relog_server_idx = 0                     # ช่องเซิฟที่ล็อคไว้ (0 = SEA แถวบนสุด)
+        self._login_server_tpl_idx = None              # ภาพชื่อเซิฟที่เซฟไว้เป็นของช่องไหน
         self._login_busy = threading.Event()           # กำลังสแกนตัวละคร/เซิฟ — กันกดซ้ำ/ชนเฝ้าตาย
         self._login_char_img = None                    # ภาพชื่อตัวละครบน label (เก็บอ้างอิงกันภาพหาย)
         self._login_server_img = None                  # ภาพชื่อเซิฟบน label (เก็บอ้างอิงกันภาพหาย)
@@ -10181,7 +10182,7 @@ class EasyMacroApp(ctk.CTk):
     MONEY_MIN_CONF = 0.60         # ต่ำกว่านี้ = ไม่เชื่อ (เช่นเจอเลขที่ยังไม่มีต้นแบบ)
     MONEY_MIN_MARGIN = 0.12       # อันดับ 1 ต้องนำอันดับ 2 เท่านี้ ไม่งั้นถือว่าไม่ชัวร์
 
-    def _money_boxes(self, bgr):
+    def _money_boxes(self, bgr, all_runs=False, strict=False):
         """หา 'ชุดตัวเลขเงิน' ในภาพครอป -> (ภาพขาวดำ, [(x,y,w,h) เรียงซ้าย->ขวา])
 
         ไม่ต้องตั้งกรอบให้พอดีเป๊ะ: กรอบกว้างๆ ที่มีทั้งไอคอนเหรียญ ยอดเพชร และแถบ
@@ -10203,10 +10204,19 @@ class EasyMacroApp(ctk.CTk):
                 continue                     # กว้างเกิน/โปร่งเกิน = ไอคอน ไม่ใช่ตัวเลข
             cand.append((x, y, w, h))
         if not cand:
-            return bw, []
+            return bw, ([] if not all_runs else [])
         hs = sorted(c[3] for c in cand)
         mh = hs[len(hs) // 2]
-        cand = [c for c in cand if 0.72 * mh <= c[3] <= 1.35 * mh]   # สูงไล่เลี่ยกัน
+        if strict:
+            # โหมดเข้ม (ใช้ตอนอ่านเลขที่ปนกับตัวหนังสือ เช่น "Channel 15 (74)"):
+            # ตัวเลขชุดเดียวกันสูงเท่ากันเป๊ะ — ตัวอักษรเล็กกว่า วงเล็บสูงกว่า
+            # และตัดของที่ผอมเกินจะเป็นตัวเลข (ขีด/ตัว l) ออกด้วย
+            cand = [c for c in cand
+                    if 0.85 * mh <= c[3] <= 1.15 * mh and c[2] >= c[3] * 0.25]
+        else:
+            cand = [c for c in cand if 0.72 * mh <= c[3] <= 1.35 * mh]   # สูงไล่เลี่ยกัน
+        if not cand:
+            return bw, []
         rows = []
         for c in sorted(cand, key=lambda c: c[1] + c[3] / 2):
             cy = c[1] + c[3] / 2
@@ -10217,14 +10227,20 @@ class EasyMacroApp(ctk.CTk):
         row = sorted(rows[0][1], key=lambda c: c[0])                 # แถวบนสุด = แถบเงิน
         ws = sorted(c[2] for c in row)
         mw = ws[len(ws) // 2]
+        # โหมดปกติ (ยอดเงิน) ต้องใจกว้าง เพราะลูกน้ำถูกกรองทิ้งแล้วเหลือช่องว่างกลางเลข
+        # โหมดเข้ม (แถบแชนแนล) ไม่มีลูกน้ำ ใช้เกณฑ์แคบเพื่อแยก "15" ออกจาก "(74)"
+        # (วัดจากจอจริง: ในเลขเดียวกันห่าง 1-5 px ข้ามกลุ่มห่าง 16 px, กว้างกลาง 12)
+        gap_max = mw * (0.9 if strict else 1.6)
         runs, cur = [], [row[0]]
         for prev, c in zip(row, row[1:]):
-            if c[0] - (prev[0] + prev[2]) > mw * 1.6:                # ห่างมาก = คนละชุด
+            if c[0] - (prev[0] + prev[2]) > gap_max:                 # ห่างมาก = คนละชุด
                 runs.append(cur)
                 cur = [c]
             else:
                 cur.append(c)
         runs.append(cur)
+        if all_runs:
+            return bw, runs
         multi = [r for r in runs if len(r) >= 2]
         return bw, (multi[0] if multi else max(runs, key=len))
 
@@ -10256,6 +10272,55 @@ class EasyMacroApp(ctk.CTk):
                     out.setdefault(d, []).insert(0, img)   # ที่สอนเองไว้หน้าสุด
         self._money_tpl_cache = out
         return out
+
+    def _read_digit_run(self, bw, boxes):
+        """อ่านตัวเลขจาก blob ชุดหนึ่ง -> (จำนวน|None, คะแนนต่ำสุด) — ไม่ชัวร์คืน None"""
+        import cv2
+        tpl = self._money_templates()
+        if not tpl or not boxes:
+            return None, 0.0
+        s, worst = "", 1.0
+        for (x, y, w, h) in boxes:
+            blob = cv2.resize(bw[y:y + h, x:x + w], self.MONEY_TPL_SIZE,
+                              interpolation=cv2.INTER_AREA)
+            scores = sorted(
+                ((max(float(cv2.matchTemplate(blob, t, cv2.TM_CCOEFF_NORMED)[0, 0])
+                      for t in lst), d)
+                 for d, lst in tpl.items() if lst), reverse=True)
+            if not scores:
+                return None, 0.0
+            bs, best = scores[0]
+            second = scores[1][0] if len(scores) > 1 else -1.0
+            if bs < self.MONEY_MIN_CONF or (bs - second) < self.MONEY_MIN_MARGIN:
+                return None, max(0.0, bs)
+            s += best
+            worst = min(worst, bs)
+        return (int(s) if s else None), worst
+
+    def _read_channel_now(self):
+        """อ่าน 'เลขแชนแนลที่อยู่ตอนนี้' จากมุมขวาบนของเกม -> int หรือ None
+
+        แถบนั้นเขียนว่า `Channel 15 (74)` — ตัวหนังสือ el ท้ายคำและ (74) จำนวนคนก็ถูก
+        ตัดเป็น blob ด้วย จึงไล่อ่านทีละกลุ่มจากซ้ายไปขวา แล้วเอากลุ่มแรกที่อ่านเป็น
+        ตัวเลขได้ชัดเจน (ตัวอักษรจะไม่ผ่านเกณฑ์ความมั่นใจอยู่แล้ว)"""
+        try:
+            btn = self._channel_button()
+            if btn is None:
+                return None
+            s = ui_scale()
+            box = (int(btn[0] + 20 * s), int(btn[1] - 16 * s),
+                   int(btn[0] + 170 * s), int(btn[1] + 16 * s))
+            bw, runs = self._money_boxes(grab_bgr(box), all_runs=True,
+                                         strict=True)
+            for run in runs:
+                if len(run) > 2:
+                    continue          # แชนแนลมีไม่เกิน 2 หลัก — กลุ่มยาวกว่านั้นคือ (จำนวนคน)
+                v, _c = self._read_digit_run(bw, run)
+                if v is not None and 1 <= v <= 99:
+                    return v
+        except Exception:
+            pass
+        return None
 
     def _money_read(self, crop_bgr):
         """อ่านตัวเลขเงินจากภาพครอป -> (จำนวน|None, ความมั่นใจต่ำสุดต่อหลัก)
@@ -10656,6 +10721,8 @@ class EasyMacroApp(ctk.CTk):
         where = ("ในเกม" if v["in_game"] else ("เกมปิด" if not v["win"] else "นอกเกม"))
         hp = f"{v['hp']:.0f}%" if v["hp"] is not None else "?"
         on = self._active_funcs()
+        ch = self._read_channel_now() if v["in_game"] else None
+        where = f"{where} ch{ch}" if ch else where
         return (f"{self.TEAM_TAG} {self._team_name()} | {where} | เลือด {hp} | "
                 f"ทำงาน: {'+'.join(on) if on else 'ว่าง'}")
 
@@ -11282,7 +11349,47 @@ class EasyMacroApp(ctk.CTk):
         self._last_channel = idx
         st(f"🔀 สลับไปแชนแนลที่ {idx + 1} แล้ว — รอโหลดแมพใหม่", GREEN)
         time.sleep(4.0)   # เปลี่ยนแชนแนล = โหลดแมพใหม่ รอให้เข้าเกมก่อน
-        return True
+        # ตรวจจากเลขบนแถบมุมขวาบนว่าเข้าถูกห้องจริง — เดิมคลิกแล้วเชื่อเลย พอคลิก
+        # เหลื่อมแถว (จอคนละความละเอียด/รายการเลื่อน) ก็ไปอยู่คนละห้องโดยไม่มีใครรู้
+        # (ผู้ใช้เจอจริง: ตั้งเลขเดียวกันทั้ง 3 เครื่องแต่ไม่เคยเข้าตรงกันสักที)
+        for _ in range(6):
+            got = self._read_channel_now()
+            if got is None:
+                time.sleep(1.0)
+                continue
+            if got == idx + 1:
+                st(f"✅ ยืนยันแล้ว: อยู่แชนแนล {got}", GREEN)
+                return True
+            st(f"⚠️ สั่งไปแชนแนล {idx + 1} แต่เข้าไปอยู่ {got} — แก้ให้", ORANGE)
+            return self._channel_fix_to(idx, got, st)
+        return True      # อ่านเลขไม่ได้ (แถบโดนบัง) — ถือว่าผ่าน ดีกว่าวนสลับมั่ว
+
+    def _channel_fix_to(self, idx, got, st, tries=2):
+        """เข้าผิดห้อง — คลิกใหม่โดยชดเชยระยะที่เหลื่อมไป แล้วตรวจซ้ำ"""
+        for _ in range(tries):
+            btn, n = self._channel_open()
+            if not n:
+                return False
+            # เหลื่อมไปกี่แถว ก็ขยับกลับเท่านั้น (นับจากห้องที่ไปโผล่จริง)
+            row = max(0, min(n - 1, idx + (idx + 1 - got)))
+            s = ui_scale()
+            cy = int(btn[1] + (self.CH_FIRST_DY + row * self.CH_ROW_H) * s)
+            self._ui_click(btn[0] + int(40 * s), cy)
+            time.sleep(0.8)
+            if not self._confirm_switch(st):
+                self._channel_close()
+                return False
+            time.sleep(4.0)
+            got = self._read_channel_now()
+            if got == idx + 1:
+                st(f"✅ แก้แล้ว: อยู่แชนแนล {got}", GREEN)
+                self._last_channel = idx
+                return True
+            if got is None:
+                return True
+            st(f"⚠️ ยังไม่ตรง (อยู่ {got}) — ลองอีกครั้ง", ORANGE)
+        st(f"⚠️ สลับไปแชนแนล {idx + 1} ไม่สำเร็จ (ติดอยู่ {got}) — ห้องเต็ม?", RED)
+        return False
 
     def _confirm_switch(self, st=None):
         """กด Ok ในกล่อง "Switch to Channel N?" — คืน True เมื่อกดแล้วกล่องหายไป
@@ -11371,7 +11478,13 @@ class EasyMacroApp(ctk.CTk):
         """ภาพชื่อเซิฟที่ล็อคไว้ (สแกนเองจากจอ) หรือ None ถ้ายังไม่เคยล็อค
 
         ยังไม่ล็อค = ห้ามเดาว่าเป็น SEA เด็ดขาด — คนเล่นเซิฟอื่นจะโดนพาไปผิดเซิฟ
-        (เซิฟที่เกมเลือกค้างไว้คือเซิฟที่ผู้ใช้เพิ่งเล่นอยู่แล้ว กดเชื่อมต่อเฉยๆ ถูกเสมอ)"""
+        (เซิฟที่เกมเลือกค้างไว้คือเซิฟที่ผู้ใช้เพิ่งเล่นอยู่แล้ว กดเชื่อมต่อเฉยๆ ถูกเสมอ)
+
+        สำคัญ: ภาพนี้ใช้ได้เฉพาะตอนที่มันเป็นภาพของ "เซิฟที่เลือกอยู่ตอนนี้" เท่านั้น —
+        เคยสแกนล็อกเซิฟ A ไว้ แล้วมาเปลี่ยนเป็นเซิฟ B (จากเมนูหรือคำสั่ง !ตั้งเกม)
+        ภาพเก่าจะชนะและพาไปเซิฟ A เงียบๆ = ตั้งแล้วไม่ตรงสักที (ผู้ใช้เจอจริง)"""
+        if getattr(self, "_login_server_tpl_idx", None) != self._relog_server_idx:
+            return None
         try:
             import numpy as np
             from PIL import Image
@@ -12132,6 +12245,7 @@ class EasyMacroApp(ctk.CTk):
     def _pick_login_server(self, idx, name_bgr, win):
         """จำเซิฟที่เลือก: เก็บภาพชื่อภูมิภาคไว้เทียบหาแถวตอนล็อกอินกลับ + จำเลขช่องกันเหนียว"""
         self._relog_server_idx = idx
+        self._login_server_tpl_idx = idx     # ภาพที่กำลังจะเซฟเป็นของเซิฟช่องนี้
         try:
             from PIL import Image
             Image.fromarray(name_bgr[:, :, ::-1]).save(LOGIN_SERVER_FILE)
@@ -14630,6 +14744,13 @@ goto relaunch
             si = cfg.get("relog_server_idx")
             if isinstance(si, int) and 0 <= si < 5:
                 self._relog_server_idx = si
+            ti = cfg.get("login_server_tpl_idx")
+            if isinstance(ti, int) and 0 <= ti < 5:
+                self._login_server_tpl_idx = ti
+            elif os.path.exists(LOGIN_SERVER_FILE) and cfg.get("relog_server_idx") is not None:
+                # ไฟล์ตั้งค่าเก่าไม่มีข้อมูลว่าภาพเป็นของเซิฟไหน — ถือว่าเป็นของเซิฟที่
+                # เลือกไว้ตอนนั้น (ตรงกับพฤติกรรมเดิม) แล้วจะถูกยกเลิกเองถ้ามีการเปลี่ยนเซิฟ
+                self._login_server_tpl_idx = self._relog_server_idx
             # ค่าเริ่มต้นเปิด — ปิดเฉพาะเมื่อผู้ใช้เคยปิดไว้เอง
             if not cfg.get("autoopen_on", True):
                 self.autoopen_on.deselect()
@@ -14786,6 +14907,7 @@ goto relaunch
             "notify_url": self.notify_url.get(),
             "health_mins": self.health_mins.get(),
             "team_mins": self.team_mins.get(),
+            "login_server_tpl_idx": getattr(self, "_login_server_tpl_idx", None),
             "money_key": self.money_key.get(),
             "money_region": getattr(self, "_money_reg", None),
             "money_screen": getattr(self, "_money_screen", None),
