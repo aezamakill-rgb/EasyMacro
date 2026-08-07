@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.69.0"
+APP_VERSION = "1.70.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -9803,7 +9803,13 @@ class EasyMacroApp(ctk.CTk):
         "`!ทีม` / `!team` — ดูสถานะทุกเครื่องที่เชื่อมกันอยู่\n"
         "`!อัพเดท` / `!update` — ให้ทุกเครื่องอัพเดทเป็นเวอร์ชันล่าสุดแล้วเปิดกลับมาเอง\n"
         "`!<ชื่อเครื่อง> <คำสั่ง>` — สั่งเฉพาะเครื่องนั้น เช่น `!โน้ต1 หยุด`\n"
+        "`!แผง` / `!panel` — โชว์แผงปุ่มกด (แตะอิโมจิสั่งงาน ไม่ต้องพิมพ์)\n"
         "`!ช่วย` / `!help` — รายการคำสั่งนี้")
+
+    # ---- แผงปุ่มกด: แตะอิโมจิใต้ข้อความแทนการพิมพ์คำสั่ง (ใช้ได้ดีบนมือถือ) ----
+    # ใช้ระบบรีแอคชั่นล้วน ไม่ต้องต่อ Gateway/เปิดพอร์ต — เข้ากับลูป polling เดิม
+    DC_PANEL = (("▶️", "เริ่ม"), ("⏹️", "หยุด"), ("📊", "สถานะ"), ("📸", "จอ"),
+                ("🔄", "กลับ"), ("🔀", "แชนแนล"), ("⬆️", "อัพเดท"))
 
     def _dc_headers(self):
         return {"Authorization": "Bot " + self.dc_token.get().strip(),
@@ -9907,7 +9913,90 @@ class EasyMacroApp(ctk.CTk):
         if t in ("อัพเดท", "update", "up", "อัพ"):
             threading.Thread(target=self._dc_update, daemon=True).start()
             return "🔎 กำลังเช็คเวอร์ชันใหม่...", False
+        if t in ("แผง", "panel", "ปุ่ม"):
+            threading.Thread(target=self._dc_panel_post, daemon=True).start()
+            return "🎛️ กำลังวางแผงปุ่มให้...", False
         return None, False
+
+    # ------------------------------------------------ แผงปุ่มกด (รีแอคชั่น) ----
+    def _dc_req(self, method, path, body=None):
+        """ยิง REST ไป Discord — คืน dict/list หรือ None (ไม่โยน exception ออกไป)"""
+        url = self.DC_API + path
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(url, data=data, headers=self._dc_headers(),
+                                     method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                raw = r.read()
+            return json.loads(raw.decode("utf-8")) if raw else {}
+        except Exception:
+            return None
+
+    def _dc_panel_post(self):
+        """โพสต์แผงปุ่มของเครื่องนี้ (ลบแผงเก่าทิ้งก่อน) แล้วติดอิโมจิให้ครบ"""
+        cid = self.dc_channel.get().strip()
+        if not cid:
+            return None
+        old = getattr(self, "_dc_panel_id", None)
+        if old:
+            self._dc_req("DELETE", f"/channels/{cid}/messages/{old}")
+        lines = "   ".join(f"{e} {name}" for e, name in self.DC_PANEL)
+        msg = self._dc_req("POST", f"/channels/{cid}/messages", {
+            "content": f"🎛️ **แผงควบคุม — {self._team_name()}**\n{lines}\n"
+                       f"_แตะอิโมจิด้านล่างเพื่อสั่งงานเครื่องนี้_"})
+        if not msg or "id" not in msg:
+            return None
+        self._dc_panel_id = msg["id"]
+        self._dc_panel_seen = set()
+        for e, _ in self.DC_PANEL:
+            self._dc_req("PUT", f"/channels/{cid}/messages/{msg['id']}"
+                                f"/reactions/{urllib.parse.quote(e)}/@me")
+            time.sleep(0.35)      # เว้นจังหวะกัน rate limit ของ Discord
+        return msg["id"]
+
+    def _dc_panel_tick(self):
+        """เช็คว่ามีใครแตะอิโมจิบนแผงของเครื่องนี้ไหม — มีก็ทำคำสั่งนั้นแล้วโพสต์แผงใหม่
+
+        ขอข้อความเดียวต่อรอบ (ดู count ของแต่ละอิโมจิ) ถึงจะยิงถามรายชื่อคนแตะ
+        — ประหยัดคำขอ ไม่ชน rate limit ตอนเปิดหลายเครื่องพร้อมกัน"""
+        pid = getattr(self, "_dc_panel_id", None)
+        cid = self.dc_channel.get().strip()
+        if not pid or not cid:
+            return
+        msg = self._dc_req("GET", f"/channels/{cid}/messages/{pid}")
+        if msg is None:
+            self._dc_panel_id = None      # แผงโดนลบ/หาไม่เจอ — เลิกเฝ้า
+            return
+        for r in msg.get("reactions") or []:
+            name = (r.get("emoji") or {}).get("name")
+            if r.get("count", 0) < 2:
+                continue                  # มีแต่ของบอทเอง = ยังไม่มีใครแตะ
+            cmd = dict(self.DC_PANEL).get(name)
+            if not cmd:
+                continue
+            users = self._dc_req("GET", f"/channels/{cid}/messages/{pid}"
+                                        f"/reactions/{urllib.parse.quote(name)}?limit=10")
+            tapper = next((u for u in (users or [])
+                           if not u.get("bot") and self._dc_allowed(u.get("id"))), None)
+            if tapper is None:
+                continue
+            me = f"🖥️ **{self._team_name()}** — "
+            try:
+                reply, want_shot = self._dc_handle("!" + cmd)
+            except Exception as e:
+                reply, want_shot = f"⚠️ ทำคำสั่งไม่สำเร็จ: {str(e) or type(e).__name__}", False
+            frame = None
+            if want_shot:
+                try:
+                    frame = grab_bgr((0, 0, self.winfo_screenwidth(),
+                                      self.winfo_screenheight()))
+                except Exception:
+                    frame = None
+            self._dc_send(me + (reply or "✅"), frame)
+            # ไม่มีสิทธิ์ "จัดการข้อความ" ก็ลบรีแอคชั่นคนอื่นไม่ได้ — โพสต์แผงใหม่แทน
+            # (ได้ผลพลอยได้: แผงลอยอยู่ล่างสุดของห้องเสมอ กดต่อได้ทันทีบนมือถือ)
+            self._dc_panel_post()
+            return
 
     def _dc_update(self):
         """อัพเดทตัวเองตามคำสั่งจากห้อง Discord — เสร็จแล้วโปรแกรมรีสตาร์ทกลับมาเอง"""
@@ -10000,13 +10089,15 @@ class EasyMacroApp(ctk.CTk):
 
     def _dc_loop(self):
         """คอยอ่านคำสั่งในห้อง Discord แล้วทำตาม (รันเป็นเธรดพื้นหลัง)"""
-        self._dc_send("🤖 บอทพร้อมรับคำสั่งแล้ว — พิมพ์ `!ช่วย` เพื่อดูคำสั่งทั้งหมด")
+        self._dc_send("🤖 บอทพร้อมรับคำสั่งแล้ว — พิมพ์ `!ช่วย` ดูคำสั่ง หรือ `!แผง` เอาปุ่มกด")
+        self._dc_panel_post()          # วางแผงปุ่มให้เลยตั้งแต่เปิดบอท
         fails = 0
         while self.dc_on.get():
             time.sleep(self.DC_POLL)
             try:
                 msgs = self._dc_fetch()
                 fails = 0
+                self._dc_panel_tick()      # มีใครแตะปุ่มบนแผงไหม
                 if bool(self.dc_team.get()):
                     self._team_tick(msgs)
             except Exception as e:
