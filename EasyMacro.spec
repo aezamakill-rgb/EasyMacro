@@ -37,7 +37,9 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    # ห้ามเปิด UPX: บีบอัดแล้วแอนตี้ไวรัสมองเป็นของน่าสงสัย + ต้องคลายไฟล์ตอนเปิด
+    # ทำให้ตอนแตกไฟล์ลง TEMP ล้มบ่อย (อาการ "Failed to load Python DLL")
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,

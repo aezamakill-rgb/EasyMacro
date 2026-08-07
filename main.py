@@ -129,7 +129,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.73.0"
+APP_VERSION = "1.74.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -171,6 +171,46 @@ def _http_get(url, timeout=30):
             # ยังได้หน้าเว็บกลับมาอีก = ไฟล์ไม่เปิดสาธารณะ (เจอหน้า login)
             raise RuntimeError("Google Drive ไม่ให้โหลดไฟล์ — เช็คว่าแชร์แบบ 'ทุกคนที่มีลิงก์' แล้ว")
     return data
+
+
+def clean_mei_leftovers(keep_minutes=10):
+    """ลบโฟลเดอร์ _MEIxxxx ที่ค้างใน TEMP -> คืน (จำนวนที่ลบ, ไบต์ที่คืนมา)
+
+    exe แบบไฟล์เดียวจะแตกไฟล์ (~180MB) ลง %TEMP%\\_MEIxxxx ทุกครั้งที่เปิด แล้วลบ
+    ตอนปิดโปรแกรมปกติ — แต่ถ้าโดนบังคับปิด (ตัวอัพเดทใช้ taskkill /f) หรือแตกไฟล์
+    ไม่สำเร็จ โฟลเดอร์จะค้าง สะสมหลายกิ๊กจนดิสก์เต็ม แล้วรอบต่อไปแตกไฟล์ไม่ครบ
+    = "Failed to load Python DLL" (เจอจริงบนโน้ตบุ๊กผู้ใช้ 2026-08-07: ค้าง 43 โฟลเดอร์
+    4.2GB และมีหลายอันขนาด 0 = แตกค้างกลางคัน)
+
+    ข้ามโฟลเดอร์ของโปรเซสที่กำลังรันอยู่เสมอ (ของเราเอง + แอปอื่นที่ไฟล์ถูกล็อกจะลบไม่ผ่าน)
+    """
+    import shutil
+    mine = getattr(sys, "_MEIPASS", None)
+    tmp = tempfile.gettempdir()
+    cut = time.time() - keep_minutes * 60
+    freed = n = 0
+    try:
+        names = os.listdir(tmp)
+    except OSError:
+        return 0, 0
+    for name in names:
+        if not name.startswith("_MEI"):
+            continue
+        p = os.path.join(tmp, name)
+        if not os.path.isdir(p) or (mine and os.path.normcase(p) == os.path.normcase(mine)):
+            continue
+        try:
+            if os.path.getmtime(p) > cut:
+                continue                  # เพิ่งสร้าง อาจเป็นของโปรเซสที่กำลังเปิดอยู่
+            size = sum(os.path.getsize(os.path.join(r, f))
+                       for r, _d, fs in os.walk(p) for f in fs)
+            shutil.rmtree(p, ignore_errors=True)
+            if not os.path.exists(p):
+                n += 1
+                freed += size
+        except OSError:
+            continue                      # ถูกล็อกอยู่ = ของที่ใช้งานจริง ปล่อยไว้
+    return n, freed
 
 
 def fetch_update_info():
@@ -3806,6 +3846,8 @@ class EasyMacroApp(ctk.CTk):
         self._notified_version = None            # เวอร์ชันที่เด้งแจ้งไปแล้ว (กันเด้งซ้ำ)
         self._update_check_interval_ms = 30 * 60 * 1000   # เช็คซ้ำทุก 30 นาที
         self.after(3000, self._schedule_update_check)
+        # เก็บกวาดโฟลเดอร์แตกไฟล์ที่ค้างจากการอัพเดทครั้งก่อนๆ (กันดิสก์เต็มจนเปิดไม่ขึ้น)
+        threading.Thread(target=self._clean_temp_startup, daemon=True).start()
 
     # ---------------------------------------------------------------- UI ----
     def _build_ui(self):
@@ -14029,6 +14071,16 @@ class EasyMacroApp(ctk.CTk):
         except Exception:
             pass
 
+    def _clean_temp_startup(self):
+        """ล้างขยะการแตกไฟล์ตอนเปิดโปรแกรม — บอกในบันทึกย่อเฉพาะตอนได้พื้นที่คืนจริง"""
+        try:
+            n, freed = clean_mei_leftovers()
+            if n:
+                self._push_mini_log(f"🧹 ล้างไฟล์ค้างจากการอัพเดท {n} ชุด "
+                                    f"(คืนพื้นที่ {freed / 1024 / 1024:,.0f} MB)")
+        except Exception:
+            pass
+
     def _check_update_worker(self, manual):
         try:
             info = fetch_update_info()
@@ -14241,7 +14293,22 @@ goto launch
 echo GIVE UP - relaunch old exe >> "{log}"
 :launch
 del "{staging}" >nul 2>nul
+rem ล้างโฟลเดอร์แตกไฟล์ที่ค้าง (ของที่ยังใช้อยู่จะลบไม่ผ่านเอง) — กันดิสก์เต็ม
+rem จนแตกไฟล์ไม่ครบแล้วขึ้น "Failed to load Python DLL" ตอนเปิดครั้งถัดไป
+for /d %%D in ("%TEMP%\\_MEI*") do rd /s /q "%%D" >nul 2>nul
 start "" /d "{exe_dir}" "{exe_path}"
+rem เปิดไม่ติด (แอนตี้ไวรัสสแกนไฟล์ใหม่ค้าง/แตกไฟล์ล้ม) ให้ลองเปิดซ้ำอีก 2 รอบ
+set /a boot=0
+:checkrun
+timeout /t 8 /nobreak >nul
+tasklist /fi "IMAGENAME eq {exe_name}" 2>nul | find /i "{exe_name}" >nul
+if not errorlevel 1 goto done
+set /a boot+=1
+echo relaunch %boot% >> "{log}"
+if %boot% geq 2 goto done
+start "" /d "{exe_dir}" "{exe_path}"
+goto checkrun
+:done
 (goto) 2>nul & del "%~f0"
 """)
         subprocess.Popen(["cmd", "/c", bat],
