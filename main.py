@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.67.1"
+APP_VERSION = "1.68.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -9777,14 +9777,17 @@ class EasyMacroApp(ctk.CTk):
     DC_API = "https://discord.com/api/v10"
     DC_POLL = 5.0        # อ่านข้อความใหม่ทุกกี่วิ
     DC_HELP = (
-        "**คำสั่งที่ใช้ได้**\n"
+        "**คำสั่งที่ใช้ได้** (ทุกเครื่องในห้องทำตามพร้อมกัน — คำตอบมีชื่อเครื่องกำกับ)\n"
         "`!สถานะ` / `!status` — สรุปว่าบอทเป็นยังไง (เลือด/เดิน/เจอมอน/ตาย)\n"
         "`!จอ` / `!shot` — ส่งภาพหน้าจอเกมตอนนี้\n"
         "`!เริ่ม` / `!start` — เริ่มชุดคอมโบ (กดรัว+บัพ+เดิน+บอท+เกิดใหม่)\n"
         "`!หยุด` / `!stop` — หยุดทุกฟังก์ชันทันที\n"
         "`!กลับ` / `!relog` — ล็อกอินกลับเข้าเกม (ตอนหลุด/ตายค้าง)\n"
         "`!แชนแนล 2` / `!ch 2` — สลับไปแชนแนลที่ 2 (ไม่ใส่เลข = แชนแนลถัดไป)\n"
+        "`!ตั้งเกม sea 5 ล่าสุด` — ตั้งเซิฟ+แชนแนล+ตัวละครให้ทุกเครื่องในทีเดียว\n"
+        "      (เซิฟ sea/oce/eu/na/sa · แชนแนล 1-20 หรือ `-` · ตัวละคร 1-8 หรือ `ล่าสุด`)\n"
         "`!ทีม` / `!team` — ดูสถานะทุกเครื่องที่เชื่อมกันอยู่\n"
+        "`!<ชื่อเครื่อง> <คำสั่ง>` — สั่งเฉพาะเครื่องนั้น เช่น `!โน้ต1 หยุด`\n"
         "`!ช่วย` / `!help` — รายการคำสั่งนี้")
 
     def _dc_headers(self):
@@ -9884,7 +9887,61 @@ class EasyMacroApp(ctk.CTk):
                 idx = max(0, int(arg.strip()) - 1)
             threading.Thread(target=self._dc_switch_ch, args=(idx,), daemon=True).start()
             return "🔀 กำลังสลับแชนแนล...", False
+        if t in ("ตั้งเกม", "setgame", "ตั้งค่าเกม"):
+            return self._dc_set_game(arg)
         return None, False
+
+    def _dc_set_game(self, arg):
+        """ตั้งเซิฟ/แชนแนล/ช่องตัวละครจากคำสั่งเดียว — ใช้สั่งพร้อมกันทุกเครื่องในห้อง
+
+        ตายแล้วระบบล็อกอินกลับจะพาไปตามค่านี้ ไม่ต้องไล่ตั้งทีละเครื่องอีก"""
+        parts = arg.split()
+        if not parts:
+            return ("รูปแบบ: `!ตั้งเกม <เซิฟ> <แชนแนล> <ตัวละคร>` เช่น `!ตั้งเกม sea 5 ล่าสุด`\n"
+                    "เซิฟ: sea/oce/eu/na/sa · แชนแนล: 1-20 หรือ `-` (ไม่เปลี่ยน) · "
+                    "ตัวละคร: 1-8 หรือ `ล่าสุด`"), False
+        key = parts[0].lower()
+        sidx = next((i for i, s in enumerate(SERVERS) if key in s.lower()), None)
+        if sidx is None:
+            return f"❓ ไม่รู้จักเซิฟ '{parts[0]}' — ใช้ sea / oce / eu / na / sa", False
+        changed = [f"เซิฟ {SERVERS[sidx]}"]
+        self.after(0, lambda: (self.relog_server.set(SERVERS[sidx]),
+                               self._pick_server_name(SERVERS[sidx])))
+        if len(parts) >= 2 and parts[1] not in ("-", "ไม่เปลี่ยน"):
+            if not (parts[1].isdigit() and parts[1] in CHANNELS):
+                return f"❓ แชนแนล '{parts[1]}' ไม่ถูก — ใช้ 1-{CHANNELS[-1]} หรือ `-`", False
+            ch = parts[1]
+            self.after(0, lambda: (self.relog_channel.set(ch), self._save_config()))
+            changed.append(f"แชนแนล {ch}")
+        if len(parts) >= 3:
+            c = parts[2].lower()
+            if c in ("ล่าสุด", "last", "-"):
+                self._relog_char_idx = -1
+                changed.append("ตัวละคร: ตัวล่าสุดที่เล่น")
+            elif c.isdigit() and 1 <= int(c) <= 8:
+                self._relog_char_idx = int(c) - 1
+                changed.append(f"ตัวละคร: ช่องที่ {int(c)}")
+            else:
+                return f"❓ ตัวละคร '{parts[2]}' ไม่ถูก — ใช้ 1-8 หรือ `ล่าสุด`", False
+            self.after(0, lambda: (self._refresh_login_char_label(), self._save_config()))
+        return "⚙️ ตั้งแล้ว: " + " · ".join(changed) + " — ตาย/หลุดเมื่อไหร่จะกลับมาตามนี้", False
+
+    def _dc_route(self, text):
+        """คัดคำสั่งตามชื่อเครื่อง: คืนข้อความคำสั่งที่ควรทำ หรือ None = ของเครื่องอื่น
+
+        `!ชื่อเครื่อง คำสั่ง` — ตรงชื่อเรา: ตัดชื่อออกแล้วทำ / ตรงชื่อเครื่องอื่นในทีม: เงียบไว้
+        ไม่ตรงชื่อใครเลย = คำสั่งรวม ทุกเครื่องทำพร้อมกัน"""
+        body = text.strip().lstrip("!/ ")
+        first = body.split(" ", 1)[0].strip().lower()
+        if not first:
+            return text
+        mine = self._team_name().strip().lower()
+        if first == mine:
+            rest = body.split(" ", 1)[1].strip() if " " in body else ""
+            return "!" + (rest or "ช่วย")
+        if first in {n.strip().lower() for n in self._team}:
+            return None
+        return text
 
     def _dc_relog(self):
         cfg = {"hwnd": None}
@@ -9924,12 +9981,16 @@ class EasyMacroApp(ctk.CTk):
                 if not self._dc_allowed(uid):
                     self._dc_send(f"⛔ ไม่รับคำสั่งจาก {uname} (ตั้งรับเฉพาะเจ้าของเครื่อง)")
                     continue
+                text = self._dc_route(text)
+                if text is None:
+                    continue        # คำสั่งเจาะจงเครื่องอื่น — เครื่องนั้นตอบเอง
+                me = f"🖥️ **{self._team_name()}** — "
                 try:
                     reply, want_shot = self._dc_handle(text)
                 except Exception as e:
                     reply, want_shot = f"⚠️ ทำคำสั่งไม่สำเร็จ: {str(e) or type(e).__name__}", False
                 if reply is None:
-                    self._dc_send("❓ ไม่รู้จักคำสั่งนี้ — พิมพ์ `!ช่วย` ดูรายการคำสั่ง")
+                    self._dc_send(me + "❓ ไม่รู้จักคำสั่งนี้ — พิมพ์ `!ช่วย` ดูรายการคำสั่ง")
                     continue
                 frame = None
                 if want_shot:
@@ -9938,7 +9999,7 @@ class EasyMacroApp(ctk.CTk):
                         frame = grab_bgr((0, 0, sw, sh))
                     except Exception:
                         frame = None
-                self._dc_send(reply, frame)
+                self._dc_send(me + reply, frame)
 
     # ---- 🔗 เชื่อมหลายเครื่องผ่านห้อง Discord (ไม่ต้องเปิดพอร์ต/หา IP) ----
     TEAM_TAG = "[EM]"       # ขึ้นต้นข้อความสถานะ ใช้แยกจากข้อความคนคุยกัน
