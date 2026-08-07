@@ -51,6 +51,7 @@ EasyMacro — โปรแกรมมาโครช่วยเล่นเก
 และกดตรวจสอบเองได้ที่แท็บ ⚙️ ปุ่มลัด (ดูวิธีปล่อยอัพเดทใน วิธีปล่อยอัพเดท.md)
 """
 
+import base64
 import ctypes
 import ctypes.wintypes
 import json
@@ -107,13 +108,28 @@ MACRO_FILE = os.path.join(APP_DIR, "macro.json")
 WARP_MACRO_FILE = os.path.join(APP_DIR, "warp_macro.json")   # มาโครวาร์ปกลับจุดฟาร์ม
 CHANNEL_MACRO_FILE = os.path.join(APP_DIR, "channel_macro.json")   # มาโครเปลี่ยนห้อง/แชนแนล
 RELOG_MACRO_FILE = os.path.join(APP_DIR, "relog_macro.json")   # มาโครล็อกอิน (เลือกเซิฟ+ตัวละคร)
-MONEY_DIGITS_DIR = os.path.join(APP_DIR, "money_digits")   # ต้นแบบเลขเงิน (สอนครั้งเดียวต่อเครื่อง)
+MONEY_DIGITS_DIR = os.path.join(APP_DIR, "money_digits")   # ต้นแบบเลขเงิน (ที่สอนเพิ่มเอง ทับของที่ติดมา)
+
+# ต้นแบบเลขเงินที่ติดมากับโปรแกรม — สกัดจากจอจริง 3 เครื่อง (2026-08-07, 3 ความละเอียด)
+# เครื่องใหม่จึงอ่านเลขเงินได้ทันทีโดยไม่ต้องสอน; ยังไม่มีเลข "4" เพราะยอดตอนสกัด
+# ไม่มีเลขนี้เลย — เจอเมื่อไหร่สั่ง `!<ชื่อเครื่อง> สอนเงิน <ยอด>` เพิ่มได้ (ทับของเดิม)
+MONEY_TPL_B64 = {
+    "0": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAAAd0lEQVQoFVXBgQnDAAwDMPn/o72ZFEqleBRx4lHEib96BfFXryDUV4T6ilDEKSIUcYpITZya1MSpSU2cmtTEqUlNnJrUxKlJTZya1MSpSU2cmtTEqUlNnJrUxKkJRZwiQhGniFBfEeor4q9eQfzVK4hHESceRZwfIh0sERZAKUUAAAAASUVORK5CYII=",
+    "1": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAAAfElEQVQoFWXBUQ0CUQADwa0shBQf2CpCMIKPR/pxpIQZ8XW4iK/DRcDjRpmLgJhfMjxu/NLhnw7/dKjnnYopHep5p2JKpt4vKqbEiimxYkqsmBIrpsSKKbFiSqyYEiumxIopsWJKrJgSK6bEiimxYkqsmBIrpsSKKbFi6gO7aCIBXD3F5wAAAABJRU5ErkJggg==",
+    "2": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAABb0lEQVQoFU3BsUuicRzA4c/XUsg6BI2g0EECoYiaAhuEoyWiuO3HNfQPuAWNCUfQEgVFDUbQYttrcUsNNrQE6RDEgXIg3VW8LwSGV71dWm9C+Ura+zwCREMMKneE4utaFtMAAaIhBpU7QvF1LYtpgMDcTAjPF/Fgvf2+vf97todMsTTUzofaW/nmagfZ56ufT9ZL6QDJE/biVD5GNgh7i9fPD9jio1C9Rn4Q9maypoFNU9jkG92ewp/qHTZNQe0RwUlTULlEcNIUmOcITpoCfQehZaTTtTjO/ck2QotKBgA9lUBoUckAoKcSCA1dvf6VkS7Xo3W0+auC0BAc828Bunm4aYDQMLHu7gdWT+8uDBAg0MF0Eh5gPkPlHwgQ/T7cMwSF3f+ZC2wCRBemqSvEy4aJTQLEYpMDUD06+1kpPWETxVKEunI8TZMsM9tHnbmVpkksaHNRs+CQJslD0Ieew0HyEPSh53CQPAR96Dkc3gExX32hM/PcegAAAABJRU5ErkJggg==",
+    "3": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAAA0klEQVQoFWXBMRHCMBiG4fczgAMMNCa6FQPZyIQDDCQKYMnaiWyMLGXDBArqAAMlgevdz/E8oonOQzq/+BJNdB7S+cWX4LLHKgHBZY9VAlponlfguKGaR7TQPK/AcUM1jwijzw7mEWH02cE8Iow+Oxph9NnRCKPPDkpAGH12UAKiGiZWuzsgqmFitbsDoonOsyoB0UTnWZWAsHyXqITlu0Qlfk0DIH5NAyAs3yUqYfkuUWnhnxb+KXLYYpWAIoctVgmIJjoPnG4PPkQTnQdOtwcfb3b+OA86oDWVAAAAAElFTkSuQmCC",
+    "5": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAABKklEQVQoFU3BvWqTURgA4OdFohT8uQEnx3w3UPEqHI7gJnQSOpgujukddBUhi+DSsxY09AKimwonQ3HSCPWnihUshOBnT/7I8wQ7vcZSLkwGgp1eYykXJgOx69bDxsfX1x8hFyYD8ZutjpJv7uHvzMmzgWhVJXfumBu/+CRaVcmWxploVUePLV2cEa0qP7AhWtXxUwvfviBaVckW3gwRrapkC+Xt9KtoVSVbmQxEi+ns7ER17YrTVy9Fi+HIQmqUTLQYjiykRsnEfUxnLm2TGqfvCWt9UqMKa31Sowprid5dVdh0mFRh02FSxT0rt3myzZ8Pom9l39zngehb2Xfp5/cfx6JvZY+tzujogthVXb2BX/9S993zTJjrJhycp65xJsx1Ew7OU9c48x/lqGoLvDGKFQAAAABJRU5ErkJggg==",
+    "6": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAABRUlEQVQoFV3BIUtDURiA4fczjyFLliuWpRUtyqJBxn7ASWJaXnDBYrjJJDiY+abDwXBB4zi/wC0tOYQrGLYoE4ZBLJ/f9YoMn0eg0cfUB4yn+ZySQKOPqQ8YT/M5JYFGv9OmNJ5ilhlyzlat06b0+cXDK8sMSeklmPUNgzqhYJkhKb0Es75hUCcULDNEMYthzo+3T4woprjM2SAKRB/YJApEH9gkCkQ/c1QmERAFop85KpMIiGLen/lzd4so/1xcI0rpKafkWjBaIYp5v8+BvR3XgtEKUSD6gOkeuhaMVogC0QdM99C1YLRCFIg+YPab7J50xh+IAtEHKqdnHUAUiD7ww101MaJA9AGzXXPnCUYUUwRM9wizyBDFFAHTPcIsMiSll1AEzPEBPEZAUnoJReDXJAKSYl5mDhiuqUiKeZk5YLim8g3RFnwvHdVi7AAAAABJRU5ErkJggg==",
+    "7": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAABAUlEQVQoFWXBIWoDQRSA4f9doRDVyo6ZQuWuC4WqOcBTucmYHTMXyAVaEzUHiK2OLCQmY2taWBuZPpYhDOT7BFDvNkDaHzS743pGAPVuA6T9QbM7rmcEUO82QNofNLvjekYS+NXDK/BVf/z7w+/nBblyT67ckyv3hJ5mhxF6mh1G6Gl2GKGn2WGEnmaHEXqaHUboaXYY4WYKI2Y7I9xMYcRsZ4SbKYyY7YzQPLrp+Ynv+e/jgtAMIQG786mA0AwhAbvzqYDQDCEBu/OpgNAMIUGJFSM0Q0hQYsUIzRASlFgxwmL1MoQ3KLFihIXXMQAlVoyw8DoGoMSKERZexwCUWDH/feFQUB/IZ9UAAAAASUVORK5CYII=",
+    "8": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAABNklEQVQoFU3BIXTCMBRA0fdtJbFMNpbKBRnb2VaimYyvrK+dnkwt2MrFgg0SbJBY1uyMA/cKf5Zm8cX2Gi5kwp+lWXyxvYYLmUCvV5qHeIwdAr1eaR7iMXZIQ6+ZpU/q4v0NYoc09JpZ+qQu3t8gdojHKhhbMt9AmhCPVTC2ZL6BNCEeq2BsyZwpqzQhHqtgbMmcKas0IQ29hjDc9tSFMxA7pKHXEIbbnrpwBmKHgFWbDx5232lCwKrNBw+77zQh8GN4FTsEfgyvYod4rIKxJXOmrADxWAVjS+ZMWQFyBw6nMJA5U1aA3IHDKQxkzpQVIHfgcAoDmTNlBcgdOJzCQOZMWQHisYrZbU9dMEsT4rGK2W1PXTBLEwK9XmmewhqBXq80T2GN8G95ZnsNFzLh3/LM9houZL+DOXQR8ArTfQAAAABJRU5ErkJggg==",
+    "9": "iVBORw0KGgoAAAANSUhEUgAAABQAAAAcCAAAAABEscC8AAABI0lEQVQoFVXBMWoUURgA4O+3jiCvVmyyi6VVFjyBY+8F7OcNHkD25QKBmV5SzRXcGwjeYMnbRixsRFMFkRS+MGRhvy9IvaagmA+aIPWagmI+aILUF4/meon46MlZ8ejuvlzfiq3ixDSIreLENIjnrt778cbi6wvTIBizura4WZkGwZjVtcXNyvRbMGZ1rXm98vmp+k9spayuNd2F4kFspayuNd2F4kEwZn/2Puy93VkEY9a82+m+WARj1nzb6TYWwZg13/devbQIUl+cClJfnApS76igCFLvqKAIUu+ooAhS7+8vzbMzhZ+fBGNWZ0230UyDYMzqrOk2mmkQjFmdNd3G3X25vhWMWZ013cZcLxGk3uFc0+3MB02QeodzTbczHzT/AYXMXkg1PJrUAAAAAElFTkSuQmCC",
+}
 STEAM_APPID = "3767850"        # SpiritVale บน Steam — เปิดเกมใหม่ผ่าน steam:// ตอนเกมปิด/หลุดเซิฟ
 LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่อตัวละครที่ล็อคไว้ใช้ล็อกอินกลับ
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.72.0"
+APP_VERSION = "1.73.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -9852,7 +9868,7 @@ class EasyMacroApp(ctk.CTk):
         "`!แผง` / `!panel` — โชว์แผงปุ่มกด (แตะอิโมจิสั่งงาน ไม่ต้องพิมพ์)\n"
         "`!รายงานทุก 15` — ตั้งให้รายงานสถานะทุก 15 นาที (`0` = ปิดรายงานอัตโนมัติ)\n"
         "`!เช็คเงิน` / `!money` — เปิดกระเป๋าดูเงิน แล้วรวมยอดทุกเครื่องให้\n"
-        "`!สอนเงิน 123456` — สอนให้อ่านเลขเงินเป็น (ทำครั้งเดียวต่อเครื่อง)\n"
+        "`!<ชื่อเครื่อง> สอนเงิน 123456` — สอนเลขที่ยังอ่านไม่ออก (ต้องเจาะจงเครื่องเสมอ)\n"
         "`!ช่วย` / `!help` — รายการคำสั่งนี้")
 
     # ---- แผงปุ่มกด: แตะอิโมจิใต้ข้อความแทนการพิมพ์คำสั่ง (ใช้ได้ดีบนมือถือ) ----
@@ -10012,7 +10028,7 @@ class EasyMacroApp(ctk.CTk):
         reg = getattr(self, "_money_reg", None)
         self.money_label.configure(
             text=("กรอบเลขเงิน: " + (f"ตั้งไว้แล้ว {reg}" if reg else "ยังไม่ได้ตั้ง (ใช้มุมขวาบนอัตโนมัติ)")
-                  + " | อ่านเลขเป็นแล้ว " + (f"{have}/10 ตัว" if have else "ยังไม่ได้สอน")
+                  + f" | ต้นแบบเลขที่รู้จัก {len(self._money_templates())}/10 ตัว"
                   + "\nสั่ง !เช็คเงิน ในห้อง Discord: บอทพักฟาร์ม 2 วิ → เปิดกระเป๋า → "
                     "แคปเลข → ปิดกระเป๋า → รายงาน แล้วรวมยอดทุกเครื่องให้เอง"),
             text_color=GREEN if (reg and have == 10) else "#888888")
@@ -10046,19 +10062,122 @@ class EasyMacroApp(ctk.CTk):
         pydirectinput.press(key)
         return True
 
+    MONEY_TPL_SIZE = (20, 28)     # ขนาดมาตรฐานต้นแบบ (ย่อทุก blob มาเท่านี้ก่อนเทียบ)
+    MONEY_MIN_CONF = 0.60         # ต่ำกว่านี้ = ไม่เชื่อ (เช่นเจอเลขที่ยังไม่มีต้นแบบ)
+
+    def _money_boxes(self, bgr):
+        """หา 'ชุดตัวเลขเงิน' ในภาพครอป -> (ภาพขาวดำ, [(x,y,w,h) เรียงซ้าย->ขวา])
+
+        ไม่ต้องตั้งกรอบให้พอดีเป๊ะ: กรอบกว้างๆ ที่มีทั้งไอคอนเหรียญ ยอดเพชร และแถบ
+        ไอคอนกระเป๋าก็ใช้ได้ — คัดเอาเฉพาะแถวบนสุด แล้วเลือกชุดตัวเลขซ้ายสุดที่ยาว
+        ตั้งแต่ 2 หลักขึ้นไป (ไอคอนเหรียญกลายเป็นชุดเดี่ยวจึงถูกข้าม)"""
+        import cv2
+        g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        H = g.shape[0]
+        _t, bw = cv2.threshold(g, 170, 255, cv2.THRESH_BINARY)   # เลขเป็นตัวสว่างบนพื้นเข้ม
+        num, _l, st, _c = cv2.connectedComponentsWithStats(bw, connectivity=8)
+        cand = []
+        for i in range(1, num):
+            x, y, w, h, a = (int(st[i, k]) for k in
+                             (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH,
+                              cv2.CC_STAT_HEIGHT, cv2.CC_STAT_AREA))
+            if h < 8 or h > H * 0.85 or a < 12:
+                continue
+            if w > h * 1.15 or a < w * h * 0.18:
+                continue                     # กว้างเกิน/โปร่งเกิน = ไอคอน ไม่ใช่ตัวเลข
+            cand.append((x, y, w, h))
+        if not cand:
+            return bw, []
+        hs = sorted(c[3] for c in cand)
+        mh = hs[len(hs) // 2]
+        cand = [c for c in cand if 0.72 * mh <= c[3] <= 1.35 * mh]   # สูงไล่เลี่ยกัน
+        rows = []
+        for c in sorted(cand, key=lambda c: c[1] + c[3] / 2):
+            cy = c[1] + c[3] / 2
+            if rows and abs(cy - rows[-1][0]) <= mh * 0.6:
+                rows[-1][1].append(c)
+            else:
+                rows.append([cy, [c]])
+        row = sorted(rows[0][1], key=lambda c: c[0])                 # แถวบนสุด = แถบเงิน
+        ws = sorted(c[2] for c in row)
+        mw = ws[len(ws) // 2]
+        runs, cur = [], [row[0]]
+        for prev, c in zip(row, row[1:]):
+            if c[0] - (prev[0] + prev[2]) > mw * 1.6:                # ห่างมาก = คนละชุด
+                runs.append(cur)
+                cur = [c]
+            else:
+                cur.append(c)
+        runs.append(cur)
+        multi = [r for r in runs if len(r) >= 2]
+        return bw, (multi[0] if multi else max(runs, key=len))
+
+    def _money_templates(self):
+        """ต้นแบบเลข: ของที่ติดมากับโปรแกรม + ที่สอนเองในเครื่อง (ที่สอนเองทับของเดิม)"""
+        import cv2
+        import numpy as np
+        cached = getattr(self, "_money_tpl_cache", None)
+        if cached is not None:
+            return cached
+        out = {}
+        for d, b64 in MONEY_TPL_B64.items():
+            try:
+                buf = np.frombuffer(base64.b64decode(b64), np.uint8)
+                img = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE)
+                if img is not None:
+                    out[d] = img
+            except Exception:
+                pass
+        for d in "0123456789":
+            p = os.path.join(MONEY_DIGITS_DIR, f"{d}.png")
+            if os.path.exists(p):
+                img = cv2.imread(p, cv2.IMREAD_GRAYSCALE)
+                if img is not None:
+                    if (img.shape[1], img.shape[0]) != self.MONEY_TPL_SIZE:
+                        img = cv2.resize(img, self.MONEY_TPL_SIZE,
+                                         interpolation=cv2.INTER_AREA)
+                    out[d] = img
+        self._money_tpl_cache = out
+        return out
+
     def _money_read(self, crop_bgr):
-        """อ่านตัวเลขเงินจากภาพครอป -> (จำนวน|None, ความมั่นใจ)"""
+        """อ่านตัวเลขเงินจากภาพครอป -> (จำนวน|None, ความมั่นใจต่ำสุดต่อหลัก)
+
+        เจอหลักที่คะแนนต่ำ (เช่นเลขที่ยังไม่มีต้นแบบ) = คืน None ทั้งก้อน —
+        ยอมไม่รายงาน ดีกว่ารายงานเลขผิดแล้วเอาไปรวมยอด"""
         try:
-            import level_ocr
-            tpl = level_ocr.load_digit_templates(MONEY_DIGITS_DIR)
+            import cv2
+            tpl = self._money_templates()
             if not tpl:
                 return None, 0.0
-            return level_ocr.read_level(crop_bgr, tpl)
+            bw, boxes = self._money_boxes(crop_bgr)
+            if not boxes:
+                return None, 0.0
+            s, worst = "", 1.0
+            for (x, y, w, h) in boxes:
+                blob = cv2.resize(bw[y:y + h, x:x + w], self.MONEY_TPL_SIZE,
+                                  interpolation=cv2.INTER_AREA)
+                best, bs = None, -1.0
+                for d, t in tpl.items():
+                    sc = float(cv2.matchTemplate(blob, t, cv2.TM_CCOEFF_NORMED)[0, 0])
+                    if sc > bs:
+                        bs, best = sc, d
+                if best is None or bs < self.MONEY_MIN_CONF:
+                    return None, max(0.0, bs)
+                s += best
+                worst = min(worst, bs)
+            return (int(s) if s else None), worst
         except Exception:
             return None, 0.0
 
     def _money_learn(self, text):
-        """สอนต้นแบบเลขจากภาพครอปล่าสุด: `!สอนเงิน 123456` (ทำครั้งเดียวต่อเครื่อง)"""
+        """สอนต้นแบบเลขจากภาพครอปล่าสุด: `!<ชื่อเครื่อง> สอนเงิน 123456`
+
+        ต้องระบุชื่อเครื่องเสมอ — ยอดเงินแต่ละเครื่องไม่เท่ากัน ถ้าสั่งรวมทุกเครื่อง
+        เครื่องอื่นจะเอาเลขของเราไปแปะทับภาพของมันเอง = ต้นแบบเพี้ยนทั้งเครื่อง"""
+        if not getattr(self, "_dc_targeted", False):
+            return ("⚠️ คำสั่งสอนเงินต้องเจาะจงเครื่อง ไม่งั้นเครื่องอื่นจะเรียนเลขผิด\n"
+                    f"พิมพ์แบบนี้: `!{self._team_name()} สอนเงิน <ยอดของเครื่องนี้>`"), False
         digits = "".join(c for c in text if c.isdigit())
         crop = getattr(self, "_money_last_crop", None)
         if crop is None:
@@ -10067,28 +10186,26 @@ class EasyMacroApp(ctk.CTk):
             return "รูปแบบ: `!สอนเงิน 123456` (พิมพ์เลขเงินที่เห็นในภาพล่าสุดให้ตรงเป๊ะ)", False
         try:
             import cv2
-            import level_ocr
-            bw = level_ocr.binarize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))
-            blobs = level_ocr.segment_digits(bw)
-            if len(blobs) != len(digits):
-                return (f"⚠️ ในภาพแยกได้ {len(blobs)} หลัก แต่พิมพ์มา {len(digits)} หลัก — "
-                        "ตั้งกรอบให้คลุมเฉพาะตัวเลขเงิน (ไม่เอาไอคอน/คำว่า Zeny) "
-                        "แล้วลองใหม่"), False
+            bw, boxes = self._money_boxes(crop)
+            if len(boxes) != len(digits):
+                return (f"⚠️ ในภาพแยกตัวเลขได้ {len(boxes)} หลัก แต่พิมพ์มา {len(digits)} หลัก "
+                        "— พิมพ์ยอดของเครื่องนี้ให้ตรงกับในภาพ (ไม่ต้องใส่ยอดเพชร)"), False
             os.makedirs(MONEY_DIGITS_DIR, exist_ok=True)
             saved = set()
-            for blob, ch in zip(blobs, digits):
-                p = os.path.join(MONEY_DIGITS_DIR, f"{ch}.png")
-                cv2.imwrite(p, cv2.resize(blob, level_ocr.TEMPLATE_SIZE,
-                                          interpolation=cv2.INTER_AREA))
+            for (x, y, w, h), ch in zip(boxes, digits):
+                cv2.imwrite(os.path.join(MONEY_DIGITS_DIR, f"{ch}.png"),
+                            cv2.resize(bw[y:y + h, x:x + w], self.MONEY_TPL_SIZE,
+                                       interpolation=cv2.INTER_AREA))
                 saved.add(ch)
-            have = sorted(d for d in "0123456789"
-                          if os.path.exists(os.path.join(MONEY_DIGITS_DIR, f"{d}.png")))
+            self._money_tpl_cache = None            # โหลดต้นแบบใหม่รอบหน้า
+            have = sorted(self._money_templates())
             miss = [d for d in "0123456789" if d not in have]
-            ok, _c = self._money_read(crop)
+            ok, conf = self._money_read(crop)
+            self.after(0, self._refresh_money_label)
             return (f"✅ สอนแล้ว {len(saved)} หลัก · ตอนนี้รู้จักเลข {''.join(have)}"
-                    + (f" · ยังขาด {''.join(miss)} (สอนเพิ่มตอนยอดมีเลขพวกนี้)" if miss
-                       else " · ครบทุกตัวแล้ว")
-                    + (f"\nลองอ่านภาพเดิมได้: {ok:,}" if ok is not None else "")), False
+                    + (f" · ยังขาด {''.join(miss)}" if miss else " · ครบทุกตัวแล้ว")
+                    + (f"\nลองอ่านภาพเดิมได้: **{ok:,}** (มั่นใจ {conf:.0%})"
+                       if ok is not None else "\n⚠️ ยังอ่านภาพเดิมไม่ผ่าน — ลองสอนใหม่")), False
         except Exception as e:
             return f"⚠️ สอนไม่สำเร็จ: {str(e) or type(e).__name__}", False
 
@@ -10317,9 +10434,11 @@ class EasyMacroApp(ctk.CTk):
         mine = self._team_name().strip().lower()
         if first == mine:
             rest = body.split(" ", 1)[1].strip() if " " in body else ""
+            self._dc_targeted = True     # เจาะจงเครื่องนี้ (คำสั่งบางอย่างบังคับให้ต้องเจาะจง)
             return "!" + (rest or "ช่วย")
         if first in {n.strip().lower() for n in self._team}:
             return None
+        self._dc_targeted = False
         return text
 
     def _dc_relog(self):
