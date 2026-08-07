@@ -177,7 +177,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.79.0"
+APP_VERSION = "1.79.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -10433,7 +10433,7 @@ class EasyMacroApp(ctk.CTk):
             self._dc_req("DELETE", f"/channels/{cid}/messages/{old}")
         lines = "   ".join(f"{e} {name}" for e, name in self.DC_PANEL)
         msg = self._dc_req("POST", f"/channels/{cid}/messages", {
-            "content": f"🎛️ **แผงควบคุม — {self._team_name()}**\n{lines}\n"
+            "content": f"🎛️ **แผงควบคุม — {self._team_name()}** · v{APP_VERSION}\n{lines}\n"
                        f"_แตะอิโมจิด้านล่างเพื่อสั่งงานเครื่องนี้_"})
         if not msg or "id" not in msg:
             return None
