@@ -177,7 +177,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.78.0"
+APP_VERSION = "1.79.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -14395,11 +14395,11 @@ class EasyMacroApp(ctk.CTk):
             f.write(f"""@echo off
 echo ==== EasyMacro update {pid} ==== >> "{log}"
 :wait
-timeout /t 1 /nobreak >nul
+ping -n 2 127.0.0.1 >nul
 tasklist /fi "PID eq {pid}" 2>nul | find "{pid}" >nul
 if not errorlevel 1 goto wait
 taskkill /f /im "{exe_name}" >nul 2>nul
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 attrib -r "{exe_path}" >nul 2>nul
 set /a tries=0
 :swap
@@ -14408,7 +14408,7 @@ if not errorlevel 1 goto ok
 set /a tries+=1
 echo copy failed try %tries% >> "{log}"
 if %tries% geq 10 goto fail
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 goto swap
 :ok
 echo copy ok >> "{log}"
@@ -14425,11 +14425,15 @@ set /a boot=0
 :relaunch
 del "%FLAG%" >nul 2>nul
 start "" /d "{exe_dir}" "{exe_path}"
-rem รอธง "เปิดขึ้นแล้วจริง" สูงสุด ~40 วิ — เช็คจากธงไม่ใช่จากรายชื่อโปรเซส เพราะ
-rem ตอนแตกไฟล์ล้ม โปรเซสยังค้างอยู่ที่กล่อง error (นับเป็น 'เปิดอยู่' ทั้งที่ใช้ไม่ได้)
+rem รอธง "เปิดขึ้นแล้วจริง" — เช็คจากธงไม่ใช่จากรายชื่อโปรเซส เพราะตอนแตกไฟล์ล้ม
+rem โปรเซสยังค้างอยู่ที่กล่อง error (นับเป็น 'เปิดอยู่' ทั้งที่ใช้ไม่ได้)
+rem หมายเหตุสำคัญ: ห้ามใช้ timeout ที่นี่ — Windows timeout จะตายทันทีเมื่อไม่มี stdin
+rem (โปรแกรมแบบหน้าต่างเรียก cmd = ไม่มี stdin) ทำให้ลูปนี้วิ่งจบในเสี้ยววินาที แล้วไป
+rem taskkill แอปที่กำลังเปิดอยู่ทิ้ง + ลบโฟลเดอร์แตกไฟล์ของมัน = ต้นเหตุจริงของอาการ
+rem "Failed to load Python DLL" ตอนอัพเดท (จำลองซ้ำได้ 2026-08-07)
 set /a w=0
 :waitflag
-timeout /t 4 /nobreak >nul
+ping -n 5 127.0.0.1 >nul
 if exist "%FLAG%" goto done
 set /a w+=1
 if %w% lss 10 goto waitflag
@@ -14439,7 +14443,7 @@ if %boot% geq 3 goto done
 rem ปิดตัวที่ค้างหน้า error ทิ้งก่อน แล้วลองเปิดใหม่
 taskkill /f /im "{exe_name}" >nul 2>nul
 for /d %%D in ("%TEMP%\\_MEI*") do rd /s /q "%%D" >nul 2>nul
-timeout /t 3 /nobreak >nul
+ping -n 4 127.0.0.1 >nul
 goto relaunch
 :done
 (goto) 2>nul & del "%~f0"
