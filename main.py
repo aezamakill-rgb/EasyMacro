@@ -129,7 +129,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.74.0"
+APP_VERSION = "1.75.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -3848,6 +3848,14 @@ class EasyMacroApp(ctk.CTk):
         self.after(3000, self._schedule_update_check)
         # เก็บกวาดโฟลเดอร์แตกไฟล์ที่ค้างจากการอัพเดทครั้งก่อนๆ (กันดิสก์เต็มจนเปิดไม่ขึ้น)
         threading.Thread(target=self._clean_temp_startup, daemon=True).start()
+        # ปักธง "เปิดขึ้นถึงหน้าจอแล้วจริง" ให้สคริปต์อัพเดทเห็น — ถ้าไม่มีธงนี้แปลว่า
+        # ค้างอยู่ที่กล่อง error ตอนแตกไฟล์ (ดูตัวเช็คใน _update_exe)
+        try:
+            with open(os.path.join(tempfile.gettempdir(), "easymacro_started.flag"),
+                      "w", encoding="utf-8") as _f:
+                _f.write(APP_VERSION)
+        except OSError:
+            pass
 
     # ---------------------------------------------------------------- UI ----
     def _build_ui(self):
@@ -9869,7 +9877,13 @@ class EasyMacroApp(ctk.CTk):
                 h, w = frame_bgr.shape[:2]
                 small = (cv2.resize(frame_bgr, (1280, 720)) if w > 1280 or h > 720
                          else frame_bgr)
-                ok, buf = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+                # ภาพเล็ก (ครอปเลขเงิน) ส่งเป็น PNG ไม่บีบอัด — ตัวเลขสูงแค่ ~10px
+                # JPEG จะทำลายรูปทรงจนอ่านผิด/สอนต้นแบบจากภาพนี้ไม่ได้
+                sh_, sw_ = small.shape[:2]
+                ext = ".png" if sw_ * sh_ <= 400 * 300 else ".jpg"
+                ok, buf = cv2.imencode(
+                    ext, small,
+                    [] if ext == ".png" else [int(cv2.IMWRITE_JPEG_QUALITY), 70])
                 if not ok:
                     self._notify(msg)
                     return
@@ -9877,7 +9891,8 @@ class EasyMacroApp(ctk.CTk):
                 head = ('--%s\r\nContent-Disposition: form-data; name="content"\r\n\r\n'
                         '🎮 [EasyMacro] %s\r\n' % (bound, msg))
                 mid = ('--%s\r\nContent-Disposition: form-data; name="file"; '
-                       'filename="screen.jpg"\r\nContent-Type: image/jpeg\r\n\r\n' % bound)
+                       'filename="screen%s"\r\nContent-Type: image/%s\r\n\r\n'
+                       % (bound, ext, "png" if ext == ".png" else "jpeg"))
                 body = (head.encode("utf-8") + mid.encode("utf-8") + buf.tobytes()
                         + ("\r\n--%s--\r\n" % bound).encode("utf-8"))
                 req = urllib.request.Request(
@@ -9938,14 +9953,21 @@ class EasyMacroApp(ctk.CTk):
                 h, w = frame_bgr.shape[:2]
                 small = (cv2.resize(frame_bgr, (1280, 720)) if w > 1280 or h > 720
                          else frame_bgr)
-                ok, buf = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+                # ภาพเล็ก (ครอปเลขเงิน) ส่งเป็น PNG ไม่บีบอัด — ตัวเลขสูงแค่ ~10px
+                # JPEG จะทำลายรูปทรงจนอ่านผิด/สอนต้นแบบจากภาพนี้ไม่ได้
+                sh_, sw_ = small.shape[:2]
+                ext = ".png" if sw_ * sh_ <= 400 * 300 else ".jpg"
+                ok, buf = cv2.imencode(
+                    ext, small,
+                    [] if ext == ".png" else [int(cv2.IMWRITE_JPEG_QUALITY), 70])
                 if not ok:
                     return self._dc_send(text)
                 bound = "----EasyMacroBoundary"
                 head = ('--%s\r\nContent-Disposition: form-data; name="content"\r\n\r\n'
                         '%s\r\n' % (bound, text[:1900]))
                 mid = ('--%s\r\nContent-Disposition: form-data; name="file"; '
-                       'filename="screen.jpg"\r\nContent-Type: image/jpeg\r\n\r\n' % bound)
+                       'filename="screen%s"\r\nContent-Type: image/%s\r\n\r\n'
+                       % (bound, ext, "png" if ext == ".png" else "jpeg"))
                 body = (head.encode("utf-8") + mid.encode("utf-8") + buf.tobytes()
                         + ("\r\n--%s--\r\n" % bound).encode("utf-8"))
                 hd = dict(self._dc_headers())
@@ -10106,6 +10128,7 @@ class EasyMacroApp(ctk.CTk):
 
     MONEY_TPL_SIZE = (20, 28)     # ขนาดมาตรฐานต้นแบบ (ย่อทุก blob มาเท่านี้ก่อนเทียบ)
     MONEY_MIN_CONF = 0.60         # ต่ำกว่านี้ = ไม่เชื่อ (เช่นเจอเลขที่ยังไม่มีต้นแบบ)
+    MONEY_MIN_MARGIN = 0.12       # อันดับ 1 ต้องนำอันดับ 2 เท่านี้ ไม่งั้นถือว่าไม่ชัวร์
 
     def _money_boxes(self, bgr):
         """หา 'ชุดตัวเลขเงิน' ในภาพครอป -> (ภาพขาวดำ, [(x,y,w,h) เรียงซ้าย->ขวา])
@@ -10199,12 +10222,16 @@ class EasyMacroApp(ctk.CTk):
             for (x, y, w, h) in boxes:
                 blob = cv2.resize(bw[y:y + h, x:x + w], self.MONEY_TPL_SIZE,
                                   interpolation=cv2.INTER_AREA)
-                best, bs = None, -1.0
-                for d, t in tpl.items():
-                    sc = float(cv2.matchTemplate(blob, t, cv2.TM_CCOEFF_NORMED)[0, 0])
-                    if sc > bs:
-                        bs, best = sc, d
-                if best is None or bs < self.MONEY_MIN_CONF:
+                scores = sorted(
+                    ((float(cv2.matchTemplate(blob, t, cv2.TM_CCOEFF_NORMED)[0, 0]), d)
+                     for d, t in tpl.items()), reverse=True)
+                if not scores:
+                    return None, 0.0
+                bs, best = scores[0]
+                second = scores[1][0] if len(scores) > 1 else -1.0
+                # ตัวเลขในเกมสูงแค่ ~10 พิกเซล เลขบางคู่ (3/9, 5/6) หน้าตาใกล้กันมาก
+                # ถ้าอันดับ 1 ไม่ทิ้งห่างอันดับ 2 ชัดเจน = เสี่ยงอ่านผิด -> ไม่เดา
+                if bs < self.MONEY_MIN_CONF or (bs - second) < self.MONEY_MIN_MARGIN:
                     return None, max(0.0, bs)
                 s += best
                 worst = min(worst, bs)
@@ -14267,6 +14294,7 @@ class EasyMacroApp(ctk.CTk):
         # ก็อปไม่สำเร็จจริงๆ (โฟลเดอร์ถูกล็อกถาวร) = เปิดตัวเดิมคืน ผู้ใช้ไม่ค้าง/ไม่หาย
         bat = os.path.join(tmp, f"_easymacro_update_{pid}.bat")
         log = os.path.join(tmp, "easymacro_update.log")
+        flag = os.path.join(tmp, "easymacro_started.flag")   # โปรแกรมปักธงนี้ตอนเปิดสำเร็จ
         with open(bat, "w", encoding="utf-8") as f:
             f.write(f"""@echo off
 echo ==== EasyMacro update {pid} ==== >> "{log}"
@@ -14296,18 +14324,27 @@ del "{staging}" >nul 2>nul
 rem ล้างโฟลเดอร์แตกไฟล์ที่ค้าง (ของที่ยังใช้อยู่จะลบไม่ผ่านเอง) — กันดิสก์เต็ม
 rem จนแตกไฟล์ไม่ครบแล้วขึ้น "Failed to load Python DLL" ตอนเปิดครั้งถัดไป
 for /d %%D in ("%TEMP%\\_MEI*") do rd /s /q "%%D" >nul 2>nul
-start "" /d "{exe_dir}" "{exe_path}"
-rem เปิดไม่ติด (แอนตี้ไวรัสสแกนไฟล์ใหม่ค้าง/แตกไฟล์ล้ม) ให้ลองเปิดซ้ำอีก 2 รอบ
+set "FLAG={flag}"
 set /a boot=0
-:checkrun
-timeout /t 8 /nobreak >nul
-tasklist /fi "IMAGENAME eq {exe_name}" 2>nul | find /i "{exe_name}" >nul
-if not errorlevel 1 goto done
-set /a boot+=1
-echo relaunch %boot% >> "{log}"
-if %boot% geq 2 goto done
+:relaunch
+del "%FLAG%" >nul 2>nul
 start "" /d "{exe_dir}" "{exe_path}"
-goto checkrun
+rem รอธง "เปิดขึ้นแล้วจริง" สูงสุด ~40 วิ — เช็คจากธงไม่ใช่จากรายชื่อโปรเซส เพราะ
+rem ตอนแตกไฟล์ล้ม โปรเซสยังค้างอยู่ที่กล่อง error (นับเป็น 'เปิดอยู่' ทั้งที่ใช้ไม่ได้)
+set /a w=0
+:waitflag
+timeout /t 4 /nobreak >nul
+if exist "%FLAG%" goto done
+set /a w+=1
+if %w% lss 10 goto waitflag
+set /a boot+=1
+echo start failed, retry %boot% >> "{log}"
+if %boot% geq 3 goto done
+rem ปิดตัวที่ค้างหน้า error ทิ้งก่อน แล้วลองเปิดใหม่
+taskkill /f /im "{exe_name}" >nul 2>nul
+for /d %%D in ("%TEMP%\\_MEI*") do rd /s /q "%%D" >nul 2>nul
+timeout /t 3 /nobreak >nul
+goto relaunch
 :done
 (goto) 2>nul & del "%~f0"
 """)
