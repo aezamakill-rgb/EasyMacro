@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.71.0"
+APP_VERSION = "1.71.1"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -9731,14 +9731,28 @@ class EasyMacroApp(ctk.CTk):
         else:
             self._notify(text)
 
+    # ฟังก์ชันทั้งหมดที่นับว่า "กำลังทำงาน" — ทุกที่ที่รายงานสถานะต้องใช้ตัวนี้ตัวเดียว
+    # (บั๊กเดิม: บรรทัดสถานะทีมกับรายงานสุขภาพต่างคนต่างมีลิสต์ แล้วลืมใส่ 'คลิกรัว'
+    #  ทั้งคู่ — เปิดคลิกรัวฟาร์มอยู่แท้ๆ แต่รายงานขึ้นว่า 'ว่าง')
+    FUNC_FLAGS = (("คลิกรัว", "clicker_running"), ("กดรัว", "spammer_running"),
+                  ("บัพ", "buff_running"), ("เดิน", "walk_running"),
+                  ("บอท", "aim_running"), ("เกิดใหม่", "revive_running"),
+                  ("ฮีล", "heal_running"), ("เล็งมอน", "point_running"))
+
+    def _active_funcs(self):
+        """ชื่อฟังก์ชันที่เปิดอยู่ตอนนี้ -> ['คลิกรัว', 'บัพ', ...]"""
+        out = []
+        for name, attr in self.FUNC_FLAGS:
+            ev = getattr(self, attr, None)
+            if ev is not None and ev.is_set():
+                out.append(name)
+        return out
+
     def _health_summary(self):
         hl = self._hl
         up = int(time.time() - hl["t0"])
         h, m = up // 3600, (up % 3600) // 60
-        on = [n for n, ev in (("กดรัว", self.spammer_running), ("บัพ", self.buff_running),
-                              ("เดิน", self.walk_running), ("บอท", self.aim_running),
-                              ("เกิดใหม่", self.revive_running), ("ฮีล", self.heal_running))
-              if ev.is_set()]
+        on = self._active_funcs()
         fight_pct = hl["fight"] * 100 // max(1, hl["checks"])
         return (f"⏱ เฝ้ามา {h} ชม {m} นาที | 🏃 เดินไปแล้ว {hl['move']:,.0f}px | "
                 f"⚔️ เจอมอนเป้าหมาย {fight_pct}% ของรอบที่เช็ค | ☠️ ตาย {hl['deaths']} ครั้ง | "
@@ -10182,9 +10196,7 @@ class EasyMacroApp(ctk.CTk):
         v = self._health_vitals()
         where = ("ในเกม" if v["in_game"] else ("เกมปิด" if not v["win"] else "นอกเกม"))
         hp = f"{v['hp']:.0f}%" if v["hp"] is not None else "?"
-        on = [n for n, ev in (("บอท", self.aim_running), ("เดิน", self.walk_running),
-                              ("กดรัว", self.spammer_running), ("บัพ", self.buff_running),
-                              ("เกิดใหม่", self.revive_running)) if ev.is_set()]
+        on = self._active_funcs()
         return (f"{self.TEAM_TAG} {self._team_name()} | {where} | เลือด {hp} | "
                 f"ทำงาน: {'+'.join(on) if on else 'ว่าง'}")
 
