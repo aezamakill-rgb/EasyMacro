@@ -112,7 +112,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.68.0"
+APP_VERSION = "1.69.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -534,6 +534,7 @@ _user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int,
                                    ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM]
 _user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
 _user32.SetTimer.restype = ctypes.c_size_t
+_user32.GetForegroundWindow.restype = ctypes.c_void_p
 
 
 class MSLLHOOKSTRUCT(ctypes.Structure):
@@ -5090,6 +5091,19 @@ class EasyMacroApp(ctk.CTk):
                         if out:
                             self._walk_go_home(home, leash, pad_on, held)
                         continue
+                    # เกมไม่ได้โฟกัส = พักก่อน — WASD เป็นปุ่มจริง จะไปลงโปรแกรมที่โฟกัสอยู่
+                    # (ผู้ใช้สลับไปเล่นเกมอื่นระหว่างปล่อยบอท: ตัวละครเขาจะเดินเอง/พิมพ์ลงแชท)
+                    paused_note = False
+                    while self.walk_running.is_set() and not self._game_focused():
+                        if not paused_note:
+                            paused_note = True
+                            self._walk_at_rest.set()
+                            self._push_mini_log("⏸ พักเดิน — เกมไม่ได้โฟกัส (กันปุ่มไปลงโปรแกรมอื่น)")
+                        time.sleep(1.0)
+                    if not self.walk_running.is_set():
+                        break
+                    if paused_note:
+                        self._push_mini_log("▶️ เกมกลับมาโฟกัส — เดินต่อ")
                     if kb_check is not None and kb_check % 3 == 0:
                         kb_dot0 = find_player_dot(grab_bgr(self.aim_region))
                     for k in keys:
@@ -9787,6 +9801,7 @@ class EasyMacroApp(ctk.CTk):
         "`!ตั้งเกม sea 5 ล่าสุด` — ตั้งเซิฟ+แชนแนล+ตัวละครให้ทุกเครื่องในทีเดียว\n"
         "      (เซิฟ sea/oce/eu/na/sa · แชนแนล 1-20 หรือ `-` · ตัวละคร 1-8 หรือ `ล่าสุด`)\n"
         "`!ทีม` / `!team` — ดูสถานะทุกเครื่องที่เชื่อมกันอยู่\n"
+        "`!อัพเดท` / `!update` — ให้ทุกเครื่องอัพเดทเป็นเวอร์ชันล่าสุดแล้วเปิดกลับมาเอง\n"
         "`!<ชื่อเครื่อง> <คำสั่ง>` — สั่งเฉพาะเครื่องนั้น เช่น `!โน้ต1 หยุด`\n"
         "`!ช่วย` / `!help` — รายการคำสั่งนี้")
 
@@ -9889,7 +9904,32 @@ class EasyMacroApp(ctk.CTk):
             return "🔀 กำลังสลับแชนแนล...", False
         if t in ("ตั้งเกม", "setgame", "ตั้งค่าเกม"):
             return self._dc_set_game(arg)
+        if t in ("อัพเดท", "update", "up", "อัพ"):
+            threading.Thread(target=self._dc_update, daemon=True).start()
+            return "🔎 กำลังเช็คเวอร์ชันใหม่...", False
         return None, False
+
+    def _dc_update(self):
+        """อัพเดทตัวเองตามคำสั่งจากห้อง Discord — เสร็จแล้วโปรแกรมรีสตาร์ทกลับมาเอง"""
+        me = f"🖥️ **{self._team_name()}** — "
+        try:
+            info = fetch_update_info()
+        except Exception as e:
+            self._dc_send(me + f"⚠️ เช็คอัพเดทไม่ได้: {str(e) or type(e).__name__}")
+            return
+        if not info:
+            self._dc_send(me + f"✅ เป็นเวอร์ชันล่าสุดอยู่แล้ว (v{APP_VERSION})")
+            return
+        self._dc_send(me + f"⬇️ กำลังอัพเดท v{APP_VERSION} → v{info['version']} — "
+                           "เสร็จแล้วโปรแกรมเปิดกลับมาเอง")
+        try:
+            if getattr(sys, "frozen", False):
+                self._update_exe(info)
+            else:
+                self._update_source(info)
+        except Exception as e:
+            self._dc_send(me + f"⚠️ อัพเดทไม่สำเร็จ: {str(e) or type(e).__name__} — "
+                               "ใช้เวอร์ชันเดิมต่อไปก่อน")
 
     def _dc_set_game(self, arg):
         """ตั้งเซิฟ/แชนแนล/ช่องตัวละครจากคำสั่งเดียว — ใช้สั่งพร้อมกันทุกเครื่องในห้อง
@@ -12966,6 +13006,11 @@ class EasyMacroApp(ctk.CTk):
             self.bg_result.configure(text="⚠️ ไม่เจอหน้าต่างชื่อนี้ — เปิดเกมก่อน แล้วเช็คชื่อบนหัวหน้าต่าง",
                                      text_color=ORANGE)
 
+    def _game_focused(self):
+        """หน้าต่างเกมโฟกัสอยู่ไหม — ไว้กันปุ่มเดิน (WASD ของจริง) หลุดไปลงโปรแกรมอื่น"""
+        wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
+        return bool(wins) and _user32.GetForegroundWindow() == wins[0][0]
+
     def _game_is_elevated(self):
         """เกมเปิดแบบ Run as administrator (แล้วเราไม่ใช่) หรือเปล่า — ยิง WM_NULL เช็ค"""
         wins = find_game_windows(self.bg_title.get().strip() or "SpiritVale")
@@ -13543,6 +13588,10 @@ class EasyMacroApp(ctk.CTk):
         if self._notified_version != ver:
             self._notified_version = ver
             self._show_update_dialog(info)
+            # มีบอท Discord เปิดอยู่ = แจ้งเข้าห้องด้วย จะได้สั่งอัพทุกเครื่องจากมือถือได้เลย
+            if self.dc_on.get():
+                threading.Thread(target=self._dc_send, daemon=True, args=(
+                    f"🔔 มีเวอร์ชันใหม่ v{ver} — พิมพ์ `!อัพเดท` ให้ทุกเครื่องอัพพร้อมกันได้เลย",)).start()
 
     def _show_update_dialog(self, info):
         if getattr(self, "_update_win", None) and self._update_win.winfo_exists():
