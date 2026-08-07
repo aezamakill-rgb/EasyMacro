@@ -129,7 +129,7 @@ LOGIN_CHAR_FILE = os.path.join(APP_DIR, "login_char.png")   # ภาพชื่
 LOGIN_SERVER_FILE = os.path.join(APP_DIR, "login_server.png")   # ภาพชื่อเซิฟที่ล็อคไว้ใช้ล็อกอินกลับ
 
 # ================================ ระบบอัพเดทออนไลน์ ================================
-APP_VERSION = "1.75.0"
+APP_VERSION = "1.76.0"
 # เครดิตผู้พัฒนา (นามปากกา)
 DEV_CREDIT = "พัฒนาโดย AheZaMaKill · ศิษย์อาจารย์ Pegasusz"
 # ที่อยู่ไฟล์ข้อมูลเวอร์ชันล่าสุด — อยู่บน Google Drive (โฟลเดอร์ EasyMacroUpdate)
@@ -9926,6 +9926,7 @@ class EasyMacroApp(ctk.CTk):
         "`!รายงานทุก 15` — ตั้งให้รายงานสถานะทุก 15 นาที (`0` = ปิดรายงานอัตโนมัติ)\n"
         "`!เช็คเงิน` / `!money` — เปิดกระเป๋าดูเงิน แล้วรวมยอดทุกเครื่องให้\n"
         "`!<ชื่อเครื่อง> สอนเงิน 123456` — สอนเลขที่ยังอ่านไม่ออก (ต้องเจาะจงเครื่องเสมอ)\n"
+        "`!ตรวจเครื่อง` — เช็คสาเหตุอาการเปิดไม่ขึ้น (ดิสก์/ไฟล์ค้าง/VC++ Runtime)\n"
         "`!ช่วย` / `!help` — รายการคำสั่งนี้")
 
     # ---- แผงปุ่มกด: แตะอิโมจิใต้ข้อความแทนการพิมพ์คำสั่ง (ใช้ได้ดีบนมือถือ) ----
@@ -10045,6 +10046,8 @@ class EasyMacroApp(ctk.CTk):
         if t in ("อัพเดท", "update", "up", "อัพ"):
             threading.Thread(target=self._dc_update, daemon=True).start()
             return "🔎 กำลังเช็คเวอร์ชันใหม่...", False
+        if t in ("ตรวจเครื่อง", "diag", "ตรวจระบบ"):
+            return self._diag_report(), False
         if t in ("แผง", "panel", "ปุ่ม"):
             threading.Thread(target=self._dc_panel_post, daemon=True).start()
             return "🎛️ กำลังวางแผงปุ่มให้...", False
@@ -14097,6 +14100,47 @@ class EasyMacroApp(ctk.CTk):
             self.after(self._update_check_interval_ms, self._schedule_update_check)
         except Exception:
             pass
+
+    def _diag_report(self):
+        """รายงานสภาพเครื่องที่เกี่ยวกับอาการ 'เปิดไม่ขึ้น / Failed to load Python DLL'
+
+        เครื่องที่เจอปัญหามักอยู่ไกล สั่งจาก Discord แล้วอ่านค่าจริงดีกว่าเดา"""
+        import shutil
+        import glob
+        tmp = tempfile.gettempdir()
+        lines = [f"🔎 **ตรวจเครื่อง {self._team_name()}** — EasyMacro v{APP_VERSION}"]
+        lines.append(f"โหมด: {'ไฟล์ .exe' if getattr(sys, 'frozen', False) else 'ซอร์ส (main.py)'}")
+        try:
+            du = shutil.disk_usage(tmp)
+            lines.append(f"ดิสก์ที่เก็บไฟล์ชั่วคราว: ว่าง {du.free / 1024**3:.1f} GB "
+                         f"จาก {du.total / 1024**3:.1f} GB")
+        except Exception:
+            lines.append("ดิสก์: อ่านไม่ได้")
+        dirs = glob.glob(os.path.join(tmp, "_MEI*"))
+        size = 0
+        for d in dirs:
+            try:
+                size += sum(os.path.getsize(os.path.join(r, f))
+                            for r, _s, fs in os.walk(d) for f in fs)
+            except OSError:
+                pass
+        lines.append(f"ไฟล์แตกค้างใน TEMP: {len(dirs)} ชุด ({size / 1024**2:,.0f} MB)")
+        # python313.dll ต้องอาศัย VC++ Runtime ของ Windows — ขาดเมื่อไหร่ LoadLibrary
+        # จะฟ้อง "module could not be found" ทั้งที่ไฟล์ dll อยู่ครบ
+        sysdir = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        need = ("VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "MSVCP140.dll", "ucrtbase.dll")
+        miss = [d for d in need if not os.path.exists(os.path.join(sysdir, d))]
+        lines.append("VC++ Runtime: " + ("✅ ครบ" if not miss
+                                         else f"❌ ขาด {', '.join(miss)} → รัน แก้เปิดไม่ขึ้น.bat"))
+        try:
+            with open(os.path.join(tmp, "easymacro_update.log"), encoding="utf-8",
+                      errors="replace") as f:
+                tail = [ln.strip() for ln in f.readlines()[-6:] if ln.strip()]
+            if tail:
+                lines.append("บันทึกอัพเดทล่าสุด:\n```\n" + "\n".join(tail) + "\n```")
+        except OSError:
+            lines.append("บันทึกอัพเดท: ยังไม่มี")
+        return "\n".join(lines)
 
     def _clean_temp_startup(self):
         """ล้างขยะการแตกไฟล์ตอนเปิดโปรแกรม — บอกในบันทึกย่อเฉพาะตอนได้พื้นที่คืนจริง"""
